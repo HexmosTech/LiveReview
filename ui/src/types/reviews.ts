@@ -243,6 +243,7 @@ export interface DiffReviewComment {
   security_refs?: SecurityRef[];
   source?: string;
   tool_name?: string;
+  tool_category?: string;
 }
 
 export interface SecurityRef {
