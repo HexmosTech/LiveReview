@@ -757,6 +757,10 @@ func decodeAICommentToReviewComment(dbC AIComment) *models.ReviewComment {
 	if v, ok := contentMap["tool_name"].(string); ok {
 		toolNameStr = v
 	}
+	toolCategoryStr := ""
+	if v, ok := contentMap["tool_category"].(string); ok {
+		toolCategoryStr = v
+	}
 
 	severity := models.CommentSeverity(strings.ToLower(strings.TrimSpace(sevStr)))
 	switch severity {
@@ -775,16 +779,17 @@ func decodeAICommentToReviewComment(dbC AIComment) *models.ReviewComment {
 	}
 
 	return &models.ReviewComment{
-		FilePath:    filePath,
-		Line:        lineNum,
-		Content:     cStr,
-		Severity:    severity,
-		Category:    catStr,
-		Subcategory: subCatStr,
-		Confidence:  confStr,
-		Type:        typeStr,
-		Source:      srcStr,
-		ToolName:    toolNameStr,
+		FilePath:     filePath,
+		Line:         lineNum,
+		Content:      cStr,
+		Severity:     severity,
+		Category:     catStr,
+		Subcategory:  subCatStr,
+		Confidence:   confStr,
+		Type:         typeStr,
+		Source:       srcStr,
+		ToolName:     toolNameStr,
+		ToolCategory: toolCategoryStr,
 	}
 }
 
@@ -916,6 +921,9 @@ func filterCommentsForFile(filePath string, hunks []models.DiffHunk, comments []
 		}
 		if comment.ToolName != "" {
 			entry["tool_name"] = comment.ToolName
+		}
+		if comment.ToolCategory != "" {
+			entry["tool_category"] = comment.ToolCategory
 		}
 		if len(comment.CWE) > 0 {
 			entry["cwe"] = comment.CWE
