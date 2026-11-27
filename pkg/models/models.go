@@ -212,6 +212,7 @@ type ReviewComment struct {
 	Source        string          `json:"source,omitempty"`
 	ToolName      string          `json:"tool_name,omitempty"`
 	ToolCategory  string          `json:"tool_category,omitempty"`
+	RuleID        string          `json:"rule_id,omitempty"`
 
 	// CWE holds the weakness IDs the model reported for a security finding.
 	// SecurityRefs are the standard controls those CWEs map to, resolved
