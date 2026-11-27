@@ -358,11 +358,11 @@ const Settings = () => {
         }] : []),
         // The org's own concurrency/timeout preferences (clamped to the instance ceiling in Storage → AI Review Performance)
         ...((isSuperAdmin || currentOrg) ? [{ id: 'review-performance', name: 'Review Performance', icon: <Icons.Clock />, group: 'review' }] : []),
-        // Third-Party Tools tab visible only in cloud mode for org owners on paid plans
+        // SAST Tools tab visible only in cloud mode for org owners on paid plans
         // (super admins may access every owner surface — mirrors RequireOrgOwner)
         ...(showToolsTab ? [{
             id: 'third-party-tools',
-            name: 'Third-Party Tools',
+            name: 'SAST Tools',
             group: 'review',
             icon: <Icons.Tools />
         }] : []),
@@ -1113,7 +1113,7 @@ const Settings = () => {
                     {activeTab === 'third-party-tools' && isCloudMode() && !showToolsTab && (
                         <Card>
                             <div className="p-4 text-sm text-slate-400">
-                                Third-party static analysis tools are only available to organization owners on paid plans.
+                                SAST Tools are only available to organization owners on paid plans.
                             </div>
                         </Card>
                     )}
