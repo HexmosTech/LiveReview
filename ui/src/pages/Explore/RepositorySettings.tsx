@@ -9,11 +9,14 @@ import RelatedReposSection from '../../components/Explore/RelatedReposSection';
 import RepoSentrySection from '../../components/Explore/RepoSentrySection';
 import RepoNewRelicSection from '../../components/Explore/RepoNewRelicSection';
 import RepoDatadogSection from '../../components/Explore/RepoDatadogSection';
+import RepoToolsSection from '../../components/Explore/RepoToolsSection';
 import { getRepository } from '../../api/repositories';
+import { useOrgContext } from '../../hooks/useOrgContext';
+import { isCloudMode } from '../../utils/deploymentMode';
 import { Repository } from '../../types/explore';
 
 // Per-repository settings, laid out like the main Settings page: sections on the left, the selected one on the right.
-const SECTIONS = [
+const BASE_SECTIONS = [
   { id: 'repo-cache', name: 'Repo cache', icon: <LuDatabase className="w-4 h-4" /> },
   { id: 'auto-approve', name: 'Auto Approve', icon: <Icons.Success /> },
   { id: 'security-standards', name: 'Security Standards', icon: <LuShieldCheck className="w-4 h-4" /> },
@@ -27,10 +30,20 @@ const RepositorySettings: React.FC = () => {
   const { repoId } = useParams<{ repoId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
+  const { isPaidPlan } = useOrgContext();
   const [repo, setRepo] = useState<Repository | null>(null);
   const [error, setError] = useState(false);
+
+  const showToolsSection = isCloudMode() && Boolean(isPaidPlan);
+  const sections = [
+    ...BASE_SECTIONS,
+    ...(showToolsSection
+      ? [{ id: 'third-party-tools', name: 'SAST Tools', icon: <Icons.Tools /> }]
+      : []),
+  ];
+
   const requested = location.hash.substring(1);
-  const active = SECTIONS.some((s) => s.id === requested) ? requested : SECTIONS[0].id;
+  const active = sections.some((s) => s.id === requested) ? requested : sections[0].id;
 
   useEffect(() => {
     setError(false);
@@ -63,7 +76,7 @@ const RepositorySettings: React.FC = () => {
         <div className="md:col-span-1">
           <Card>
             <div className="space-y-2">
-              {SECTIONS.map((s) => (
+              {sections.map((s) => (
                 <Button
                   key={s.id}
                   variant={active === s.id ? 'primary' : 'ghost'}
@@ -87,6 +100,7 @@ const RepositorySettings: React.FC = () => {
             {active === 'newrelic-entities' && <RepoNewRelicSection repo={repo} />}
             {active === 'datadog-services' && <RepoDatadogSection repo={repo} />}
             {active === 'related-repos' && <RelatedReposSection repo={repo} />}
+            {active === 'third-party-tools' && showToolsSection && <RepoToolsSection repo={repo} />}
           </Card>
         </div>
       </div>
