@@ -256,6 +256,8 @@ Latest milestone batch note (MF-LOC-007, MF-LOC-008, MF-PRORATION-003, MF-ATTRIB
 | appsumo.MarkSupersededTx | added | [MarkSupersededTx](appsumo/store.go#L299) |
 | appsumo.RemoveManagedConnectorsTx | added | [RemoveManagedConnectorsTx](appsumo/store.go#L522) |
 | appsumo.OrgExistsTx | added | [OrgExistsTx](appsumo/store.go#L537) |
+| appsumo.InsertDelivery | added | [InsertDelivery](appsumo/store.go#L698) |
+| appsumo.DeleteDeliveriesBefore | added | [DeleteDeliveriesBefore](appsumo/store.go#L717) |
 | appsumo.OrgRazorpayStateTx | added | [OrgRazorpayStateTx](appsumo/store.go#L548) |
 | appsumo.MarkSubscriptionCancelledTx | added | [MarkSubscriptionCancelledTx](appsumo/store.go#L607) |
 | appsumo.ListClaimableOrgs | added | [ListClaimableOrgs](appsumo/store.go#L632) |

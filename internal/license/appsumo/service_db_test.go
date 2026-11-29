@@ -61,6 +61,7 @@ func (f *fixture) cleanup() {
 	ctx := context.Background()
 	for _, k := range f.keys {
 		_, _ = f.db.ExecContext(ctx, `DELETE FROM appsumo_redemptions WHERE license_key = $1`, k)
+		_, _ = f.db.ExecContext(ctx, `DELETE FROM appsumo_deliveries WHERE license_key = $1`, k)
 		_, _ = f.db.ExecContext(ctx, `DELETE FROM appsumo_webhook_events WHERE license_key = $1`, k)
 		_, _ = f.db.ExecContext(ctx, `DELETE FROM appsumo_licenses WHERE license_key = $1`, k)
 	}
