@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button, Icons, Spinner } from '../../components/UIPrimitives';
@@ -131,6 +131,8 @@ const AppSumoRedeem: React.FC = () => {
     const [selectedOrg, setSelectedOrg] = useState<number | null>(null);
     const [claiming, setClaiming] = useState(false);
     const [result, setResult] = useState<AppSumoClaimResult | null>(null);
+    // Set once the page has started activating on its own, so it never claims twice (StrictMode, re-renders).
+    const autoClaimStarted = useRef(false);
 
     // Nothing to redeem (for example a returning user signing in again, or a stale redirect to this page):
     // go straight into the app instead of showing an empty redeem page.
@@ -166,6 +168,12 @@ const AppSumoRedeem: React.FC = () => {
                 setInfo(data);
                 const eligible = data.orgs.filter((o) => !o.has_appsumo_license);
                 setSelectedOrg(eligible.length > 0 ? eligible[0].id : null);
+                // Only one organization to choose from (every new buyer): activate it right away instead of asking.
+                // With several, which one moves to AppSumo for life is the buyer's choice, so the picker stays.
+                if (data.orgs.length === 1 && eligible.length === 1 && !autoClaimStarted.current) {
+                    autoClaimStarted.current = true;
+                    claim(eligible[0].id);
+                }
             })
             .catch((err: any) => {
                 if (cancelled) return;
@@ -179,12 +187,12 @@ const AppSumoRedeem: React.FC = () => {
         };
     }, [token]);
 
-    const claim = async () => {
-        if (!selectedOrg || !token) return;
+    const claim = async (orgId: number | null = selectedOrg) => {
+        if (!orgId || !token) return;
         setClaiming(true);
         setError('');
         try {
-            await dispatch(switchOrganization({ orgId: selectedOrg }) as any).unwrap();
+            await dispatch(switchOrganization({ orgId }) as any).unwrap();
             const res = await claimAppSumoLicense(token);
             clearStoredToken();
             setResult(res);
@@ -227,6 +235,15 @@ const AppSumoRedeem: React.FC = () => {
                         </Button>
                     </div>
                 </div>
+            </div>
+        );
+    }
+
+    // Activating on its own: show progress, not the picker. If it fails, the picker shows with the error.
+    if (autoClaimStarted.current && claiming) {
+        return (
+            <div className="flex items-center justify-center py-24 text-sm text-slate-400 gap-2">
+                <Spinner size="sm" /> Activating your AppSumo license…
             </div>
         );
     }
@@ -301,7 +318,7 @@ const AppSumoRedeem: React.FC = () => {
                         )}
 
                         <div className="flex justify-end">
-                            <Button variant="primary" onClick={claim} disabled={!selectedOrg || claiming} isLoading={claiming}>
+                            <Button variant="primary" onClick={() => claim()} disabled={!selectedOrg || claiming} isLoading={claiming}>
                                 Activate license
                             </Button>
                         </div>
