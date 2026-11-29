@@ -264,9 +264,31 @@ describe('RepoToolsSection', () => {
     expect(await screen.findByText('tool-01')).toBeInTheDocument();
     expect(screen.queryByText('tool-11')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(screen.getByText('tool-11')).toBeInTheDocument();
-    expect(screen.queryByText('tool-01')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByText('tool-01')).not.toBeInTheDocument();
+    });
+  });
+
+  it('filters Simple mode tools by Category popover like Reviews page', async () => {
+    render(
+      <MemoryRouter>
+        <RepoToolsSection repo={sampleRepo} />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('ruff')).toBeInTheDocument();
+    expect(screen.getByText('gitleaks')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filter categories' }));
+    // Uncheck "Code Quality" so only "Security" remains checked
+    fireEvent.click(screen.getByLabelText('Code Quality'));
+
+    await waitFor(() => {
+      expect(screen.queryByText('ruff')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('gitleaks')).toBeInTheDocument();
   });
 
   it('paginates the Live table in Advanced mode when more than 5 tools are configured', async () => {

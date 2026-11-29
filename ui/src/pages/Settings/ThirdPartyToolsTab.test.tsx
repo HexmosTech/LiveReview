@@ -111,4 +111,40 @@ describe('ThirdPartyToolsTab - tool info popover & official GitHub link', () => 
       expect(screen.queryByRole('dialog', { name: 'unsafe-tool information' })).not.toBeInTheDocument();
     });
   });
+
+  it('filters by Category multi-select, Status multi-select, and Tool search popover like Reviews', async () => {
+    render(<ThirdPartyToolsTab />);
+
+    expect(await screen.findByText('trivy')).toBeInTheDocument();
+    expect(screen.getByText('unsafe-tool')).toBeInTheDocument();
+
+    // Category filter popover (MultiSelectPanel)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter categories' }));
+    fireEvent.click(screen.getByLabelText('Code Quality'));
+    expect(screen.getByText('trivy')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByText('unsafe-tool')).not.toBeInTheDocument();
+    });
+
+    // Reset to All Categories
+    fireEvent.click(screen.getByRole('button', { name: /All Categories/i }));
+    expect(await screen.findByText('unsafe-tool')).toBeInTheDocument();
+
+    // Status filter popover
+    fireEvent.click(screen.getByRole('button', { name: 'Filter statuses' }));
+    fireEvent.click(screen.getByLabelText('Enabled'));
+    await waitFor(() => {
+      expect(screen.queryByText('trivy')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('unsafe-tool')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /All Statuses/i }));
+
+    // Tool search popover
+    fireEvent.click(screen.getByRole('button', { name: 'Search tools' }));
+    fireEvent.change(screen.getByPlaceholderText('Search tool or use case...'), { target: { value: 'trivy' } });
+    expect(await screen.findByText('trivy')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByText('unsafe-tool')).not.toBeInTheDocument();
+    });
+  });
 });
