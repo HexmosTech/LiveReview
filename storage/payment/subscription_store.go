@@ -196,7 +196,7 @@ func SyncOrgBillingStateToFreeTx(ctx context.Context, tx *sql.Tx, orgID int, now
 	periodStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := periodStart.AddDate(0, 1, 0)
 
-	_, err := tx.ExecContext(ctx, `
+	res, err := tx.ExecContext(ctx, `
 		INSERT INTO org_billing_state (
 			org_id,
 			current_plan_code,
@@ -222,13 +222,19 @@ func SyncOrgBillingStateToFreeTx(ctx context.Context, tx *sql.Tx, orgID int, now
 			trial_ends_at = NULL,
 			trial_readonly = FALSE,
 			loc_blocked = FALSE,
-			updated_at = NOW()`,
+			updated_at = NOW()
+		WHERE `+OrgBillingStateNotAppSumoSQL,
 		orgID,
 		periodStart,
 		periodEnd,
 	)
 	if err != nil {
 		return fmt.Errorf("sync org billing state to free: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		// AppSumo org (for example a late cancel of a subscription it had before claiming): keep its
+		// plan and its managed AI connector.
+		return RecordRazorpayWriteSkippedAppSumoTx(ctx, tx, int64(orgID), 0, "sync_to_free", "")
 	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM ai_connectors WHERE org_id = $1 AND provider_name = 'livereview-default-ai'`, orgID); err != nil {
@@ -463,13 +469,20 @@ func (s *SubscriptionStore) reconcileExpiredSubscriptions(ctx context.Context, o
 		    loc_blocked = FALSE,
 		    updated_at = NOW()
 		WHERE org_id = ANY($1)
+		  AND `+OrgBillingStateNotAppSumoSQL+`
 	`, pq.Array(orgIDs)); err != nil {
 		return nil, fmt.Errorf("align org billing state after expiry reconciliation: %w", err)
 	}
 
+	// AppSumo orgs keep their managed AI connector (their plan is not Razorpay's to end).
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM ai_connectors
 		WHERE org_id = ANY($1) AND provider_name = 'livereview-default-ai'
+		  AND NOT EXISTS (
+			SELECT 1 FROM org_billing_state
+			WHERE org_billing_state.org_id = ai_connectors.org_id
+			  AND NOT (`+OrgBillingStateNotAppSumoSQL+`)
+		  )
 	`, pq.Array(orgIDs)); err != nil {
 		return nil, fmt.Errorf("remove default ai connectors after expiry reconciliation: %w", err)
 	}

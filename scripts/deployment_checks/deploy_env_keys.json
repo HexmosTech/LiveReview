@@ -28,6 +28,13 @@
   ],
   "modes": {
     "prod": {
+      "optional": [
+        "APPSUMO_PRIVATE_KEY",
+        "APPSUMO_PRIVATE_KEY_PREVIOUS",
+        "APPSUMO_CLIENT_ID",
+        "APPSUMO_CLIENT_SECRET",
+        "APPSUMO_REDIRECT_URI"
+      ],
       "add": [
         "LIVEREVIEW_WORKER_CONCURRENT_REVIEWS",
         "LIVEREVIEW_MOCK_AI",

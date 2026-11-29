@@ -27,10 +27,12 @@ if (typeof window !== 'undefined' && /^\/gh-login\/?$/.test(window.location.path
 }
 
 // Where a successful GitHub sign-in from /gh-login lands, from a short-lived cookie the callback sets: get-started
-// for new users, the GitHub App card on Git Providers (where connected accounts are managed) for returning ones.
+// for new users, the GitHub App card on Git Providers (where connected accounts are managed) for returning ones,
+// and the AppSumo redeem page for buyers who signed in from it (src=appsumo).
 const GH_NEXT_PAGES: Record<string, string> = {
     'get-started': '#/get-started/github',
     git: '#/git/github-app',
+    appsumo: '#/appsumo/redeem',
 };
 if (typeof document !== 'undefined') {
     try {

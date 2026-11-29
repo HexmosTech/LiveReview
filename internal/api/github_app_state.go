@@ -24,6 +24,7 @@ const (
 	ghNextCookieName   = "lr_gh_next" // where the user lands after login (see index.tsx)
 	ghNextGitProviders = "git"
 	ghNextGetStarted   = "get-started"
+	ghNextAppSumo      = "appsumo" // AppSumo buyers return to the redeem page to claim their license
 	ghModeInstall      = "install"
 	ghModeSignin       = "signin"
 )

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { appSumoTierLabel, isAppSumoPlanCode, useAppSumoOrgLicenseQuery } from '../../api/appsumo';
 import { Link, useNavigate } from 'react-router-dom';
 import classNames from 'classnames';
 import { Button, Icons } from '../UIPrimitives';
@@ -93,6 +94,7 @@ const planLabel = (planCode: string): string => {
     if (normalized === 'loc_800k') return 'Team 800k';
     if (normalized === 'loc_1600k') return 'Team 1.6M';
     if (normalized === 'loc_3200k') return 'Team 3.2M';
+    if (isAppSumoPlanCode(normalized)) return appSumoTierLabel(normalized);
     return planCode || 'Plan';
 };
 
@@ -292,6 +294,23 @@ const BillingChip: React.FC = () => {
         };
     }, [queriesEnabled, cloudMode, quota, myUsage, billing, upgrade, teamUsage, canViewTeamBreakdown, license.loadedOnce, license.status, currentOrg?.plan_type]);
 
+    // AppSumo lifetime tiers: tier changes happen on AppSumo (not our checkout), and the org also has a
+    // one-time free allowance on our model that is tracked separately from the monthly cap.
+    const isAppSumo = cloudMode && isAppSumoPlanCode(chip?.planCode);
+    const { data: appSumoLicense } = useAppSumoOrgLicenseQuery(queriesEnabled && isAppSumo, currentOrg?.id);
+    const appSumoAllowanceKnown = isAppSumo && Boolean(appSumoLicense?.managed_allowance_granted);
+    const appSumoAllowanceLeft = appSumoLicense?.appsumo_managed_loc_remaining ?? 0;
+    const appSumoAllowanceUsedUp = appSumoAllowanceKnown && appSumoAllowanceLeft <= 0;
+    const upgradeLabel = isAppSumo ? 'Change tier on AppSumo' : null;
+    const goUpgrade = (e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (isAppSumo && appSumoLicense?.change_plan_url) {
+            window.open(appSumoLicense.change_plan_url, '_blank', 'noopener,noreferrer');
+            return;
+        }
+        navigate('/settings-subscriptions-overview');
+    };
+
     useEffect(() => {
         return () => {
             if (closeTimerRef.current) {
@@ -396,11 +415,11 @@ const BillingChip: React.FC = () => {
                     toneClass,
                     isCloudMode() ? 'cursor-pointer' : 'cursor-default'
                 )}
-                title="Open billing and usage details"
+                title={appSumoAllowanceUsedUp ? 'Free AI allowance used: reviews need your own AI key' : 'Open billing and usage details'}
                 onFocus={openPopup}
                 onBlur={closePopupSoon}
             >
-                {loading ? 'Billing...' : chip ? (chip.trialActive ? `Trial ${chip.trialDaysLeft ?? '?'}d left` : `${planLabel(chip.planCode)} ${chip.usagePct}%`) : 'Billing'}
+                {loading ? 'Billing...' : chip ? (chip.trialActive ? `Trial ${chip.trialDaysLeft ?? '?'}d left` : `${planLabel(chip.planCode)} ${chip.usagePct}%${appSumoAllowanceUsedUp ? ' · own AI key' : ''}`) : 'Billing'}
             </button>
             {chip && isOpen && (
                 <div className="pointer-events-auto absolute left-1/2 top-full z-[110] mt-1 w-80 -translate-x-1/2 rounded-lg border border-slate-600 bg-slate-900/95 p-3 opacity-100 transition-all duration-150">
@@ -435,10 +454,10 @@ const BillingChip: React.FC = () => {
                             <div className="mt-2 flex items-center gap-2">
                                 {isCloudMode() && (
                                     <button
-                                        onClick={(e) => { e.stopPropagation(); navigate('/settings-subscriptions-overview'); }}
+                                        onClick={goUpgrade}
                                         className="flex-1 py-1 bg-red-600 hover:bg-red-500 rounded text-red-50 font-semibold transition-colors"
                                     >
-                                        Upgrade Now
+                                        {upgradeLabel || 'Upgrade Now'}
                                     </button>
                                 )}
                                 {showFirstPaidTrialBadge && (
@@ -453,15 +472,15 @@ const BillingChip: React.FC = () => {
                         <div className="mt-2 rounded bg-amber-950/50 border border-amber-500/50 p-2 text-[11px]">
                             <p className="text-amber-200 font-semibold">LOC Usage Exhausted</p>
                             <p className="text-amber-300/90 mt-0.5">
-                                You've used {chip.locUsed.toLocaleString()} of {chip.locLimit > 0 ? chip.locLimit.toLocaleString() : 'N/A'} LOC ({chip.usagePct}%). Please upgrade to continue.
+                                You've used {chip.locUsed.toLocaleString()} of {chip.locLimit > 0 ? chip.locLimit.toLocaleString() : 'N/A'} LOC ({chip.usagePct}%). {isAppSumo ? 'Change your tier on AppSumo, or wait for the reset on the 1st.' : 'Please upgrade to continue.'}
                             </p>
                             <div className="mt-1 flex items-center gap-2">
                                 {isCloudMode() && (
                                     <button
-                                        onClick={(e) => { e.stopPropagation(); navigate('/settings-subscriptions-overview'); }}
+                                        onClick={goUpgrade}
                                         className="flex-1 py-1 bg-amber-600 hover:bg-amber-500 rounded text-amber-50 font-semibold transition-colors"
                                     >
-                                        Upgrade Plan
+                                        {upgradeLabel || 'Upgrade Plan'}
                                     </button>
                                 )}
                                 {showFirstPaidTrialBadge && (
@@ -476,15 +495,15 @@ const BillingChip: React.FC = () => {
                         <div className="mt-2 rounded bg-amber-950/50 border border-amber-500/50 p-2 text-[11px]">
                             <p className="text-amber-200 font-semibold">⚠️ LOC Usage Nearing Limit</p>
                             <p className="text-amber-300/90 mt-0.5">
-                                You've used {chip.locUsed.toLocaleString()} of {chip.locLimit > 0 ? chip.locLimit.toLocaleString() : 'N/A'} LOC ({chip.usagePct}%). Upgrade to avoid interruption.
+                                You've used {chip.locUsed.toLocaleString()} of {chip.locLimit > 0 ? chip.locLimit.toLocaleString() : 'N/A'} LOC ({chip.usagePct}%). {isAppSumo ? 'Change your tier on AppSumo to avoid interruption.' : 'Upgrade to avoid interruption.'}
                             </p>
                             <div className="mt-1 flex items-center gap-2">
                                 {isCloudMode() && (
                                     <button
-                                        onClick={(e) => { e.stopPropagation(); navigate('/settings-subscriptions-overview'); }}
+                                        onClick={goUpgrade}
                                         className="flex-1 py-1 bg-amber-600 hover:bg-amber-500 rounded text-amber-50 font-semibold transition-colors"
                                     >
-                                        Upgrade Plan
+                                        {upgradeLabel || 'Upgrade Plan'}
                                     </button>
                                 )}
                                 {showFirstPaidTrialBadge && (
@@ -531,6 +550,24 @@ const BillingChip: React.FC = () => {
                             )}
                         </div>
                     </div>
+                    {appSumoAllowanceKnown && (
+                        <div className={classNames(
+                            'mt-2 rounded border p-2 text-[11px]',
+                            appSumoAllowanceUsedUp ? 'bg-amber-950/50 border-amber-500/50' : 'bg-slate-800/70 border-slate-700'
+                        )}>
+                            <div className="flex items-center justify-between">
+                                <p className={appSumoAllowanceUsedUp ? 'text-amber-200 font-semibold' : 'text-slate-400'}>Free AI allowance</p>
+                                <p className="text-slate-100 font-medium">
+                                    {appSumoAllowanceLeft.toLocaleString()} / {(appSumoLicense?.appsumo_managed_loc_allowance ?? 0).toLocaleString()} LOC left
+                                </p>
+                            </div>
+                            <p className={appSumoAllowanceUsedUp ? 'text-amber-300/90 mt-0.5' : 'text-slate-500 mt-0.5'}>
+                                {appSumoAllowanceUsedUp
+                                    ? 'Used up. Reviews now run on your own AI key.'
+                                    : 'One-time, on our model. Does not reset. After that, reviews use your own AI key.'}
+                            </p>
+                        </div>
+                    )}
                     <p className="text-[10px] text-slate-500 mt-2">Operations are billable actions. Share is your LOC contribution percentage out of org usage.</p>
                     {chip.canViewTeamBreakdown && chip.topMembers.length > 0 && (
                         <div className="mt-2 rounded bg-slate-800/70 border border-slate-700 p-2">
@@ -549,10 +586,10 @@ const BillingChip: React.FC = () => {
                         <div className="mt-3 flex items-center gap-2">
                             {isCloudMode() && (
                                 <button
-                                    onClick={(e) => { e.stopPropagation(); navigate('/settings-subscriptions-overview'); }}
+                                    onClick={goUpgrade}
                                     className="flex-1 py-1.5 bg-blue-600 hover:bg-blue-500 rounded text-white text-xs font-semibold transition-colors shadow-sm"
                                 >
-                                    Upgrade Plan
+                                    {upgradeLabel || 'Upgrade Plan'}
                                 </button>
                             )}
                             {showFirstPaidTrialBadge && (

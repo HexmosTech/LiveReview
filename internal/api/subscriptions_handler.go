@@ -15,6 +15,7 @@ import (
 	"github.com/livereview/internal/api/auth"
 	"github.com/livereview/internal/license"
 	"github.com/livereview/internal/license/payment"
+	storagelicense "github.com/livereview/storage/license"
 )
 
 type SubscriptionResponse struct {
@@ -97,7 +98,7 @@ type CreateSubscriptionRequest struct {
 func resolvePlanCodeFromRequest(req CreateSubscriptionRequest) (license.PlanType, error) {
 	if strings.TrimSpace(req.PlanCode) != "" {
 		planCode := license.PlanType(strings.TrimSpace(req.PlanCode))
-		if !planCode.IsValid() {
+		if !planCode.IsRazorpayTarget() {
 			return "", echo.NewHTTPError(http.StatusBadRequest, "invalid plan_code")
 		}
 		if planCode.GetLimits().MonthlyPriceUSD <= 0 {
@@ -186,6 +187,17 @@ func (h *SubscriptionsHandler) CreateSubscription(c echo.Context) error {
 			return c.JSON(httpErr.Code, map[string]string{"error": message})
 		}
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+	}
+
+	// An AppSumo org's plan is owned by its AppSumo license: never start a Razorpay subscription for it.
+	if h.db != nil {
+		state, err := storagelicense.NewPlanChangeStore(h.db).GetOrgBillingState(c.Request().Context(), orgID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to fetch billing state"})
+		}
+		if err == nil && license.PlanType(state.CurrentPlanCode).IsAppSumo() {
+			return c.JSON(http.StatusConflict, map[string]string{"error": ErrMsgAppSumoPlan})
+		}
 	}
 
 	// Determine mode (test vs live)

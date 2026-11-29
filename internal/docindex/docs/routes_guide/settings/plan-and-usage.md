@@ -37,8 +37,33 @@ The Control sub-tab links out to the standalone advanced assignment page at
 - Open the payment link.
 - Upgrade the plan (links to [Subscribe](../subscribe.md)).
 
+## AppSumo plans
+
+Organizations on an AppSumo lifetime tier (`appsumo_t1`–`appsumo_t4`) see a
+different Overview and Control view, with two separate meters. Every review
+counts against both:
+
+- **This month**: reviewed LOC against the tier's monthly cap (100K, 200K,
+  400K or 800K), with the date it resets (the 1st of each month).
+- **Free AI allowance**: how much of the one-time 30K LOC on our model is
+  left. It never resets. Once it is used up (marked **Used up**), reviews run
+  on the organization's own AI key. A key added earlier is used first.
+
+The page also shows a **Lifetime** and **Unlimited users** badge and a
+**Change tier on AppSumo** button that opens the purchase on AppSumo. While
+the numbers load the meters show a placeholder, and if loading fails there is
+a **Retry** button. There is no cancel, renew, seat, currency, expiry or
+Razorpay checkout for these plans: the tier is changed on AppSumo. Breakdown
+works the same as for every plan.
+
+The billing chip in the navbar shows the same two numbers. Its popover has a
+**Free AI allowance** row, its upgrade buttons read **Change tier on AppSumo**,
+and once the allowance is used up the chip adds "own AI key".
+See [AppSumo Redemption](../licenses/appsumo-redeem.md).
+
 ## Related pages
 
 [Settings overview](settings-overview.md), [Subscribe](../subscribe.md),
+[AppSumo Redemption](../licenses/appsumo-redeem.md),
 [Settings → License](license.md),
 [License Management](../licenses/license-management.md)

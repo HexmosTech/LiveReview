@@ -658,6 +658,10 @@ func (s *Server) GitHubAppCallback(c echo.Context) error {
 	// (say, only offered an installation another LiveReview account uses): it offers Connect and then the next steps.
 	next := ""
 	switch {
+	case state.Src == ghSrcAppSumo:
+		// AppSumo buyers signed in from the redeem page; send them back there to claim (the token waits in
+		// the tab's sessionStorage). No launch-trial grant: the free allowance comes with the claim.
+		next = ghNextAppSumo
 	case state.Mode == ghModeSignin && !explicit && alreadyConnected && !provisioned.CreatedOrg:
 		next = ghNextGitProviders
 	case state.GetStarted:
@@ -769,6 +773,9 @@ func (s *Server) auditBoundGitHubAppConnect(ctx context.Context, state *ghState,
 // ghSrcLaunchTrial is the /gh-login?src= value of the Product Hunt launch CTA. New orgs created through it may
 // run reviews on the LiveReview model while on the Free plan (within its monthly LOC limit).
 const ghSrcLaunchTrial = "launch-trial"
+
+// ghSrcAppSumo is the /gh-login?src= value used by the AppSumo redeem page.
+const ghSrcAppSumo = "appsumo"
 
 // grantLaunchTrialManagedAI records that grant and adds the org's "LiveReview AI Model" connector. A failure only
 // logs: sign-in carries on and the user can still add their own AI key.

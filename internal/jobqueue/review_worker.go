@@ -279,8 +279,13 @@ func (w *DiffReviewWorker) Work(ctx context.Context, job *river.Job[DiffReviewJo
 
 	if preflightResult.Blocked {
 		errorCode := "quota_exceeded"
-		errorMessage := fmt.Sprintf("Operation requires %d LOC, but you only have %d remaining this month. Upgrade your plan to continue.",
-			billableLOC, preflightResult.LOCRemainingMonth)
+		nextStep := "Upgrade your plan to continue."
+		if planCode.IsAppSumo() {
+			// AppSumo tiers change on AppSumo, not through our checkout.
+			nextStep = "Change your tier on AppSumo, or wait for the monthly reset on the 1st."
+		}
+		errorMessage := fmt.Sprintf("Operation requires %d LOC, but you only have %d remaining this month. %s",
+			billableLOC, preflightResult.LOCRemainingMonth, nextStep)
 		if preflightResult.BlockReason == "trial_readonly" {
 			errorCode = "trial_readonly"
 			errorMessage = "Trial period ended; review operations are read-only until plan update"

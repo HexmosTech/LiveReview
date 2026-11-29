@@ -1,0 +1,128 @@
+package api
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/labstack/echo/v4"
+	_ "github.com/lib/pq"
+
+	"github.com/livereview/internal/auditlog"
+	appsumosvc "github.com/livereview/internal/license/appsumo"
+)
+
+func appSumoTestHandlers(db *sql.DB, cfg appsumosvc.Config) *appSumoHandlers {
+	return &appSumoHandlers{svc: appsumosvc.NewService(db, nil, cfg, auditlog.NewRecorder(db), nil)}
+}
+
+func appSumoSign(key, ts, body string) string {
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte(ts + body))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func callWebhook(h *appSumoHandlers, body, ts, sig string) *httptest.ResponseRecorder {
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/appsumo", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if ts != "" {
+		req.Header.Set("X-Appsumo-Timestamp", ts)
+	}
+	if sig != "" {
+		req.Header.Set("X-Appsumo-Signature", sig)
+	}
+	rec := httptest.NewRecorder()
+	_ = h.Webhook(e.NewContext(req, rec))
+	return rec
+}
+
+func TestAppSumoWebhookNotConfiguredReturns503(t *testing.T) {
+	h := appSumoTestHandlers(nil, appsumosvc.Config{})
+	if rec := callWebhook(h, `{}`, "1", "00"); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", rec.Code)
+	}
+}
+
+func TestAppSumoWebhookBadOrStaleSignatureReturns401(t *testing.T) {
+	h := appSumoTestHandlers(nil, appsumosvc.Config{PrivateKeys: []string{"key"}})
+	body := `{"license_key":"00000000-aaaa-1111-bbbb-abcdef012345","event":"activate","created_at":1,"tier":1}`
+	now := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	if rec := callWebhook(h, body, now, appSumoSign("wrong", now, body)); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("bad signature: status = %d, want 401", rec.Code)
+	}
+	stale := strconv.FormatInt(time.Now().Add(-10*time.Minute).UnixMilli(), 10)
+	if rec := callWebhook(h, body, stale, appSumoSign("key", stale, body)); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("stale timestamp: status = %d, want 401", rec.Code)
+	}
+	if rec := callWebhook(h, body, "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("missing headers: status = %d, want 401", rec.Code)
+	}
+}
+
+func TestAppSumoWebhookOversizedBodyRejected(t *testing.T) {
+	h := appSumoTestHandlers(nil, appsumosvc.Config{PrivateKeys: []string{"key"}})
+	body := strings.Repeat("a", appSumoWebhookMaxBody+10)
+	now := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	if rec := callWebhook(h, body, now, appSumoSign("key", now, body)); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413", rec.Code)
+	}
+}
+
+// A signed test webhook (sent when the URL is saved in the portal) must get 200 {"success":true}.
+func TestAppSumoWebhookSignedTestEventReturns200(t *testing.T) {
+	db, err := sql.Open("postgres", testDatabaseURL())
+	if err != nil || db.Ping() != nil {
+		t.Skip("db not reachable")
+	}
+	defer db.Close()
+	var reg sql.NullString
+	if err := db.QueryRow(`SELECT to_regclass('public.appsumo_webhook_events')::text`).Scan(&reg); err != nil || !reg.Valid {
+		t.Skip("appsumo migrations not applied")
+	}
+	key := "00000000-aaaa-1111-bbbb-" + strconv.FormatInt(time.Now().UnixNano()%1_000_000_000_000, 10)
+	for len(key) < 36 {
+		key += "0"
+	}
+	defer db.Exec(`DELETE FROM appsumo_webhook_events WHERE license_key = $1`, key)
+	h := appSumoTestHandlers(db, appsumosvc.Config{PrivateKeys: []string{"key"}})
+	body := `{"license_key":"` + key + `","event":"activate","created_at":1,"tier":1,"test":true}`
+	now := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	rec := callWebhook(h, body, now, appSumoSign("key", now, body))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"success":true`) {
+		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAppSumoOAuthCallbackWithoutCodeReturns200(t *testing.T) {
+	h := appSumoTestHandlers(nil, appsumosvc.Config{})
+	e := echo.New()
+	rec := httptest.NewRecorder()
+	_ = h.OAuthCallback(e.NewContext(httptest.NewRequest(http.MethodGet, "/api/v1/appsumo/oauth/callback", nil), rec))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (AppSumo URL validation)", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	_ = h.OAuthCallback(e.NewContext(httptest.NewRequest(http.MethodGet, "/api/v1/appsumo/oauth/callback?code=abc", nil), rec))
+	if rec.Code != http.StatusFound || !strings.Contains(rec.Header().Get("Location"), "error=not_configured") {
+		t.Fatalf("unconfigured callback: status = %d location = %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestAppSumoRoutesNotRegisteredOnSelfHosted(t *testing.T) {
+	s := &Server{echo: echo.New(), deploymentConfig: &DeploymentConfig{IsCloud: false}}
+	v1 := s.echo.Group("/api/v1")
+	s.registerAppSumoRoutes(v1, nil)
+	for _, r := range s.echo.Routes() {
+		if strings.Contains(r.Path, "appsumo") {
+			t.Fatalf("self-hosted registered AppSumo route %s %s", r.Method, r.Path)
+		}
+	}
+}

@@ -542,6 +542,66 @@ ALTER SEQUENCE public.api_keys_id_seq OWNED BY public.api_keys.id;
 
 
 --
+-- Name: appsumo_licenses; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.appsumo_licenses (
+    license_key uuid NOT NULL,
+    tier integer,
+    status text NOT NULL,
+    org_id bigint,
+    superseded_by uuid,
+    prev_license_key uuid,
+    change_plan_url text,
+    last_event_created_at bigint DEFAULT 0 NOT NULL,
+    last_event_rank smallint DEFAULT '-1'::integer NOT NULL,
+    claimed_by_user_id bigint,
+    claimed_at timestamp with time zone,
+    source text NOT NULL,
+    test boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    released_org_id bigint,
+    CONSTRAINT appsumo_licenses_source_check CHECK ((source = ANY (ARRAY['webhook'::text, 'oauth'::text]))),
+    CONSTRAINT appsumo_licenses_status_check CHECK ((status = ANY (ARRAY['inactive'::text, 'active'::text, 'deactivated'::text])))
+);
+
+
+--
+-- Name: appsumo_redemptions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.appsumo_redemptions (
+    token_hash text NOT NULL,
+    license_key uuid NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    consumed_at timestamp with time zone,
+    consumed_by_user_id bigint,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: appsumo_webhook_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.appsumo_webhook_events (
+    id bigint NOT NULL,
+    license_key uuid NOT NULL,
+    event text NOT NULL,
+    created_at_ms bigint NOT NULL,
+    tier integer,
+    test boolean DEFAULT false NOT NULL,
+    parent_license_key uuid,
+    applied boolean DEFAULT false NOT NULL,
+    outcome text NOT NULL,
+    payload jsonb DEFAULT '{}'::jsonb NOT NULL,
+    received_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT appsumo_webhook_events_outcome_check CHECK ((outcome = ANY (ARRAY['applied'::text, 'duplicate'::text, 'stale'::text, 'test'::text, 'addon_ignored'::text, 'error'::text])))
+);
+
+
+--
 -- Name: audit_archives; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -593,6 +653,18 @@ PARTITION BY RANGE (occurred_at);
 
 
 --
+-- Name: appsumo_webhook_events_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.appsumo_webhook_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
 -- Name: audit_events_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
@@ -602,6 +674,13 @@ CREATE SEQUENCE public.audit_events_id_seq
     NO MINVALUE
     NO MAXVALUE
     CACHE 1;
+
+
+--
+-- Name: appsumo_webhook_events_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.appsumo_webhook_events_id_seq OWNED BY public.appsumo_webhook_events.id;
 
 
 --
@@ -1965,6 +2044,8 @@ CREATE TABLE public.org_billing_state (
     upgrade_loc_grant_current_cycle bigint DEFAULT 0 NOT NULL,
     upgrade_loc_grant_expires_at timestamp with time zone,
     free_managed_ai_granted_at timestamp with time zone,
+    appsumo_managed_loc_allowance bigint,
+    appsumo_managed_started_at timestamp with time zone,
     CONSTRAINT chk_org_billing_loc_used_non_negative CHECK ((loc_used_month >= 0)),
     CONSTRAINT chk_org_billing_period_valid CHECK ((billing_period_end > billing_period_start)),
     CONSTRAINT chk_org_billing_schedule_pair CHECK ((((scheduled_plan_code IS NULL) AND (scheduled_plan_effective_at IS NULL)) OR ((scheduled_plan_code IS NOT NULL) AND (scheduled_plan_effective_at IS NOT NULL)))),
@@ -2329,7 +2410,9 @@ CREATE TABLE public.plan_catalog (
     envelope_show_price boolean DEFAULT true NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    metering_price_usd integer,
     CONSTRAINT chk_plan_catalog_loc_non_negative CHECK (((monthly_loc_limit >= 0) OR (monthly_loc_limit = '-1'::integer))),
+    CONSTRAINT chk_plan_catalog_metering_price_non_negative CHECK (((metering_price_usd IS NULL) OR (metering_price_usd >= 0))),
     CONSTRAINT chk_plan_catalog_price_non_negative CHECK ((monthly_price_usd >= 0)),
     CONSTRAINT chk_plan_catalog_rank_non_negative CHECK ((rank >= 0)),
     CONSTRAINT chk_plan_catalog_trial_config CHECK ((((trial_enabled = true) AND (trial_days > 0)) OR (trial_enabled = false))),
@@ -4443,6 +4526,13 @@ ALTER TABLE ONLY public.api_keys ALTER COLUMN id SET DEFAULT nextval('public.api
 
 
 --
+-- Name: appsumo_webhook_events id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.appsumo_webhook_events ALTER COLUMN id SET DEFAULT nextval('public.appsumo_webhook_events_id_seq'::regclass);
+
+
+--
 -- Name: audit_events id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -4915,6 +5005,38 @@ ALTER TABLE ONLY public.api_keys
 
 ALTER TABLE ONLY public.api_keys
     ADD CONSTRAINT api_keys_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: appsumo_licenses appsumo_licenses_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.appsumo_licenses
+    ADD CONSTRAINT appsumo_licenses_pkey PRIMARY KEY (license_key);
+
+
+--
+-- Name: appsumo_redemptions appsumo_redemptions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.appsumo_redemptions
+    ADD CONSTRAINT appsumo_redemptions_pkey PRIMARY KEY (token_hash);
+
+
+--
+-- Name: appsumo_webhook_events appsumo_webhook_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.appsumo_webhook_events
+    ADD CONSTRAINT appsumo_webhook_events_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: appsumo_webhook_events uq_appsumo_webhook_events_delivery; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.appsumo_webhook_events
+    ADD CONSTRAINT uq_appsumo_webhook_events_delivery UNIQUE (license_key, event, created_at_ms);
 
 
 --
@@ -5942,6 +6064,13 @@ ALTER TABLE ONLY public.webhook_registry
 
 
 --
+-- Name: idx_appsumo_webhook_events_license; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_appsumo_webhook_events_license ON public.appsumo_webhook_events USING btree (license_key, created_at_ms);
+
+
+--
 -- Name: idx_audit_events_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6051,6 +6180,13 @@ CREATE INDEX idx_audit_events_org_severity_time ON ONLY public.audit_events USIN
 --
 
 CREATE INDEX audit_events_2026_10_org_id_severity_occurred_at_idx ON public.audit_events_2026_10 USING btree (org_id, severity, occurred_at DESC);
+
+
+--
+-- Name: uq_appsumo_licenses_bound_org; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_appsumo_licenses_bound_org ON public.appsumo_licenses USING btree (org_id) WHERE ((org_id IS NOT NULL) AND (status <> 'deactivated'::text) AND (superseded_by IS NULL));
 
 
 --
@@ -9755,6 +9891,44 @@ ALTER TABLE ONLY public.api_keys
 
 
 --
+-- Name: appsumo_licenses appsumo_licenses_claimed_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.appsumo_licenses
+    ADD CONSTRAINT appsumo_licenses_claimed_by_user_id_fkey FOREIGN KEY (claimed_by_user_id) REFERENCES public.users(id);
+
+
+--
+-- Name: appsumo_licenses appsumo_licenses_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.appsumo_licenses
+    ADD CONSTRAINT appsumo_licenses_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id);
+
+
+--
+-- Name: appsumo_licenses appsumo_licenses_released_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.appsumo_licenses
+    ADD CONSTRAINT appsumo_licenses_released_org_id_fkey FOREIGN KEY (released_org_id) REFERENCES public.orgs(id);
+
+
+--
+-- Name: appsumo_redemptions appsumo_redemptions_consumed_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.appsumo_redemptions
+    ADD CONSTRAINT appsumo_redemptions_consumed_by_user_id_fkey FOREIGN KEY (consumed_by_user_id) REFERENCES public.users(id);
+
+
+--
+-- PostgreSQL database dump complete
+--
+
+\unrestrict 5Ffpv1NwUSTfjQHUFAHrsih74H3BPyF0odJuyWTDBwegHjxYsXf7Jd6LC0is7xC
+
+--
 -- Name: auth_tokens auth_tokens_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10918,4 +11092,8 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261031120000'),
     ('20261031140000'),
     ('20261106135226'),
-    ('20261120090000');
+    ('20261120090000'),
+    ('20261128120000'),
+    ('20261128130000'),
+    ('20261128130100'),
+    ('20261129120000');
