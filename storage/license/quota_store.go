@@ -126,7 +126,9 @@ func (s *QuotaStore) ResolvePolicy(ctx context.Context, planCode string, provide
 			qpc.input_cost_per_million_tokens_usd,
 			qpc.output_cost_per_million_tokens_usd,
 			qpc.rounding_scale,
-			pc.monthly_price_usd,
+			-- metering_price_usd (NULL for every pre-AppSumo plan) replaces the sale price in quota
+			-- math only, so $0 lifetime plans still meter context like their matching slab.
+			COALESCE(pc.metering_price_usd, pc.monthly_price_usd),
 			pc.monthly_loc_limit
 		FROM quota_policy_catalog qpc
 		JOIN plan_catalog pc ON pc.plan_code = qpc.plan_code

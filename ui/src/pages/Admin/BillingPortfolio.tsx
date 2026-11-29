@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '../../api/apiClient';
 import { useOrgContext } from '../../hooks/useOrgContext';
+import { isCloudMode } from '../../utils/deploymentMode';
+import AppSumoLicensesAdmin from '../../components/AppSumo/AppSumoLicensesAdmin';
 
 type PortfolioSummary = {
   total_orgs: number;
@@ -397,6 +399,8 @@ const BillingPortfolio: React.FC<BillingPortfolioProps> = ({ embedded = false })
           )}
         </div>
       </div>}
+
+      {isCloudMode() && !embedded && <AppSumoLicensesAdmin />}
     </div>
   );
 };

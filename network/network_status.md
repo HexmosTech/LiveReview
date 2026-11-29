@@ -84,3 +84,9 @@ Latest milestone batch note (MF-051, MF-059, MF-073, MF-074, MF-076, MF-083, MF-
 | providersgithub.GetUserByLogin | added | [GetUserByLogin](providers/github/app.go#L326) |
 | hexmos.ExternalProviderSignup | added | [ExternalProviderSignup](hexmos/parse_client.go#L42) |
 | hexmos.ParseAppID | added | [ParseAppID](hexmos/parse_client.go#L17) |
+| appsumo.NewClient | added | [NewClient](appsumo/client.go#L31) |
+| appsumo.UpdatedAtMs | added | [UpdatedAtMs](appsumo/client.go#L70) |
+| appsumo.Error | added | [Error](appsumo/client.go#L109) |
+| appsumo.ExchangeCode | added | [ExchangeCode](appsumo/client.go#L114) |
+| appsumo.FetchOAuthLicense | added | [FetchOAuthLicense](appsumo/client.go#L138) |
+| appsumo.GetLicense | added | [GetLicense](appsumo/client.go#L157) |

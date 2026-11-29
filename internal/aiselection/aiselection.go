@@ -14,6 +14,7 @@ import (
 	"github.com/livereview/internal/review"
 	"github.com/livereview/internal/reviewperf"
 	storageaiconnectors "github.com/livereview/storage/aiconnectors"
+	storageappsumo "github.com/livereview/storage/appsumo"
 )
 
 // Selection holds the resolved leader (and optional helper) AI configuration for a review.
@@ -76,6 +77,15 @@ func GetReviewAISelection(ctx context.Context, db *sql.DB, orgID int64, planCode
 		selection.HelperEnabled = false
 		return selection, nil
 	}
+	if planCode.IsAppSumo() {
+		// The helper always needs the org's own key: only the leader's LOC count against the free allowance,
+		// so a helper on our model would be free use of it.
+		helperConnectors = withoutManaged(helperConnectors)
+		if len(helperConnectors) == 0 {
+			selection.HelperEnabled = false
+			return selection, nil
+		}
+	}
 	helperConfig, err := selectHelperAIConfig(ctx, db, helperConnectors)
 	if err != nil {
 		return nil, err
@@ -88,6 +98,10 @@ func GetReviewAISelection(ctx context.Context, db *sql.DB, orgID int64, planCode
 func selectLeaderAIConfig(ctx context.Context, db *sql.DB, orgID int64, connectors []*aiconnectors.ConnectorRecord, planCode license.PlanType) (review.AIConfig, error) {
 	if planCode == "" {
 		planCode = license.PlanFree30K
+	}
+
+	if planCode.IsAppSumo() {
+		return selectAppSumoLeaderAIConfig(ctx, db, orgID, connectors)
 	}
 
 	if planCode == license.PlanFree30K {
@@ -342,4 +356,89 @@ func buildHostedAutoAIConfig(ctx context.Context, db *sql.DB) (review.AIConfig, 
 		Temperature: 0.4,
 		Config:      configMap,
 	}, nil
+}
+
+// ErrAppSumoAllowanceUsed is returned when an AppSumo org has used its free LOC on our model and has not
+// added its own AI key.
+var ErrAppSumoAllowanceUsed = fmt.Errorf("your free %dK LOC on our model is used up. Add your own AI key in AI Settings to keep reviewing", license.AppSumoManagedLOCAllowance/1000)
+
+// selectAppSumoLeaderAIConfig: AppSumo plans are BYOK, with a one-time free allowance on our model.
+// The org's own key always wins; otherwise our model serves reviews while allowance remains (tagged
+// appsumo_trial so they count against it). It never falls through to the paid plans' hosted default.
+func selectAppSumoLeaderAIConfig(ctx context.Context, db *sql.DB, orgID int64, connectors []*aiconnectors.ConnectorRecord) (review.AIConfig, error) {
+	var managed *aiconnectors.ConnectorRecord
+	for _, c := range connectors {
+		if c.ProviderName != aidefault.ProviderName {
+			return buildBYOKAIConfig(ctx, db, c, "byok_required")
+		}
+		if managed == nil {
+			managed = c
+		}
+	}
+	if managed == nil {
+		return review.AIConfig{}, fmt.Errorf("no AI connector is configured. Add your own AI key in AI Settings to start reviewing")
+	}
+	remaining, err := appSumoAllowanceRemaining(ctx, db, orgID)
+	if err != nil {
+		return review.AIConfig{}, err
+	}
+	// Checked before the review, with no reservation: reviews already running when the allowance runs out
+	// may finish over it. Accepted (see docs/appsumo-licensing-plan.md).
+	if remaining <= 0 {
+		return review.AIConfig{}, ErrAppSumoAllowanceUsed
+	}
+	cfg, err := buildDefaultAIConfig(ctx, db, managed)
+	if err != nil {
+		return review.AIConfig{}, err
+	}
+	cfg.Config["ai_execution_source"] = storageappsumo.ExecutionSourceAppSumoTrial
+	return cfg, nil
+}
+
+func appSumoAllowanceRemaining(ctx context.Context, db *sql.DB, orgID int64) (int64, error) {
+	allowance, used, err := storageappsumo.ManagedAllowance(ctx, db, orgID)
+	if err != nil {
+		return 0, fmt.Errorf("failed to check the free allowance on our model: %w", err)
+	}
+	if !allowance.Valid {
+		return 0, nil
+	}
+	return allowance.Int64 - used, nil
+}
+
+func withoutManaged(connectors []*aiconnectors.ConnectorRecord) []*aiconnectors.ConnectorRecord {
+	out := make([]*aiconnectors.ConnectorRecord, 0, len(connectors))
+	for _, c := range connectors {
+		if c.ProviderName != aidefault.ProviderName {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// withoutManagedUnlessAllowance drops managed (our model) connectors once an AppSumo org's free
+// allowance is used up.
+func withoutManagedUnlessAllowance(ctx context.Context, db *sql.DB, orgID int64, connectors []*aiconnectors.ConnectorRecord) ([]*aiconnectors.ConnectorRecord, error) {
+	remaining, err := appSumoAllowanceRemaining(ctx, db, orgID)
+	if err != nil {
+		return nil, err
+	}
+	if remaining > 0 {
+		return connectors, nil
+	}
+	out := make([]*aiconnectors.ConnectorRecord, 0, len(connectors))
+	for _, c := range connectors {
+		if c.ProviderName != aidefault.ProviderName {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+// WithoutManagedUnlessAllowance is the exported form for Livi chat, which resolves connectors itself.
+func WithoutManagedUnlessAllowance(ctx context.Context, db *sql.DB, orgID int64, planCode license.PlanType, connectors []*aiconnectors.ConnectorRecord) ([]*aiconnectors.ConnectorRecord, error) {
+	if !planCode.IsAppSumo() {
+		return connectors, nil
+	}
+	return withoutManagedUnlessAllowance(ctx, db, orgID, connectors)
 }

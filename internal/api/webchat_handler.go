@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,13 +16,17 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/livereview/internal/aiconnectors"
+	"github.com/livereview/internal/aidefault"
+	"github.com/livereview/internal/aiselection"
 	"github.com/livereview/internal/api/auth"
 	"github.com/livereview/internal/chatstats"
+	"github.com/livereview/internal/license"
 	"github.com/livereview/internal/livisql"
 	"github.com/livereview/internal/mcpagent"
 	"github.com/livereview/internal/vlrender"
 	storageanalytics "github.com/livereview/storage/analytics"
 	storagechat "github.com/livereview/storage/chat"
+	storagelicense "github.com/livereview/storage/license"
 	"github.com/rs/zerolog/log"
 )
 
@@ -754,6 +759,10 @@ func (s *Server) resolveOrgConnector(ctx context.Context, orgID int64) (*aiconne
 	if len(connectors) == 0 {
 		return nil, fmt.Errorf("no AI connectors configured in this organization")
 	}
+	connectors, err = s.appSumoConnectorOrder(ctx, orgID, connectors)
+	if err != nil {
+		return nil, err
+	}
 	for _, record := range connectors {
 		options := storage.GetConnectorOptions(ctx, record)
 		c, err := aiconnectors.NewConnector(ctx, options)
@@ -763,4 +772,41 @@ func (s *Server) resolveOrgConnector(ctx context.Context, orgID int64) (*aiconne
 		return c, nil
 	}
 	return nil, fmt.Errorf("all AI connectors failed to initialize")
+}
+
+// appSumoConnectorOrder applies the AppSumo AI rules to connectors that a non-review path (Livi chat, PR
+// comment replies) picks from itself: the org's own key comes first, and our model is dropped once the free
+// allowance is used up. Every other plan gets its connectors back unchanged.
+func (s *Server) appSumoConnectorOrder(ctx context.Context, orgID int64, connectors []*aiconnectors.ConnectorRecord) ([]*aiconnectors.ConnectorRecord, error) {
+	state, err := storagelicense.NewPlanChangeStore(s.db).GetOrgBillingState(ctx, orgID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return connectors, nil
+	}
+	if err != nil {
+		// Unknown plan: failing is safer than possibly serving an AppSumo org on our model for free.
+		return nil, fmt.Errorf("failed to read the organization's plan: %w", err)
+	}
+	plan := license.PlanType(state.CurrentPlanCode)
+	if !plan.IsAppSumo() {
+		return connectors, nil
+	}
+	filtered, err := aiselection.WithoutManagedUnlessAllowance(ctx, s.db, orgID, plan, connectors)
+	if err != nil {
+		return nil, err
+	}
+	if len(filtered) == 0 {
+		return nil, fmt.Errorf("no AI connectors configured in this organization: your free LOC on our model is used up, so add your own AI key")
+	}
+	ordered := make([]*aiconnectors.ConnectorRecord, 0, len(filtered))
+	for _, c := range filtered {
+		if c.ProviderName != aidefault.ProviderName {
+			ordered = append(ordered, c)
+		}
+	}
+	for _, c := range filtered {
+		if c.ProviderName == aidefault.ProviderName {
+			ordered = append(ordered, c)
+		}
+	}
+	return ordered, nil
 }

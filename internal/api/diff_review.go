@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/livereview/internal/api/auth"
 	apimiddleware "github.com/livereview/internal/api/middleware"
 	"github.com/livereview/internal/blobstore"
 	"github.com/livereview/internal/diffutil"
@@ -64,8 +65,20 @@ type DiffReviewResult struct {
 // Authentication is handled by middleware. This handler creates the review record,
 // marks it as processing, and enqueues the job for async execution by the worker.
 func (s *Server) DiffReview(c echo.Context) error {
-	orgID := c.Get("org_id").(int64)
-	userID := c.Get("user_id").(int64)
+	orgID, ok := c.Get("org_id").(int64)
+	if !ok || orgID <= 0 {
+		return JSONErrorWithEnvelope(c, http.StatusUnauthorized, "missing org context")
+	}
+	// API keys set user_id; a session (JWT) only sets the authenticated user. Accept both.
+	userID, _ := c.Get("user_id").(int64)
+	if userID <= 0 {
+		if u := auth.GetUser(c); u != nil {
+			userID = u.ID
+		}
+	}
+	if userID <= 0 {
+		return JSONErrorWithEnvelope(c, http.StatusUnauthorized, "missing user context")
+	}
 	actorUserID := userID
 	log.Printf("[DiffReview] Extracted from context: userID=%d, orgID=%d", userID, orgID)
 

@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { FcGoogle } from 'react-icons/fc';
-import { FaCheck, FaEnvelope, FaLinkedinIn } from 'react-icons/fa6';
-import { Icons } from '../../components/UIPrimitives';
+import { ContinueWithGitHubButton, OtherSignInMethods, SIGN_IN_POINTS, SignInHeadline, SignInPoints, SignInShell } from '../../components/Auth/SignInCard';
 import { FullScreenLoader } from '../../components/FullScreenLoader';
 import { getPublicUIConfig, githubAppSignInUrl } from '../../api/githubApp';
 import { isCloudMode } from '../../utils/deploymentMode';
@@ -14,20 +12,6 @@ import { hexmosSigninUrl } from '../../utils/hexmosSignin';
 // /get-started/github instead.
 
 const SRC_PATTERN = /^[a-z0-9_-]{1,32}$/;
-
-const POINTS = [
-    'Risk scoring decides which PRs are safe to ship without a human',
-    'Your team only spends review time on risky and critical changes',
-    'Connect GitHub and see it on a real pull request in about 2 minutes',
-];
-
-// The other sign-in methods, as brand tiles. Each one goes straight to the Hexmos sign-in page, which offers all of
-// them, and comes back to the app root like the normal Cloud login.
-const OTHER_SIGN_INS = [
-    { label: 'Google', icon: <FcGoogle className="h-3.5 w-3.5" />, className: 'bg-white hover:bg-gray-200' },
-    { label: 'LinkedIn', icon: <FaLinkedinIn className="h-3.5 w-3.5 text-white" />, className: 'bg-[#0A66C2] hover:bg-[#004182]' },
-    { label: 'Email', icon: <FaEnvelope className="h-3.5 w-3.5 text-white" />, className: 'bg-gray-600 hover:bg-gray-500' },
-];
 
 const GhLogin: React.FC = () => {
     const location = useLocation();
@@ -75,58 +59,18 @@ const GhLogin: React.FC = () => {
     }
 
     return (
-        <div className="min-h-screen flex items-center justify-center bg-gray-900 px-4 py-10 text-gray-100">
-            <div className="w-full max-w-xl">
-                <div className="flex justify-center mb-8">
-                    <img src="/assets/logo-horizontal.svg" alt="LiveReview" className="h-16 w-auto" />
-                </div>
-                <div className="bg-gray-800 rounded-lg p-10 shadow-xl shadow-black/20">
-                    <h1 className="text-2xl font-bold text-white leading-snug">
-                        Auto-approve up to 50% of your pull requests, safely
-                    </h1>
-
-                    <ul className="mt-8 space-y-2.5 text-sm text-gray-200 leading-relaxed">
-                        {POINTS.map((point) => (
-                            <li key={point} className="flex items-start gap-2.5">
-                                <FaCheck className="mt-1 h-3.5 w-3.5 flex-shrink-0 text-green-400" aria-hidden="true" />
-                                <span>{point}</span>
-                            </li>
-                        ))}
-                    </ul>
-
-                    <div className="mt-8">
-                        <button
-                            type="button"
-                            onClick={start}
-                            className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-black px-5 py-3.5 text-base font-medium text-white transition-colors hover:bg-gray-950 focus:outline-none focus:ring-2 focus:ring-gray-400 focus:ring-offset-2 focus:ring-offset-gray-800"
-                        >
-                            <Icons.GitHub />
-                            Continue with GitHub
-                        </button>
-                    </div>
-
-                    <div className="mt-6">
-                        <p className="text-sm text-gray-400">Or sign in with</p>
-                        <div className="mt-2 flex items-center gap-2">
-                            {OTHER_SIGN_INS.map(({ label, icon, className }) => (
-                                <button
-                                    key={label}
-                                    type="button"
-                                    title={label}
-                                    aria-label={`Sign in with ${label}`}
-                                    onClick={() => {
-                                        window.location.href = hexmosSigninUrl(`${window.location.origin}/`);
-                                    }}
-                                    className={`inline-flex h-8 w-8 items-center justify-center rounded transition focus:outline-none focus:ring-2 focus:ring-gray-400 focus:ring-offset-2 focus:ring-offset-gray-800 ${className}`}
-                                >
-                                    {icon}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                </div>
+        <SignInShell>
+            <SignInHeadline />
+            <SignInPoints points={SIGN_IN_POINTS} />
+            <div className="mt-8">
+                <ContinueWithGitHubButton onClick={start} />
             </div>
-        </div>
+            <OtherSignInMethods
+                onSelect={() => {
+                    window.location.href = hexmosSigninUrl(`${window.location.origin}/`);
+                }}
+            />
+        </SignInShell>
     );
 };
 

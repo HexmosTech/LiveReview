@@ -64,6 +64,14 @@ Generated from `internal/auditlog/catalog.go`.
 | `auto_approve.policy.create` | `settings` | policy | warning | Auto-approve policy created | An auto-approve policy was created. |
 | `auto_approve.policy.delete` | `settings` | policy | warning | Auto-approve policy deleted | An auto-approve policy was deleted. |
 | `auto_approve.policy.update` | `settings` | policy | warning | Auto-approve policy updated | An auto-approve policy was changed. |
+| `billing.appsumo_license.admin_rebind` | `billing` | appsumo_license | critical | AppSumo license moved | A super admin attached an AppSumo license to another organization. |
+| `billing.appsumo_license.admin_set_tier` | `billing` | appsumo_license | critical | AppSumo tier set by admin | A super admin corrected an AppSumo license's tier. |
+| `billing.appsumo_license.admin_unbind` | `billing` | appsumo_license | critical | AppSumo license unbound | A super admin detached an AppSumo license from its organization. |
+| `billing.appsumo_license.claim` | `billing` | appsumo_license | critical | AppSumo license claimed | An AppSumo lifetime license was attached to the organization. |
+| `billing.appsumo_license.deactivate` | `billing` | appsumo_license | critical | AppSumo license deactivated | An AppSumo license was refunded or deactivated and the organization moved to the Free plan. |
+| `billing.appsumo_license.tier_change` | `billing` | appsumo_license | critical | AppSumo tier changed | The organization's AppSumo tier changed after an upgrade or downgrade on AppSumo. |
+| `billing.appsumo_redemption.lookup` | `billing` | appsumo_license | info | AppSumo redemption viewed | A signed-in user opened an AppSumo redemption to choose an organization. |
+| `billing.appsumo_webhook.apply` | `billing` | appsumo_license | info | AppSumo webhook applied | A signed AppSumo licensing webhook was recorded. |
 | `billing.payment.failed` | `billing` | subscription | warning | Payment failed | A billing payment failed. |
 | `billing.plan.change` | `billing` | subscription | critical | Plan changed | The organization's plan changed. |
 | `billing.subscription.cancel` | `billing` | subscription | critical | Subscription cancelled | A subscription was cancelled. |

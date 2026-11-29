@@ -58,6 +58,16 @@ def load_mode_keys(config: dict, mode: str) -> set[str]:
     return (base_keys | add_keys) - remove_keys
 
 
+def load_optional_keys(config: dict, mode: str) -> set[str]:
+    """Keys a mode allows but does not require (they may be absent or empty).
+
+    For example the AppSumo keys: AppSumo issues them only after the deployed URLs validate, so the
+    first deploy must succeed without them.
+    """
+    mode_cfg = config.get("modes", {}).get(mode, {})
+    return set(config.get("optional_keys", [])) | set(mode_cfg.get("optional", []))
+
+
 def strip_enclosing_quotes(val: str) -> str:
     """Safely strip outer enclosing matching quotes without mangling internal quotes."""
     val = val.strip()
@@ -113,8 +123,9 @@ def verify_env(filepath_str: str, mode: str) -> int:
         if k not in parsed or not parsed[k]:
             missing_keys.append(k)
 
-    # 4. Check for unregistered new keys
-    unregistered_keys = sorted(list(found_keys - expected_keys))
+    # 4. Check for unregistered new keys (optional keys are registered, just not required)
+    optional_keys = load_optional_keys(config, mode) - expected_keys
+    unregistered_keys = sorted(list(found_keys - expected_keys - optional_keys))
 
     # 4b. Cloud-storage credentials are not deploy-env configuration. They
     # live in system_settings.blob_storage (Settings -> Storage) so they can be

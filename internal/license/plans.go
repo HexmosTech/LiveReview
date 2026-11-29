@@ -28,7 +28,17 @@ type PlanLimits struct {
 	MonthlyPriceUSD  int      // whole USD for now
 	TrialDays        int      // 0 means no trial
 	Features         []string // list of feature flags
+	// Unlisted plans are never offered or accepted by self-serve (Razorpay) billing. The zero value
+	// means listed, so every plan that existed before this field keeps its behaviour.
+	Unlisted bool
+	// MeteringPriceUSD feeds quota math (context allowance) in place of MonthlyPriceUSD when > 0.
+	// 0 means "use MonthlyPriceUSD", which keeps every existing plan's metering unchanged.
+	MeteringPriceUSD int
 }
+
+// FeatureAppSumoLTD marks a lifetime plan sold through AppSumo. Such plans are never sold, changed or
+// cancelled through Razorpay.
+const FeatureAppSumoLTD = "appsumo_ltd"
 
 // FreePlanMaxMembers is how many active members a Cloud Free org may have (the same cap as the
 // self-hosted Community tier). It is a constant rather than PlanLimits.MaxUsers because
@@ -192,6 +202,36 @@ func (p PlanType) HasFeature(feature string) bool {
 func (p PlanType) IsValid() bool {
 	_, exists := PlanDefinitions[p]
 	return exists
+}
+
+// IsAppSumo reports whether the plan is an AppSumo lifetime plan.
+func (p PlanType) IsAppSumo() bool {
+	return p.IsValid() && p.HasFeature(FeatureAppSumoLTD)
+}
+
+// IsRazorpayTarget reports whether self-serve billing may move an org onto this plan. It rejects only
+// AppSumo and unlisted plans, so every target that was accepted before (including free_30k for a
+// downgrade) is still accepted.
+func (p PlanType) IsRazorpayTarget() bool {
+	if !p.IsValid() {
+		return false
+	}
+	limits := p.GetLimits()
+	return !limits.Unlisted && !p.HasFeature(FeatureAppSumoLTD)
+}
+
+// IsPurchasable reports whether the plan is shown as a card a user can buy: a listed, paid,
+// non-AppSumo plan.
+func (p PlanType) IsPurchasable() bool {
+	return p.IsRazorpayTarget() && p.GetLimits().MonthlyPriceUSD > 0
+}
+
+// EffectiveMeteringPriceUSD is the price quota math uses for the context allowance.
+func (l PlanLimits) EffectiveMeteringPriceUSD() int {
+	if l.MeteringPriceUSD > 0 {
+		return l.MeteringPriceUSD
+	}
+	return l.MonthlyPriceUSD
 }
 
 // String returns the string representation of the plan type

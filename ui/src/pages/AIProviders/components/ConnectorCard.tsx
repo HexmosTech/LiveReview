@@ -6,6 +6,7 @@ import {
     Badge,
     Avatar
 } from '../../../components/UIPrimitives';
+import AppSumoAllowanceNote from '../../../components/AppSumo/AppSumoAllowanceNote';
 
 interface ConnectorCardProps {
     connector: AIConnector;
@@ -59,6 +60,7 @@ const ConnectorCard: React.FC<ConnectorCardProps> = ({
                                     </Badge>
                                 )}
                             </div>
+                            {isManaged && <AppSumoAllowanceNote />}
                             {!isManaged && connector.providerName !== 'gemini-enterprise' && (
                                 <p className="text-sm text-slate-300 truncate">
                                     API Key: {connector.apiKey && connector.apiKey.length > 4

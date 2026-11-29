@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import AppSumoPlanPanel from '../../components/AppSumo/AppSumoPlanPanel';
+import { appSumoTierLabel, isAppSumoPlanCode } from '../../api/appsumo';
 import { useNavigate } from 'react-router-dom';
 import moment from 'moment-timezone';
 import { isCloudMode } from '../../utils/deploymentMode';
@@ -122,7 +124,14 @@ type BillingPlan = {
   trial_days: number;
   prices?: Partial<Record<PurchaseCurrency, BillingPlanPrice>>;
   resolution_errors?: Partial<Record<string, string>>;
+  purchasable?: boolean;
+  source?: 'appsumo' | 'razorpay' | 'free' | 'enterprise';
 };
+
+// Plans self-serve billing may offer (upgrade/downgrade targets, cards, defaults). AppSumo plans stay in
+// available_plans only so the current plan can be looked up; they are never offered here. A response
+// without `source` (older backend) keeps every plan, exactly as before.
+const isSelfServePlan = (plan: BillingPlan): boolean => plan.source !== 'appsumo';
 
 type TrialEligibilitySummary = {
   status?: 'eligible' | 'already_used' | 'reserved' | 'unknown';
@@ -581,6 +590,9 @@ const OverviewTab: React.FC<{ navigate: any; mode?: 'full' | 'breakdown' | 'cont
   const licenseExpiresAt = currentOrg?.license_expires_at;
   const isFree = currentPlanCode === 'free_30k' || currentPlanCode === 'free';
   const isTeamPlan = !isFree;
+  // AppSumo lifetime tiers get their own panel (see the early return before the main render); every
+  // Razorpay/Free code path below is unchanged.
+  const isAppSumoPlan = isAppSumoPlanCode(currentPlanCode);
   const canManageBilling = isSuperAdmin || currentOrg?.role === 'owner' || currentOrg?.role === 'admin';
   const effectivePlanDisplayCurrency: PurchaseCurrency = (!isFree && currentPlanCurrency) ? currentPlanCurrency : purchaseCurrency;
 
@@ -745,9 +757,11 @@ const OverviewTab: React.FC<{ navigate: any; mode?: 'full' | 'breakdown' | 'cont
     const current = billingStatus.available_plans.find((p) => p.plan_code === billingStatus.billing.current_plan_code);
     if (!current) return;
     const upgrades = billingStatus.available_plans
+      .filter(isSelfServePlan)
       .filter((p) => p.monthly_loc_limit > current.monthly_loc_limit)
       .sort((a, b) => a.monthly_loc_limit - b.monthly_loc_limit);
     const downgrades = billingStatus.available_plans
+      .filter(isSelfServePlan)
       .filter((p) => p.monthly_loc_limit < current.monthly_loc_limit)
       .sort((a, b) => b.monthly_loc_limit - a.monthly_loc_limit);
     if (!selectedUpgradePlan && upgrades.length > 0) {
@@ -1349,6 +1363,7 @@ const OverviewTab: React.FC<{ navigate: any; mode?: 'full' | 'breakdown' | 'cont
 
   const getPlanDisplayName = (plan: string) => {
     const normalized = plan.toLowerCase();
+    if (isAppSumoPlanCode(normalized)) return appSumoTierLabel(normalized);
     if (normalized === 'team_32usd') return 'Team 32 USD (100k LOC)';
     if (normalized === 'loc_200k') return 'Team 64 USD (200k LOC)';
     if (normalized === 'loc_400k') return 'Team 128 USD (400k LOC)';
@@ -1401,7 +1416,7 @@ const OverviewTab: React.FC<{ navigate: any; mode?: 'full' | 'breakdown' | 'cont
   const trialEligibility = billingStatus?.billing?.trial_eligibility;
   const trialEligibilityStatus = String(trialEligibility?.status || 'unknown').trim().toLowerCase();
   const trialEligibleForFirstPaidPurchase = Boolean(trialEligibility?.eligible);
-  const sortedPlansByLoc = [...(billingStatus?.available_plans || [])].sort((a, b) => a.monthly_loc_limit - b.monthly_loc_limit);
+  const sortedPlansByLoc = (billingStatus?.available_plans || []).filter(isSelfServePlan).sort((a, b) => a.monthly_loc_limit - b.monthly_loc_limit);
   const maxPaidTrialDays = sortedPlansByLoc.reduce((max, plan) => {
     if (plan.monthly_price_usd <= 0) {
       return max;
@@ -1594,6 +1609,26 @@ const OverviewTab: React.FC<{ navigate: any; mode?: 'full' | 'breakdown' | 'cont
     }
     return 'Upgrade is in progress. Final grant happens after both confirmations complete.';
   })();
+
+  if (isAppSumoPlan && mode !== 'breakdown') {
+    return (
+      <AppSumoPlanPanel
+        planCode={currentPlanCode}
+        // Only real numbers: while /billing/status is loading (or failed) the panel shows a
+        // skeleton or a retry, never "0 / 0".
+        usage={billingStatus && currentPlan ? {
+          used: Number(billingStatus.billing?.loc_used_month || 0),
+          limit: Number(currentPlan.monthly_loc_limit || 0),
+          resetAt: billingStatus.billing?.billing_period_end || null,
+        } : null}
+        usageError={!billingLoading && !(billingStatus && currentPlan) ? (billingError || 'Billing status unavailable') : null}
+        onRetryUsage={() => {
+          setBillingError(null);
+          refreshBilling().catch((err) => setBillingError(err?.message || 'Failed to load billing status'));
+        }}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6">

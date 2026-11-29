@@ -5,6 +5,8 @@ import { Button, Icons } from '../UIPrimitives';
 import { useDashboardQuery } from '../../api/dashboard';
 import { getAIConnectors } from '../../api/connectors';
 import { GEMINI_API_KEYS_URL } from '../../utils/aiProviderErrors';
+import { useOrgContext } from '../../hooks/useOrgContext';
+import { isAppSumoPlanCode } from '../../api/appsumo';
 
 // The steps after a GitHub account is connected: an AI provider, then the first review. Shared by get-started and
 // the GitHub App card on Git Providers, so an org that connects from either place sees what to do next.
@@ -41,6 +43,9 @@ const GitHubAppNextSteps: React.FC<{ startIndex: number }> = ({ startIndex }) =>
     const hasAIProvider = (dashboardData?.active_ai_connectors || 0) > 0;
     // Launch-trial sign-ups get the LiveReview AI Model connector instead of having to add a key.
     const { data: aiConnectors = [] } = useQuery({ queryKey: ['ai-connectors'], queryFn: getAIConnectors, enabled: hasAIProvider });
+    // AppSumo orgs get a one-time 30K-LOC allowance on our model, not a monthly one.
+    const { currentOrg } = useOrgContext();
+    const isAppSumoOrg = isAppSumoPlanCode(currentOrg?.plan_type);
     const usesLiveReviewModel = aiConnectors.some((c: any) => c?.provider_name === 'livereview-default-ai' && (c?.role || 'leader') === 'leader');
 
     return (
@@ -48,10 +53,17 @@ const GitHubAppNextSteps: React.FC<{ startIndex: number }> = ({ startIndex }) =>
             <Step index={startIndex} title="AI provider" done={hasAIProvider}>
                 {hasAIProvider && usesLiveReviewModel ? (
                     <>
-                        <p>
-                            LiveReview AI is connected for you, so there&apos;s nothing to set up: reviews run on our model, up to
-                            30,000 reviewed lines a month on the Free plan.
-                        </p>
+                        {isAppSumoOrg ? (
+                            <p>
+                                LiveReview AI is connected for you: your first 30,000 reviewed lines run on our model, free. After
+                                that, add your own AI key to keep reviewing.
+                            </p>
+                        ) : (
+                            <p>
+                                LiveReview AI is connected for you, so there&apos;s nothing to set up: reviews run on our model, up to
+                                30,000 reviewed lines a month on the Free plan.
+                            </p>
+                        )}
                         <Button className="mt-2" size="sm" variant="ghost" icon={<Icons.AI />} onClick={() => window.open(`${window.location.origin}/#/ai`, '_blank', 'noopener,noreferrer')}>
                             Use your own AI key instead
                         </Button>
