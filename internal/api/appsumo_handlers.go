@@ -118,34 +118,56 @@ func (s *Server) registerAppSumoRoutes(v1 *echo.Group, authMiddleware *auth.Auth
 
 func (h *appSumoHandlers) Webhook(c echo.Context) error {
 	cfg := h.svc.Config()
+	// Every delivery, accepted or not, goes to the appsumo_deliveries debug log (never the signature header).
+	var body []byte
+	var ev *appsumosvc.WebhookEvent
+	reply := func(status int, result string, procErr error) error {
+		rec := appsumosvc.DeliveryRecord{
+			Kind: appsumosvc.DeliveryKindWebhook, HTTPStatus: status, Result: result, Err: procErr, RawBody: body,
+			Details: map[string]interface{}{"timestamp_header": c.Request().Header.Get("X-Appsumo-Timestamp")},
+		}
+		if ev != nil { // only set once the signature checked out
+			test := ev.Test
+			rec.LicenseKey, rec.Event, rec.Test = ev.LicenseKey, ev.Event, &test
+		}
+		h.svc.RecordDelivery(rec)
+		if status == http.StatusOK {
+			return c.JSON(status, map[string]interface{}{"success": true, "event": ev.Event})
+		}
+		return c.JSON(status, map[string]interface{}{"success": false, "error": result})
+	}
+
 	if !cfg.HasSigningKey() {
-		return c.JSON(http.StatusServiceUnavailable, map[string]interface{}{"success": false, "error": "not_configured"})
+		return reply(http.StatusServiceUnavailable, "not_configured", nil)
 	}
 	// Raw bytes, read before any parsing: the signature covers them exactly.
-	body, err := io.ReadAll(io.LimitReader(c.Request().Body, appSumoWebhookMaxBody+1))
+	raw, err := io.ReadAll(io.LimitReader(c.Request().Body, appSumoWebhookMaxBody+1))
 	if err != nil {
-		return c.JSON(http.StatusBadRequest, map[string]interface{}{"success": false, "error": "unreadable_body"})
+		return reply(http.StatusBadRequest, "unreadable_body", err)
 	}
-	if len(body) > appSumoWebhookMaxBody {
-		return c.JSON(http.StatusRequestEntityTooLarge, map[string]interface{}{"success": false, "error": "body_too_large"})
+	if len(raw) > appSumoWebhookMaxBody {
+		body = raw[:appSumoWebhookMaxBody]
+		return reply(http.StatusRequestEntityTooLarge, "body_too_large", nil)
 	}
+	body = raw
 	if err := appsumosvc.VerifySignature(cfg.PrivateKeys, c.Request().Header.Get("X-Appsumo-Timestamp"), body,
 		c.Request().Header.Get("X-Appsumo-Signature"), time.Now()); err != nil {
-		// Never log the body or the signature.
-		return c.JSON(http.StatusUnauthorized, map[string]interface{}{"success": false, "error": "invalid_signature"})
+		// Never log the body or the signature. The delivery log keeps the body (marked invalid_signature).
+		return reply(http.StatusUnauthorized, "invalid_signature", err)
 	}
-	ev, err := appsumosvc.ParseWebhook(body)
+	parsed, err := appsumosvc.ParseWebhook(body)
 	if err != nil {
-		return c.JSON(http.StatusBadRequest, map[string]interface{}{"success": false, "error": "invalid_payload"})
+		return reply(http.StatusBadRequest, "invalid_payload", err)
 	}
-	outcome, err := h.svc.HandleEvent(c.Request().Context(), ev)
+	ev = &parsed
+	outcome, err := h.svc.HandleEvent(c.Request().Context(), parsed)
 	if err != nil {
-		log.Printf("[ERROR] [AppSumo] webhook %s for license %s failed: %v", ev.Event, appsumosvc.KeyRef(ev.LicenseKey), err)
-		return c.JSON(http.StatusInternalServerError, map[string]interface{}{"success": false, "error": "processing_failed"})
+		log.Printf("[ERROR] [AppSumo] webhook %s for license %s failed: %v", parsed.Event, appsumosvc.KeyRef(parsed.LicenseKey), err)
+		return reply(http.StatusInternalServerError, "processing_failed", err)
 	}
-	log.Printf("[AppSumo] webhook %s license=%s test=%v outcome=%s", ev.Event, appsumosvc.KeyRef(ev.LicenseKey), ev.Test, outcome)
+	log.Printf("[AppSumo] webhook %s license=%s test=%v outcome=%s", parsed.Event, appsumosvc.KeyRef(parsed.LicenseKey), parsed.Test, outcome)
 	auditlog.MarkRecorded(c) // the service wrote this webhook's audit row in its transaction
-	return c.JSON(http.StatusOK, map[string]interface{}{"success": true, "event": ev.Event})
+	return reply(http.StatusOK, outcome, nil)
 }
 
 // ---------------------------------------------------------------- OAuth redirect
@@ -165,18 +187,27 @@ func (h *appSumoHandlers) OAuthCallback(c echo.Context) error {
 		return c.String(http.StatusOK, "ok")
 	}
 	if !h.svc.Config().HasOAuth() {
+		h.svc.RecordDelivery(appsumosvc.DeliveryRecord{Kind: appsumosvc.DeliveryKindOAuth, HTTPStatus: http.StatusFound, Result: "not_configured"})
 		return c.Redirect(http.StatusFound, appSumoRedeemURL("error", "not_configured"))
 	}
 	ctx, cancel := context.WithTimeout(c.Request().Context(), 25*time.Second)
 	defer cancel()
 	res, err := h.svc.StartRedemption(ctx, code)
+	// The delivery log gets the result only: never the OAuth code or the redemption token.
+	rec := appsumosvc.DeliveryRecord{Kind: appsumosvc.DeliveryKindOAuth, HTTPStatus: http.StatusFound, LicenseKey: res.LicenseKey}
 	if err != nil {
 		log.Printf("[WARN] [AppSumo] redemption failed: %v", err)
+		rec.Result, rec.Err = appSumoErrorCode(err), err
+		h.svc.RecordDelivery(rec)
 		return c.Redirect(http.StatusFound, appSumoRedeemURL("error", appSumoErrorCode(err)))
 	}
 	if res.AlreadyLinkedOrg > 0 {
+		rec.Result, rec.Details = "already_linked", map[string]interface{}{"org_id": res.AlreadyLinkedOrg}
+		h.svc.RecordDelivery(rec)
 		return c.Redirect(http.StatusFound, appSumoRedeemURL("status", "already_linked", "org", strconv.FormatInt(res.AlreadyLinkedOrg, 10)))
 	}
+	rec.Result = "token_issued"
+	h.svc.RecordDelivery(rec)
 	return c.Redirect(http.StatusFound, appSumoRedeemURL("token", res.Token))
 }
 

@@ -542,6 +542,45 @@ ALTER SEQUENCE public.api_keys_id_seq OWNED BY public.api_keys.id;
 
 
 --
+-- Name: appsumo_deliveries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.appsumo_deliveries (
+    id bigint NOT NULL,
+    kind text NOT NULL,
+    received_at timestamp with time zone DEFAULT now() NOT NULL,
+    http_status integer NOT NULL,
+    result text NOT NULL,
+    error_message text,
+    license_key uuid,
+    event text,
+    test boolean,
+    raw_body text,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    CONSTRAINT appsumo_deliveries_kind_check CHECK ((kind = ANY (ARRAY['webhook'::text, 'oauth'::text])))
+);
+
+
+--
+-- Name: appsumo_deliveries_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.appsumo_deliveries_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: appsumo_deliveries_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.appsumo_deliveries_id_seq OWNED BY public.appsumo_deliveries.id;
+
+
+--
 -- Name: appsumo_licenses; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4526,6 +4565,13 @@ ALTER TABLE ONLY public.api_keys ALTER COLUMN id SET DEFAULT nextval('public.api
 
 
 --
+-- Name: appsumo_deliveries id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.appsumo_deliveries ALTER COLUMN id SET DEFAULT nextval('public.appsumo_deliveries_id_seq'::regclass);
+
+
+--
 -- Name: appsumo_webhook_events id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -5021,6 +5067,14 @@ ALTER TABLE ONLY public.appsumo_licenses
 
 ALTER TABLE ONLY public.appsumo_redemptions
     ADD CONSTRAINT appsumo_redemptions_pkey PRIMARY KEY (token_hash);
+
+
+--
+-- Name: appsumo_deliveries appsumo_deliveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.appsumo_deliveries
+    ADD CONSTRAINT appsumo_deliveries_pkey PRIMARY KEY (id);
 
 
 --
@@ -6061,6 +6115,20 @@ ALTER TABLE ONLY public.users
 
 ALTER TABLE ONLY public.webhook_registry
     ADD CONSTRAINT webhook_registry_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: idx_appsumo_deliveries_license; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_appsumo_deliveries_license ON public.appsumo_deliveries USING btree (license_key, received_at);
+
+
+--
+-- Name: idx_appsumo_deliveries_received; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_appsumo_deliveries_received ON public.appsumo_deliveries USING btree (received_at);
 
 
 --
@@ -11096,4 +11164,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261128120000'),
     ('20261128130000'),
     ('20261128130100'),
-    ('20261129120000');
+    ('20261129120000'),
+    ('20261129150000');

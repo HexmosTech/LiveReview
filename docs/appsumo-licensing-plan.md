@@ -352,6 +352,21 @@ Index: `UNIQUE (org_id) WHERE org_id IS NOT NULL AND status <> 'deactivated' AND
 - `received_at`
 - `UNIQUE (license_key, event, created_at_ms)`
 
+**`appsumo_deliveries`** (debug log, not the ledger):
+- One row per request that reached us: every webhook delivery, including ones rejected (bad signature,
+  bad payload, too large) and ones whose processing failed and rolled back, plus every OAuth redirect.
+- `kind` (`webhook|oauth`), `received_at`, `http_status`, `result` (outcome or error code),
+  `error_message`, `license_key`/`event`/`test` (webhooks: only once the signature checks out),
+  `raw_body` (webhook body exactly as received), `details JSONB` (the timestamp header; the org for
+  `already_linked`).
+- Never the signature header, the OAuth code or the redemption token.
+- Written outside the processing transaction, and a failed write never fails the request.
+- Rows older than 90 days are removed by the service (at most once an hour).
+- Kept separate from `appsumo_webhook_events` because that table's uniqueness is what turns a retry into a
+  duplicate; logging failed attempts there would make AppSumo's retry after an error get skipped.
+- To debug: `SELECT received_at, kind, http_status, result, error_message, raw_body FROM appsumo_deliveries
+  ORDER BY id DESC LIMIT 20;`
+
 **`appsumo_redemptions`:**
 - `token_hash TEXT PRIMARY KEY` (sha256 of 32 random bytes)
 - `license_key`, `expires_at` (now + 30 min)

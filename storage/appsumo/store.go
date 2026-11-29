@@ -93,7 +93,7 @@ func CheckSchemaReady(ctx context.Context, db *sql.DB, planCodes []string) error
 	if db == nil {
 		return fmt.Errorf("appsumo schema check: missing db handle")
 	}
-	for _, table := range []string{"appsumo_licenses", "appsumo_webhook_events", "appsumo_redemptions"} {
+	for _, table := range []string{"appsumo_licenses", "appsumo_webhook_events", "appsumo_redemptions", "appsumo_deliveries"} {
 		var reg sql.NullString
 		if err := db.QueryRowContext(ctx, `SELECT to_regclass($1)::text`, "public."+table).Scan(&reg); err != nil {
 			return fmt.Errorf("appsumo schema check: table %s: %w", table, err)
@@ -677,5 +677,51 @@ func (s *Store) CountLicenses(ctx context.Context) (int64, error) {
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM appsumo_licenses`).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count appsumo licenses: %w", err)
 	}
+	return n, nil
+}
+
+// Delivery is one row of appsumo_deliveries: the debug log of every AppSumo webhook delivery and OAuth
+// redirect, written outside any processing transaction so failed and rejected requests are kept too.
+type Delivery struct {
+	Kind         string // "webhook" or "oauth"
+	HTTPStatus   int
+	Result       string // the outcome or error code returned, e.g. "applied", "invalid_signature"
+	ErrorMessage string // empty when there was no error
+	LicenseKey   string // empty when unknown (rejected before parsing, OAuth failed before the license was read)
+	Event        string
+	Test         *bool
+	RawBody      string // the request body exactly as received (webhooks only)
+	DetailsJSON  []byte // small extra context; never the signature, OAuth code or redemption token
+}
+
+// InsertDelivery writes one appsumo_deliveries row.
+func (s *Store) InsertDelivery(ctx context.Context, d Delivery) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("appsumo store: missing db handle")
+	}
+	details := d.DetailsJSON
+	if len(details) == 0 {
+		details = []byte("{}")
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO appsumo_deliveries (kind, http_status, result, error_message, license_key, event, test, raw_body, details)
+		VALUES ($1, $2, $3, NULLIF($4, ''), NULLIF($5, '')::uuid, NULLIF($6, ''), $7, NULLIF($8, ''), $9)
+	`, d.Kind, d.HTTPStatus, d.Result, d.ErrorMessage, d.LicenseKey, d.Event, d.Test, d.RawBody, details)
+	if err != nil {
+		return fmt.Errorf("insert appsumo delivery: %w", err)
+	}
+	return nil
+}
+
+// DeleteDeliveriesBefore removes appsumo_deliveries rows received before cutoff and returns how many it removed.
+func (s *Store) DeleteDeliveriesBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	if s == nil || s.db == nil {
+		return 0, fmt.Errorf("appsumo store: missing db handle")
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM appsumo_deliveries WHERE received_at < $1`, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("delete old appsumo deliveries: %w", err)
+	}
+	n, _ := res.RowsAffected()
 	return n, nil
 }
