@@ -42,7 +42,10 @@ never paid is cancelled automatically during the claim.
   Google, LinkedIn and email buttons under "Or sign in with". The page has the
   same layout and text as the GitHub sign-in page (/gh-login), plus "Lifetime
   deal powered by AppSumo" and the AppSumo logo in small grey text under the card.
-- Signed in: choose the organization and **Activate license**.
+- Signed in, owning exactly one organization that can take the license (every new buyer): the license
+  is activated automatically, with no click, and the success screen shows the tier, the free LOC and the
+  next steps. Owning several: choose the organization and **Activate license**. If automatic activation
+  fails (for example a Razorpay subscription), the picker is shown with the reason.
 - After activating: connect repositories, or add your own AI key.
 - If the license is already linked: members are taken straight into that
   organization; non-members are told to ask its owner or support.
