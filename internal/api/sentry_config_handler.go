@@ -2,9 +2,9 @@ package api
 
 import (
 	"database/sql"
-	"encoding/json"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/livereview/internal/api/auth"
@@ -103,6 +103,16 @@ func (h *SentryConfigHandler) GetSentryConfig(c echo.Context) error {
 		linkJSON = append(linkJSON, projectLinkJSON(pl))
 	}
 
+	// Best-effort live project list for the repo-mapping dropdown - a slow or
+	// failing Sentry API must never break the settings page itself, so
+	// errors here are swallowed and the field is simply omitted.
+	var projects []sentryclient.Project
+	if client := sentryclient.NewClient(cfg.SentryOrgSlug, cfg.APIToken); client != nil {
+		if p, err := client.ListProjects(ctx); err == nil {
+			projects = p
+		}
+	}
+
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"configured":            true,
 		"id":                    cfg.ID,
@@ -114,7 +124,8 @@ func (h *SentryConfigHandler) GetSentryConfig(c echo.Context) error {
 		"last_synced_at":        cfg.LastSyncedAt,
 		"created_at":            cfg.CreatedAt,
 		"updated_at":            cfg.UpdatedAt,
-		"project_links":         linkJSON,
+		"sentry_project_links":  linkJSON,
+		"sentry_projects":       projects,
 	})
 }
 
@@ -193,9 +204,9 @@ func (h *SentryConfigHandler) TestSentryConnection(c echo.Context) error {
 
 	client := sentryclient.NewClient(req.SentryOrgSlug, req.APIToken)
 	if err := client.TestConnection(ctx); err != nil {
-		return c.JSON(http.StatusBadGateway, map[string]interface{}{"ok": false, "error": err.Error()})
+		return c.JSON(http.StatusOK, map[string]interface{}{"success": false, "message": err.Error()})
 	}
-	return c.JSON(http.StatusOK, map[string]interface{}{"ok": true})
+	return c.JSON(http.StatusOK, map[string]interface{}{"success": true, "message": "Connected successfully."})
 }
 
 // DeleteSentryConfig disables the org's Sentry integration. With
@@ -407,7 +418,7 @@ func (h *SentryConfigHandler) ListSignals(c echo.Context) error {
 	}
 
 	outcomeRows, err := h.db.QueryContext(ctx, `
-		SELECT ro.id, ro.review_id, ro.outcome_type, ro.reason, ro.detail, ro.created_at
+		SELECT ro.id, ro.review_id, ro.outcome_type, ro.reason, ro.detail->>'sentry_issue_url', ro.created_at
 		FROM review_outcomes ro
 		JOIN reviews r ON r.id = ro.review_id
 		JOIN pull_requests pr ON pr.id = r.pull_request_id
@@ -420,22 +431,22 @@ func (h *SentryConfigHandler) ListSignals(c echo.Context) error {
 	defer outcomeRows.Close()
 
 	type outcomeRow struct {
-		ID          int64       `json:"id"`
-		ReviewID    int64       `json:"review_id"`
-		OutcomeType string      `json:"outcome_type"`
-		Reason      string      `json:"reason"`
-		Detail      interface{} `json:"detail"`
-		CreatedAt   interface{} `json:"created_at"`
+		ID             int64       `json:"id"`
+		ReviewID       int64       `json:"review_id"`
+		OutcomeType    string      `json:"outcome_type"`
+		Reason         string      `json:"reason"`
+		SentryIssueURL *string     `json:"sentry_issue_url,omitempty"`
+		CreatedAt      interface{} `json:"created_at"`
 	}
 	var outcomes []outcomeRow
 	for outcomeRows.Next() {
 		var o outcomeRow
-		var detail []byte
-		if err := outcomeRows.Scan(&o.ID, &o.ReviewID, &o.OutcomeType, &o.Reason, &detail, &o.CreatedAt); err != nil {
+		var issueURL sql.NullString
+		if err := outcomeRows.Scan(&o.ID, &o.ReviewID, &o.OutcomeType, &o.Reason, &issueURL, &o.CreatedAt); err != nil {
 			return echo.NewHTTPError(http.StatusInternalServerError, "failed to scan sentry outcome row")
 		}
-		if len(detail) > 0 {
-			o.Detail = json.RawMessage(detail)
+		if issueURL.Valid {
+			o.SentryIssueURL = &issueURL.String
 		}
 		outcomes = append(outcomes, o)
 	}
@@ -446,11 +457,85 @@ func (h *SentryConfigHandler) ListSignals(c echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, map[string]interface{}{
-		"signals":     signals,
+		"rows":        signals,
 		"outcomes":    outcomes,
 		"page":        page,
 		"per_page":    perPage,
 		"total":       total,
 		"total_pages": totalPages,
+	})
+}
+
+// GetSentrySignalsReport is the org-level "see it baking into the model"
+// transparency view: a 30-day daily count of source='sentry' review_outcomes
+// next to every risk_model_versions training event in the same window, so an
+// admin can see which model updates were driven by production signals.
+func (h *SentryConfigHandler) GetSentrySignalsReport(c echo.Context) error {
+	orgID, err := strconv.ParseInt(c.Param("org_id"), 10, 64)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid org_id")
+	}
+	if _, err := h.requireOrgMatch(c, orgID); err != nil {
+		return err
+	}
+	ctx := c.Request().Context()
+
+	outcomeRows, err := h.db.QueryContext(ctx, `
+		SELECT date_trunc('day', created_at) AS d, COUNT(*)
+		FROM review_outcomes
+		WHERE org_id = $1 AND source = 'sentry' AND created_at >= now() - interval '30 days'
+		GROUP BY d
+		ORDER BY d`, orgID)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, "failed to load sentry outcome timeline")
+	}
+	defer outcomeRows.Close()
+
+	type outcomeDay struct {
+		Date  string `json:"date"`
+		Count int    `json:"count"`
+	}
+	var outcomes []outcomeDay
+	for outcomeRows.Next() {
+		var d time.Time
+		var count int
+		if err := outcomeRows.Scan(&d, &count); err != nil {
+			return echo.NewHTTPError(http.StatusInternalServerError, "failed to scan sentry outcome day")
+		}
+		outcomes = append(outcomes, outcomeDay{Date: d.Format("2006-01-02"), Count: count})
+	}
+
+	modelRows, err := h.db.QueryContext(ctx, `
+		SELECT trained_at, training_sample_count, COALESCE(holdout_auc, 0), update_kind
+		FROM risk_model_versions
+		WHERE org_id = $1 AND trained_at >= now() - interval '30 days'
+		ORDER BY trained_at`, orgID)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, "failed to load risk model version timeline")
+	}
+	defer modelRows.Close()
+
+	type modelEvent struct {
+		Date            string  `json:"date"`
+		TrainingSamples int     `json:"training_samples"`
+		HoldoutAUC      float64 `json:"holdout_auc"`
+		UpdateKind      string  `json:"update_kind"`
+	}
+	var modelEvents []modelEvent
+	for modelRows.Next() {
+		var trainedAt time.Time
+		var me modelEvent
+		if err := modelRows.Scan(&trainedAt, &me.TrainingSamples, &me.HoldoutAUC, &me.UpdateKind); err != nil {
+			return echo.NewHTTPError(http.StatusInternalServerError, "failed to scan risk model version row")
+		}
+		// Day granularity, matching the outcomes timeline's date format so the
+		// frontend can align markPoints onto the same x-axis category values.
+		me.Date = trainedAt.Format("2006-01-02")
+		modelEvents = append(modelEvents, me)
+	}
+
+	return c.JSON(http.StatusOK, map[string]interface{}{
+		"outcomes":     outcomes,
+		"model_events": modelEvents,
 	})
 }

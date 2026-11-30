@@ -1581,6 +1581,7 @@ func (s *Server) setupRoutes() {
 		orgGroup.PUT("/sentry-config/project-links/:repository_id", sentryConfigHandler.PutProjectLink)
 		orgGroup.POST("/sentry-config/project-links/:repository_id/backfill", sentryConfigHandler.TriggerBackfill)
 		orgGroup.GET("/sentry-config/project-links/:repository_id/signals", sentryConfigHandler.ListSignals)
+		orgGroup.GET("/sentry-signals/report", sentryConfigHandler.GetSentrySignalsReport)
 	}
 
 	// Teams bot configuration within org context (self-hosted only)
