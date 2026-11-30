@@ -5857,14 +5857,6 @@ ALTER TABLE ONLY public.sentry_project_links
 
 
 --
--- Name: sentry_file_signals uq_sentry_file_signals_window; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.sentry_file_signals
-    ADD CONSTRAINT uq_sentry_file_signals_window UNIQUE (repository_id, file_path, function_name, window_start);
-
-
---
 -- Name: sso_identities sso_identities_org_id_provider_type_subject_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6078,6 +6070,14 @@ ALTER TABLE ONLY public.repository_relations
 
 ALTER TABLE ONLY public.review_commits
     ADD CONSTRAINT uq_review_commits_review_ref UNIQUE (review_id, ref);
+
+
+--
+-- Name: sentry_file_signals uq_sentry_file_signals_window; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sentry_file_signals
+    ADD CONSTRAINT uq_sentry_file_signals_window UNIQUE (repository_id, file_path, function_name, window_start);
 
 
 --
