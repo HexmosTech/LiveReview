@@ -119,6 +119,11 @@ type BitbucketV2User struct {
 	DisplayName string `json:"display_name"`
 	AccountID   string `json:"account_id"`
 	Type        string `json:"type"`
+	Links       struct {
+		Avatar struct {
+			Href string `json:"href"`
+		} `json:"avatar"`
+	} `json:"links"`
 }
 
 // BitbucketV2Repository represents a Bitbucket repository

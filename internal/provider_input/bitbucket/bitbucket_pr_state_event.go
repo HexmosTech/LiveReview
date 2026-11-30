@@ -47,6 +47,7 @@ func (p *BitbucketV2Provider) ConvertPullRequestStateEvent(headers map[string]st
 		AuthorID:          pr.Author.AccountID,
 		AuthorUsername:    username,
 		AuthorName:        pr.Author.DisplayName,
+		AuthorAvatarURL:   pr.Author.Links.Avatar.Href,
 		SourceBranch:      pr.Source.BranchName(),
 		TargetBranch:      pr.Destination.BranchName(),
 		WebURL:            pr.Links.HTML.Href,

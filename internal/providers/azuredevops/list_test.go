@@ -66,7 +66,7 @@ func TestAzureListPullRequests_FullListingPages(t *testing.T) {
 			{"pullRequestId":7,"title":"t","status":"completed","sourceRefName":"refs/heads/feat","targetRefName":"refs/heads/main",
 			 "createdBy":{"id":"u1","displayName":"Ann","uniqueName":"ann@x.com","imageUrl":"https://i"},
 			 "creationDate":"2026-01-01T00:00:00Z","closedDate":"2026-01-05T10:00:00.1234567Z",
-			 "repository":{"remoteUrl":"https://hexmos@dev.azure.com/hexmos/Hexers/_git/lrtest"}},
+			 "repository":{"id":"guid-1","name":"lr test","url":"https://x","project":{"name":"Hexers"}}},
 			{"pullRequestId":6,"status":"abandoned","creationDate":"2026-01-01T00:00:00Z"}]}`)
 	}))
 	defer srv.Close()
@@ -88,12 +88,36 @@ func TestAzureListPullRequests_FullListingPages(t *testing.T) {
 	pr := second.PullRequests[0]
 	if pr.ProviderPRID != "7" || pr.Number != 7 || pr.State != "merged" || pr.AuthorUsername != "ann@x.com" ||
 		pr.SourceBranch != "feat" || pr.TargetBranch != "main" ||
-		pr.WebURL != "https://dev.azure.com/hexmos/Hexers/_git/lrtest/pullrequest/7" ||
+		pr.WebURL != srv.URL+"/hexmos/Hexers/_git/lr%20test/pullrequest/7" ||
 		pr.ProviderUpdatedAt.Day() != 5 {
 		t.Fatalf("PR mapped wrong: %+v", pr)
 	}
 	if second.PullRequests[1].State != "closed" {
 		t.Fatalf("abandoned should be closed, got %s", second.PullRequests[1].State)
+	}
+}
+
+func TestAzureListPullRequests_ReadsTruncatedDescriptionInFull(t *testing.T) {
+	cut, full := strings.Repeat("a", 400), strings.Repeat("a", 900)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/hexmos/_apis/git/repositories/guid-1/pullrequests":
+			fmt.Fprintf(w, `{"value":[{"pullRequestId":7,"status":"active","description":%q},{"pullRequestId":6,"status":"active","description":"short"}]}`, cut)
+		case "/hexmos/_apis/git/repositories/guid-1/pullrequests/7":
+			fmt.Fprintf(w, `{"pullRequestId":7,"description":%q}`, full)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	page, err := ListPullRequests(context.Background(), srv.URL+"/hexmos", "pat", "guid-1", providers.PRListStateAll, time.Time{}, "")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if page.PullRequests[0].Description != full || page.PullRequests[1].Description != "short" {
+		t.Fatalf("descriptions: %d chars, %q", len(page.PullRequests[0].Description), page.PullRequests[1].Description)
 	}
 }
 
