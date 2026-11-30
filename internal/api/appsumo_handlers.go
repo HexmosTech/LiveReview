@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"errors"
 	"io"
@@ -31,6 +32,13 @@ import (
 // redirect) instead of the routes not existing.
 
 const appSumoWebhookMaxBody = 64 << 10
+
+// appSumoRedeemCookie marks the browser that came through the OAuth callback. It holds the hash of the redemption
+// token, so the redeem page can activate without a click only there, not for a token someone sent in a link.
+const (
+	appSumoRedeemCookie     = "appsumo_redemption"
+	appSumoRedeemCookiePath = "/api/v1/appsumo/redemptions"
+)
 
 type appSumoHandlers struct {
 	s   *Server
@@ -208,6 +216,10 @@ func (h *appSumoHandlers) OAuthCallback(c echo.Context) error {
 	}
 	rec.Result = "token_issued"
 	h.svc.RecordDelivery(rec)
+	c.SetCookie(&http.Cookie{
+		Name: appSumoRedeemCookie, Value: appsumosvc.TokenHash(res.Token), Path: appSumoRedeemCookiePath,
+		MaxAge: int(appsumosvc.RedemptionTTL.Seconds()), HttpOnly: true, Secure: c.Scheme() == "https", SameSite: http.SameSiteLaxMode,
+	})
 	return c.Redirect(http.StatusFound, appSumoRedeemURL("token", res.Token))
 }
 
@@ -241,7 +253,10 @@ func (h *appSumoHandlers) LookupRedemption(c echo.Context) error {
 			"has_appsumo_license": license.PlanType(o.CurrentPlan).IsAppSumo(),
 		})
 	}
+	cookie, cookieErr := c.Cookie(appSumoRedeemCookie)
+	sameBrowser := cookieErr == nil && subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(appsumosvc.TokenHash(req.Token))) == 1
 	return c.JSON(http.StatusOK, map[string]interface{}{
+		"same_browser":          sameBrowser,
 		"tier":                  info.Tier,
 		"plan_code":             info.PlanCode.String(),
 		"monthly_loc_limit":     info.MonthlyLOCLimit,

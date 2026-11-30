@@ -20,6 +20,8 @@ export type AppSumoRedemptionInfo = {
   monthly_loc_limit: number;
   managed_loc_allowance: number;
   orgs: AppSumoClaimableOrg[];
+  // True only in the browser that came through AppSumo's sign-in redirect for this token.
+  same_browser: boolean;
 };
 
 export type AppSumoClaimResult = {

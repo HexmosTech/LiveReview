@@ -170,7 +170,8 @@ const AppSumoRedeem: React.FC = () => {
                 setSelectedOrg(eligible.length > 0 ? eligible[0].id : null);
                 // Only one organization to choose from (every new buyer): activate it right away instead of asking.
                 // With several, which one moves to AppSumo for life is the buyer's choice, so the picker stays.
-                if (data.orgs.length === 1 && eligible.length === 1 && !autoClaimStarted.current) {
+                // It also stays when this browser didn't come from AppSumo itself, so a link can't activate anything.
+                if (data.same_browser === true && data.orgs.length === 1 && eligible.length === 1 && !autoClaimStarted.current) {
                     autoClaimStarted.current = true;
                     claim(eligible[0].id);
                 }
