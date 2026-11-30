@@ -33,6 +33,12 @@ import (
 
 const appSumoWebhookMaxBody = 64 << 10
 
+// What the delivery log keeps of a request that did not pass the signature check: anyone can send one.
+const (
+	appSumoUnverifiedBodyLogMax = 2 << 10
+	appSumoTimestampLogMax      = 64
+)
+
 // appSumoRedeemCookie marks the browser that came through the OAuth callback. It holds the hash of the redemption
 // token, so the redeem page can activate without a click only there, not for a token someone sent in a link.
 const (
@@ -128,11 +134,16 @@ func (h *appSumoHandlers) Webhook(c echo.Context) error {
 	cfg := h.svc.Config()
 	// Every delivery, accepted or not, goes to the appsumo_deliveries debug log (never the signature header).
 	var body []byte
+	var verified bool
 	var ev *appsumosvc.WebhookEvent
 	reply := func(status int, result string, procErr error) error {
+		timestamp := c.Request().Header.Get("X-Appsumo-Timestamp")
 		rec := appsumosvc.DeliveryRecord{
 			Kind: appsumosvc.DeliveryKindWebhook, HTTPStatus: status, Result: result, Err: procErr, RawBody: body,
-			Details: map[string]interface{}{"timestamp_header": c.Request().Header.Get("X-Appsumo-Timestamp")},
+			Details: map[string]interface{}{"timestamp_header": timestamp[:min(len(timestamp), appSumoTimestampLogMax)], "body_bytes": len(body)},
+		}
+		if !verified {
+			rec.RawBody = body[:min(len(body), appSumoUnverifiedBodyLogMax)]
 		}
 		if ev != nil { // only set once the signature checked out
 			test := ev.Test
@@ -160,9 +171,10 @@ func (h *appSumoHandlers) Webhook(c echo.Context) error {
 	body = raw
 	if err := appsumosvc.VerifySignature(cfg.PrivateKeys, c.Request().Header.Get("X-Appsumo-Timestamp"), body,
 		c.Request().Header.Get("X-Appsumo-Signature"), time.Now()); err != nil {
-		// Never log the body or the signature. The delivery log keeps the body (marked invalid_signature).
+		// Never log the body or the signature. The delivery log keeps the start of the body (marked invalid_signature).
 		return reply(http.StatusUnauthorized, "invalid_signature", err)
 	}
+	verified = true
 	parsed, err := appsumosvc.ParseWebhook(body)
 	if err != nil {
 		return reply(http.StatusBadRequest, "invalid_payload", err)

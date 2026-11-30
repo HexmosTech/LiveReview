@@ -357,8 +357,9 @@ Index: `UNIQUE (org_id) WHERE org_id IS NOT NULL AND status <> 'deactivated' AND
   bad payload, too large) and ones whose processing failed and rolled back, plus every OAuth redirect.
 - `kind` (`webhook|oauth`), `received_at`, `http_status`, `result` (outcome or error code),
   `error_message`, `license_key`/`event`/`test` (webhooks: only once the signature checks out),
-  `raw_body` (webhook body exactly as received), `details JSONB` (the timestamp header; the org for
-  `already_linked`).
+  `raw_body` (webhook body exactly as received once the signature checks out; for a bad signature or a
+  too-large body, which anyone can send, only its first 2 KB), `details JSONB` (the timestamp header, cut
+  to 64 characters, and `body_bytes`, the bytes read; the org for `already_linked`).
 - Never the signature header, the OAuth code or the redemption token.
 - Written outside the processing transaction, and a failed write never fails the request.
 - Rows older than 90 days are removed by the service (at most once an hour).
