@@ -20,6 +20,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
 	"github.com/livereview/internal/aiconnectors"
+	"github.com/livereview/internal/aiselection"
 	"github.com/livereview/internal/api/auth"
 	apimiddleware "github.com/livereview/internal/api/middleware"
 	"github.com/livereview/internal/api/organizations"
@@ -775,15 +776,16 @@ func buildOrgSlackConfig(db *sql.DB, cfg slackbot.SlackConfig) (*slackbot.OrgCon
 	}
 
 	return &slackbot.OrgConfig{
-		OrgID:         cfg.OrgID,
-		OrgName:       orgName,
-		SlackBotToken: cfg.BotToken,
-		SlackAppToken: cfg.AppToken,
-		MCPServerURL:  resolveMCPBaseURL(db),
-		MCPHeaders:    map[string]string{"X-API-Key": cfg.APIKey},
-		Connector:     connector,
-		Analytics:     storageanalytics.NewAdHocStore(db),
-		MaxAgentSteps: defaultSlackMaxAgentSteps,
+		OrgID:            cfg.OrgID,
+		OrgName:          orgName,
+		SlackBotToken:    cfg.BotToken,
+		SlackAppToken:    cfg.AppToken,
+		MCPServerURL:     resolveMCPBaseURL(db),
+		MCPHeaders:       map[string]string{"X-API-Key": cfg.APIKey},
+		Connector:        connector,
+		MessageConnector: aiselection.MessageConnector(db, cfg.OrgID),
+		Analytics:        storageanalytics.NewAdHocStore(db),
+		MaxAgentSteps:    defaultSlackMaxAgentSteps,
 	}, nil
 }
 
@@ -1034,14 +1036,15 @@ func startOrgDiscordBots(db *sql.DB) (*discordbot.Bot, error) {
 		}
 
 		orgCfgs = append(orgCfgs, discordbot.OrgConfig{
-			OrgID:         cfg.OrgID,
-			OrgName:       orgName,
-			BotToken:      cfg.BotToken,
-			MCPServerURL:  mcpServerURL,
-			MCPHeaders:    mcpHeaders,
-			Connector:     connector,
-			Analytics:     analyticsEngine,
-			MaxAgentSteps: maxSteps,
+			OrgID:            cfg.OrgID,
+			OrgName:          orgName,
+			BotToken:         cfg.BotToken,
+			MCPServerURL:     mcpServerURL,
+			MCPHeaders:       mcpHeaders,
+			Connector:        connector,
+			MessageConnector: aiselection.MessageConnector(db, cfg.OrgID),
+			Analytics:        analyticsEngine,
+			MaxAgentSteps:    maxSteps,
 		})
 	}
 
@@ -1102,14 +1105,15 @@ func startOrgDiscordBots(db *sql.DB) (*discordbot.Bot, error) {
 								log.Printf("Discord bot env org %d: resolved org name is empty", envOrgID)
 							}
 							orgCfgs = append(orgCfgs, discordbot.OrgConfig{
-								OrgID:         envOrgID,
-								OrgName:       envOrgName,
-								BotToken:      envToken,
-								MCPServerURL:  mcpServerURL,
-								MCPHeaders:    map[string]string{"X-API-Key": envAPIKey},
-								Connector:     connector,
-								Analytics:     analyticsEngine,
-								MaxAgentSteps: maxSteps,
+								OrgID:            envOrgID,
+								OrgName:          envOrgName,
+								BotToken:         envToken,
+								MCPServerURL:     mcpServerURL,
+								MCPHeaders:       map[string]string{"X-API-Key": envAPIKey},
+								Connector:        connector,
+								MessageConnector: aiselection.MessageConnector(db, envOrgID),
+								Analytics:        analyticsEngine,
+								MaxAgentSteps:    maxSteps,
 							})
 							log.Printf("Discord bot: env-var bot configured for org %d (%s)", envOrgID, envOrgName)
 						}

@@ -2,6 +2,7 @@ package slackbot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/livereview/internal/aiconnectors"
+	"github.com/livereview/internal/aiselection"
 	"github.com/livereview/internal/mcpagent"
 	"github.com/livereview/internal/vlrender"
 	"github.com/slack-go/slack"
@@ -85,12 +87,13 @@ type orgHandler struct {
 	mu            sync.Mutex
 
 	// lazy MCP init
-	mcpServerURL  string
-	mcpHeaders    map[string]string
-	connector     *aiconnectors.Connector
-	analytics     mcpagent.AnalyticsEngine
-	maxAgentSteps int
-	agentMu       sync.Mutex
+	mcpServerURL     string
+	mcpHeaders       map[string]string
+	connector        *aiconnectors.Connector
+	analytics        mcpagent.AnalyticsEngine
+	maxAgentSteps    int
+	agentMu          sync.Mutex
+	messageConnector func(context.Context) (*aiconnectors.Connector, error)
 }
 
 type conversation struct {
@@ -109,6 +112,8 @@ type OrgConfig struct {
 	Connector     *aiconnectors.Connector
 	Analytics     mcpagent.AnalyticsEngine
 	MaxAgentSteps int
+	// MessageConnector is asked for each message, see aiselection.MessageConnector. nil, nil keeps Connector.
+	MessageConnector func(context.Context) (*aiconnectors.Connector, error)
 }
 
 // Config holds configuration for the multi-org Slack bot.
@@ -251,17 +256,18 @@ func (r *socketRunner) addOrg(oc *OrgConfig, teamIDStored func(orgID int64, team
 	}
 
 	handler := &orgHandler{
-		orgID:         oc.OrgID,
-		orgName:       oc.OrgName,
-		teamID:        authResp.TeamID,
-		botUserID:     authResp.UserID,
-		slackClient:   slackClient,
-		conversations: make(map[string]*conversation),
-		mcpServerURL:  oc.MCPServerURL,
-		mcpHeaders:    oc.MCPHeaders,
-		connector:     oc.Connector,
-		analytics:     oc.Analytics,
-		maxAgentSteps: oc.MaxAgentSteps,
+		orgID:            oc.OrgID,
+		orgName:          oc.OrgName,
+		teamID:           authResp.TeamID,
+		botUserID:        authResp.UserID,
+		slackClient:      slackClient,
+		conversations:    make(map[string]*conversation),
+		mcpServerURL:     oc.MCPServerURL,
+		mcpHeaders:       oc.MCPHeaders,
+		connector:        oc.Connector,
+		messageConnector: oc.MessageConnector,
+		analytics:        oc.Analytics,
+		maxAgentSteps:    oc.MaxAgentSteps,
 	}
 
 	r.mu.Lock()
@@ -526,6 +532,23 @@ func (oh *orgHandler) processMessage(channel, ts, threadTS, text string) {
 
 	start := time.Now()
 
+	var override *aiconnectors.Connector
+	if oh.messageConnector != nil {
+		c, err := oh.messageConnector(context.Background())
+		if err != nil {
+			log.Printf("[SlackBot] Org %d: no AI connector for this message: %s", oh.orgID, err)
+			reply := ":warning: Sorry, I ran into an error processing your request."
+			if errors.Is(err, aiselection.ErrChatNeedsOwnKey) {
+				reply = ":warning: " + aiselection.ChatNeedsOwnKeyReply
+			}
+			if _, _, err := oh.slackClient.PostMessage(channel, slack.MsgOptionText(reply, false)); err != nil {
+				log.Printf("[SlackBot] Failed to post error message: %s", err)
+			}
+			return
+		}
+		override = c
+	}
+
 	if err := oh.ensureAgent(); err != nil {
 		log.Printf("[SlackBot] Org %d: MCP not available: %s", oh.orgID, err)
 		blocks := []slack.Block{
@@ -542,7 +565,11 @@ func (oh *orgHandler) processMessage(channel, ts, threadTS, text string) {
 	defer cancel()
 
 	log.Printf("[SlackBot] Org %d: RunTurn starting (timeout %s)", oh.orgID, agentTimeout)
-	finalText, updatedHistory, err := oh.agent.RunTurn(ctx, history, text, key, "slack")
+	agent := oh.agent
+	if override != nil {
+		agent = agent.ForConnector(override)
+	}
+	finalText, updatedHistory, err := agent.RunTurn(ctx, history, text, key, "slack")
 	log.Printf("[SlackBot] Org %d: RunTurn returned err=%v len=%d", oh.orgID, err, len(finalText))
 	if err != nil {
 		log.Printf("[SlackBot] RunTurn error: %s", err)

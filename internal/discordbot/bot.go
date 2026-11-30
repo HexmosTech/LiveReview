@@ -3,6 +3,7 @@ package discordbot
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/livereview/internal/aiconnectors"
+	"github.com/livereview/internal/aiselection"
 	"github.com/livereview/internal/chatstats"
 	"github.com/livereview/internal/mcpagent"
 	"github.com/livereview/internal/vlrender"
@@ -29,19 +31,20 @@ type conversation struct {
 }
 
 type orgHandler struct {
-	orgID         int64
-	orgName       string
-	session       *discordgo.Session
-	agent         *mcpagent.Agent
-	conversations map[string]*conversation
-	mu            sync.Mutex
-	agentMu       sync.Mutex
-	mcpServerURL  string
-	mcpHeaders    map[string]string
-	connector     *aiconnectors.Connector
-	analytics     mcpagent.AnalyticsEngine
-	maxAgentSteps int
-	botUserID     string
+	orgID            int64
+	orgName          string
+	session          *discordgo.Session
+	agent            *mcpagent.Agent
+	conversations    map[string]*conversation
+	mu               sync.Mutex
+	agentMu          sync.Mutex
+	mcpServerURL     string
+	mcpHeaders       map[string]string
+	connector        *aiconnectors.Connector
+	analytics        mcpagent.AnalyticsEngine
+	maxAgentSteps    int
+	botUserID        string
+	messageConnector func(context.Context) (*aiconnectors.Connector, error)
 }
 
 type Bot struct {
@@ -61,6 +64,8 @@ type OrgConfig struct {
 	Connector     *aiconnectors.Connector
 	Analytics     mcpagent.AnalyticsEngine
 	MaxAgentSteps int
+	// MessageConnector is asked for each message, see aiselection.MessageConnector. nil, nil keeps Connector.
+	MessageConnector func(context.Context) (*aiconnectors.Connector, error)
 }
 
 // NewOrg creates a new orgHandler for a single org and returns the handler
@@ -109,16 +114,17 @@ func NewOrg(oc OrgConfig) (*orgHandler, []string, error) {
 	}
 
 	return &orgHandler{
-		orgID:         oc.OrgID,
-		orgName:       oc.OrgName,
-		session:       session,
-		conversations: make(map[string]*conversation),
-		mcpServerURL:  oc.MCPServerURL,
-		mcpHeaders:    oc.MCPHeaders,
-		connector:     oc.Connector,
-		analytics:     oc.Analytics,
-		maxAgentSteps: oc.MaxAgentSteps,
-		botUserID:     botUser,
+		orgID:            oc.OrgID,
+		orgName:          oc.OrgName,
+		session:          session,
+		conversations:    make(map[string]*conversation),
+		mcpServerURL:     oc.MCPServerURL,
+		mcpHeaders:       oc.MCPHeaders,
+		connector:        oc.Connector,
+		messageConnector: oc.MessageConnector,
+		analytics:        oc.Analytics,
+		maxAgentSteps:    oc.MaxAgentSteps,
+		botUserID:        botUser,
 	}, guildIDs, nil
 }
 
@@ -217,14 +223,15 @@ func (b *Bot) UpdateBotToken(orgID int64, newToken string) {
 	defer b.mu.Unlock()
 	if oh, ok := b.orgs[orgID]; ok {
 		oc := OrgConfig{
-			OrgID:         oh.orgID,
-			OrgName:       oh.orgName,
-			BotToken:      newToken,
-			MCPServerURL:  oh.mcpServerURL,
-			MCPHeaders:    oh.mcpHeaders,
-			Connector:     oh.connector,
-			Analytics:     oh.analytics,
-			MaxAgentSteps: oh.maxAgentSteps,
+			OrgID:            oh.orgID,
+			OrgName:          oh.orgName,
+			BotToken:         newToken,
+			MCPServerURL:     oh.mcpServerURL,
+			MCPHeaders:       oh.mcpHeaders,
+			Connector:        oh.connector,
+			MessageConnector: oh.messageConnector,
+			Analytics:        oh.analytics,
+			MaxAgentSteps:    oh.maxAgentSteps,
 		}
 		newOh, newGuildIDs, err := NewOrg(oc)
 		if err != nil {
@@ -389,6 +396,23 @@ func (oh *orgHandler) processMessage(channelID, messageID, threadID, text string
 
 	start := time.Now()
 
+	var override *aiconnectors.Connector
+	if oh.messageConnector != nil {
+		c, err := oh.messageConnector(context.Background())
+		if err != nil {
+			log.Printf("[DiscordBot] Org %d: no AI connector for this message: %s", oh.orgID, err)
+			reply := "⚠️ Sorry, I ran into an error processing your request."
+			if errors.Is(err, aiselection.ErrChatNeedsOwnKey) {
+				reply = "⚠️ " + aiselection.ChatNeedsOwnKeyReply
+			}
+			if _, err := oh.session.ChannelMessageSend(channelID, reply); err != nil {
+				log.Printf("[DiscordBot] Failed to send message: %s", err)
+			}
+			return
+		}
+		override = c
+	}
+
 	if err := oh.ensureAgent(); err != nil {
 		log.Printf("[DiscordBot] Org %d: MCP not available: %s", oh.orgID, err)
 		oh.session.ChannelMessageSend(channelID, "⚠️ Sorry, the backend is not ready yet. Please try again later.")
@@ -400,7 +424,11 @@ func (oh *orgHandler) processMessage(channelID, messageID, threadID, text string
 
 	oh.session.ChannelTyping(channelID)
 
-	finalText, updatedHistory, err := oh.agent.RunTurn(ctx, history, text, key, "discord")
+	agent := oh.agent
+	if override != nil {
+		agent = agent.ForConnector(override)
+	}
+	finalText, updatedHistory, err := agent.RunTurn(ctx, history, text, key, "discord")
 	if err != nil {
 		log.Printf("[DiscordBot] RunTurn error: %s", err)
 		oh.session.ChannelMessageSend(channelID, "⚠️ Sorry, I ran into an error processing your request.")
