@@ -32,16 +32,20 @@ const SentrySignalsReport: React.FC = () => {
       .finally(() => setLoading(false));
   }, [currentOrg?.id]);
 
-  const hasData = !!data && (data.outcomes.length > 0 || data.model_events.length > 0);
+  // Defensive against a null outcomes/model_events array - a Go nil slice with no rows
+  // marshals to JSON `null`, not `[]`, so this must not assume the API always sends an array.
+  const outcomesData = data?.outcomes || [];
+  const modelEventsData = data?.model_events || [];
+  const hasData = outcomesData.length > 0 || modelEventsData.length > 0;
 
   const option = useMemo(() => {
     if (!data) return null;
     const dates = Array.from(new Set([
-      ...data.outcomes.map((o) => o.date),
-      ...data.model_events.map((m) => m.date),
+      ...outcomesData.map((o) => o.date),
+      ...modelEventsData.map((m) => m.date),
     ])).sort();
-    const outcomeByDate = new Map(data.outcomes.map((o) => [o.date, o.count]));
-    const eventByDate = new Map(data.model_events.map((m) => [m.date, m]));
+    const outcomeByDate = new Map(outcomesData.map((o) => [o.date, o.count]));
+    const eventByDate = new Map(modelEventsData.map((m) => [m.date, m]));
 
     return {
       ...ECHARTS_ANIMATION_DEFAULTS,
@@ -72,7 +76,7 @@ const SentrySignalsReport: React.FC = () => {
             symbolSize: 36,
             itemStyle: { color: '#22c55e' },
             label: { formatter: () => 'Retrain', color: '#0f172a', fontSize: 9, fontWeight: 'bold' },
-            data: data.model_events.map((m) => ({
+            data: modelEventsData.map((m) => ({
               name: m.update_kind,
               coord: [m.date, outcomeByDate.get(m.date) ?? 0],
               value: `${m.training_samples} samples, AUC ${m.holdout_auc.toFixed(3)}`,

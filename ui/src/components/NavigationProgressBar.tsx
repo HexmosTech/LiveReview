@@ -22,14 +22,19 @@ export const NavigationProgressBar: React.FC = () => {
         };
     }, []);
 
+    // Dismiss shortly after either activation itself, or the route settling into its new
+    // location - not just location.pathname. A mega-menu link that only changes the query/hash
+    // (e.g. jumping between Settings > Integrations tabs, all on the same `/settings` pathname)
+    // never changes pathname, so keying off pathname alone left the bar spinning forever for any
+    // same-page navigation. Depending on `active` too guarantees a dismiss timer gets scheduled
+    // the moment the bar turns on, regardless of whether the route changes at all.
     useEffect(() => {
-        if (active) {
-            timerRef.current = setTimeout(() => setActive(false), 200);
-        }
+        if (!active) return undefined;
+        timerRef.current = setTimeout(() => setActive(false), 200);
         return () => {
             if (timerRef.current) clearTimeout(timerRef.current);
         };
-    }, [location.pathname]);
+    }, [active, location.pathname, location.search, location.hash]);
 
     if (!active) return null;
 

@@ -392,7 +392,7 @@ func (h *SentryConfigHandler) ListSignals(c echo.Context) error {
 		UpdatedAt          interface{} `json:"updated_at"`
 	}
 
-	var signals []signalRow
+	signals := []signalRow{}
 	for rows.Next() {
 		var sr signalRow
 		var functionName, seerPriority, sentryIssueURL sql.NullString
@@ -438,7 +438,7 @@ func (h *SentryConfigHandler) ListSignals(c echo.Context) error {
 		SentryIssueURL *string     `json:"sentry_issue_url,omitempty"`
 		CreatedAt      interface{} `json:"created_at"`
 	}
-	var outcomes []outcomeRow
+	outcomes := []outcomeRow{}
 	for outcomeRows.Next() {
 		var o outcomeRow
 		var issueURL sql.NullString
@@ -495,7 +495,7 @@ func (h *SentryConfigHandler) GetSentrySignalsReport(c echo.Context) error {
 		Date  string `json:"date"`
 		Count int    `json:"count"`
 	}
-	var outcomes []outcomeDay
+	outcomes := []outcomeDay{}
 	for outcomeRows.Next() {
 		var d time.Time
 		var count int
@@ -521,7 +521,7 @@ func (h *SentryConfigHandler) GetSentrySignalsReport(c echo.Context) error {
 		HoldoutAUC      float64 `json:"holdout_auc"`
 		UpdateKind      string  `json:"update_kind"`
 	}
-	var modelEvents []modelEvent
+	modelEvents := []modelEvent{}
 	for modelRows.Next() {
 		var trainedAt time.Time
 		var me modelEvent

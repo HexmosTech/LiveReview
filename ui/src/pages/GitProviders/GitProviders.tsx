@@ -299,33 +299,32 @@ const GitProvidersList: React.FC = () => {
                                         onClick={() => navigate(`/git/connector/${connector.id}`)}
                                     >
                                         <div className="p-4">
-                                            <div className="flex justify-between items-center">
-                                                <div className="flex items-center flex-grow">
+                                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                                                <div className="flex items-start min-w-0">
                                                     <div className="flex-shrink-0 mr-3">
-                                                        <Avatar 
+                                                        <Avatar
                                                             size="md"
                                                             initials={connector.name.charAt(0).toUpperCase()}
                                                         />
                                                     </div>
-                                                    <div>
-                                                        <div className="flex items-center">
-                                                            <h3 className="font-medium text-white">
-                                                                {connector.name}
-                                                            </h3>
-                                                            <Badge 
-                                                                variant="primary" 
-                                                                size="sm" 
-                                                                className="ml-2"
+                                                    <div className="min-w-0">
+                                                        <h3 className="font-medium text-white truncate" title={connector.name}>
+                                                            {connector.name}
+                                                        </h3>
+                                                        <div className="flex items-center flex-wrap gap-x-2 gap-y-1 mt-0.5">
+                                                            <Badge
+                                                                variant="primary"
+                                                                size="sm"
                                                             >
                                                                 {connector.metadata?.github_app ? 'GitHub App' : formatConnectorType(connector.type)}
                                                             </Badge>
+                                                            <p className="text-sm text-slate-300 truncate" title={connector.url}>
+                                                                {connector.url}
+                                                            </p>
                                                         </div>
-                                                        <p className="text-sm text-slate-300">
-                                                            {connector.url}
-                                                        </p>
                                                     </div>
                                                 </div>
-                                                <div className="flex items-center space-x-2" onClick={(e) => e.stopPropagation()}>
+                                                <div className="flex items-center flex-wrap gap-2 sm:justify-end" onClick={(e) => e.stopPropagation()}>
                                                     {getConnectorStatusBadge(connector.id)}
                                                     {connector.createdAt && (
                                                         <span 

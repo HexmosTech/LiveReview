@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { SiSentry } from 'react-icons/si';
-import { Button, Alert, Icons } from '../../components/UIPrimitives';
+import { Button, Alert, Icons, Tabs } from '../../components/UIPrimitives';
 import apiClient, { authFetch } from '../../api/apiClient';
 import { useOrgContext } from '../../hooks/useOrgContext';
 import { isCloudMode } from '../../utils/deploymentMode';
@@ -35,11 +36,37 @@ interface DiscordConfig {
 const AZURE_GUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const isValidAzureGUID = (value: string) => AZURE_GUID_RE.test(value.trim());
 
+// One tab per connector. Slack/Teams/Discord are gated behind isCloudMode()'s Enterprise upsell
+// (same as before); Sentry is a data/risk-model feature, not a chat-bot integration, so it's never
+// gated and gets its own tab regardless of plan.
+const INTEGRATION_TABS = [
+    { id: 'slack', label: 'Slack', icon: <Icons.Slack className="w-4 h-4" /> },
+    { id: 'teams', label: 'Microsoft Teams', icon: <Icons.Teams className="w-4 h-4" /> },
+    { id: 'discord', label: 'Discord', icon: <Icons.Discord className="w-4 h-4" /> },
+    { id: 'sentry', label: 'Sentry', icon: <Icons.Sentry className="w-4 h-4" /> },
+];
+
 const IntegrationsTab: React.FC = () => {
     const { currentOrg } = useOrgContext();
+    const location = useLocation();
+    const navigate = useNavigate();
+
+    const requested = new URLSearchParams(location.search).get('section');
+    const activeTab = INTEGRATION_TABS.some((t) => t.id === requested) ? requested! : INTEGRATION_TABS[0].id;
+    // Keep the main Settings tab's #integrations hash; the sub-tab lives in ?section= so links
+    // (including mega-menu search entries) can deep-link straight to one connector.
+    const selectTab = (id: string) => navigate({ search: `?section=${id}`, hash: location.hash }, { replace: true });
+
+    const chatEnterpriseNotice = (name: string) => (
+        <div className="rounded-lg border border-slate-700 bg-slate-800/50 p-6 text-center">
+            <p className="text-sm text-slate-300">
+                {name} is an Enterprise feature and is not available on this plan.
+            </p>
+        </div>
+    );
 
     return (
-        <div className="space-y-8">
+        <div className="space-y-6">
             <div>
                 <div className="flex items-center gap-2 mb-1">
                     <h3 className="text-lg font-medium text-white">Integrations</h3>
@@ -54,30 +81,19 @@ const IntegrationsTab: React.FC = () => {
                 </p>
             </div>
 
-            {isCloudMode() ? (
-                <div className="rounded-lg border border-slate-700 bg-slate-800/50 p-6 text-center">
-                    <p className="text-sm text-slate-300">
-                        Slack, Microsoft Teams, and Discord integrations are an Enterprise feature and are not available on this plan.
-                    </p>
-                </div>
-            ) : (
-                <>
-                    <SlackIntegration currentOrg={currentOrg} />
-                    <TeamsIntegration currentOrg={currentOrg} />
-                    <DiscordIntegration currentOrg={currentOrg} />
-                </>
-            )}
+            <Tabs tabs={INTEGRATION_TABS} activeTab={activeTab} onChange={selectTab} />
 
-            <div>
-                <h3 className="text-lg font-medium text-white mb-1">Production Signals</h3>
-                <p className="text-sm text-slate-300">
-                    Connect Sentry to feed real production error outcomes into LiveReview's risk model.
-                </p>
-            </div>
-            {/* Not gated behind isCloudMode()/Enterprise unlike Slack/Teams/Discord above - this is a
-                data/risk-model feature rather than a chat-bot integration, so it stays available on
-                every plan. */}
-            <SentryIntegration currentOrg={currentOrg} />
+            {activeTab === 'slack' && (isCloudMode() ? chatEnterpriseNotice('Slack') : <SlackIntegration currentOrg={currentOrg} />)}
+            {activeTab === 'teams' && (isCloudMode() ? chatEnterpriseNotice('Microsoft Teams') : <TeamsIntegration currentOrg={currentOrg} />)}
+            {activeTab === 'discord' && (isCloudMode() ? chatEnterpriseNotice('Discord') : <DiscordIntegration currentOrg={currentOrg} />)}
+            {activeTab === 'sentry' && (
+                <div className="space-y-4">
+                    <p className="text-sm text-slate-300">
+                        Connect Sentry to feed real production error outcomes into LiveReview's risk model.
+                    </p>
+                    <SentryIntegration currentOrg={currentOrg} />
+                </div>
+            )}
         </div>
     );
 };
