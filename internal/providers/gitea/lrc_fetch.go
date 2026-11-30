@@ -7,7 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
+
+	"github.com/livereview/internal/lrcfetch"
 )
 
 type gtLRCEntry struct {
@@ -167,4 +171,74 @@ func gtLRCFetchFile(ctx context.Context, client *http.Client, baseURL, owner, re
 		return nil, fmt.Errorf("gitea lrc: base64 decode %s: %w", filePath, err)
 	}
 	return data, nil
+}
+
+// GetRepoFileLastModified fetches the latest commit timestamp for filePath at ref.
+// Implements lrcfetch.PolicyTimestampProvider.
+func (p *Provider) GetRepoFileLastModified(ctx context.Context, repoFullName, ref, filePath string) (time.Time, bool, error) {
+	if p.baseURL == "" || p.token == "" || repoFullName == "" || filePath == "" {
+		return time.Time{}, false, nil
+	}
+	parts := strings.SplitN(repoFullName, "/", 2)
+	if len(parts) != 2 {
+		return time.Time{}, false, fmt.Errorf("gitea lrc: invalid repoFullName %q", repoFullName)
+	}
+	owner, repo := parts[0], parts[1]
+
+	q := url.Values{}
+	q.Set("path", filePath)
+	q.Set("limit", "1")
+	if strings.TrimSpace(ref) != "" {
+		q.Set("sha", ref)
+	}
+	reqURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/commits?%s", strings.TrimSuffix(p.baseURL, "/"), owner, repo, q.Encode())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("gitea lrc: create commits request for %s: %w", filePath, err)
+	}
+	req.Header.Set("Authorization", "token "+p.token)
+	req.Header.Set("User-Agent", "LiveReview-Bot")
+
+	resp, err := p.httpClient.Do(req)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("gitea lrc: fetch commits for %s: %w", filePath, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return time.Time{}, false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return time.Time{}, false, fmt.Errorf("gitea lrc: commits status %d for %s: %s", resp.StatusCode, filePath, string(body))
+	}
+
+	var commits []struct {
+		Created string `json:"created"`
+		Commit  struct {
+			Committer struct {
+				Date string `json:"date"`
+			} `json:"committer"`
+			Author struct {
+				Date string `json:"date"`
+			} `json:"author"`
+		} `json:"commit"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&commits); err != nil {
+		return time.Time{}, false, fmt.Errorf("gitea lrc: decode commits for %s: %w", filePath, err)
+	}
+	if len(commits) == 0 {
+		return time.Time{}, false, nil
+	}
+	ts := lrcfetch.ParseCommitTimestamp(commits[0].Commit.Committer.Date)
+	if ts.IsZero() {
+		ts = lrcfetch.ParseCommitTimestamp(commits[0].Commit.Author.Date)
+	}
+	if ts.IsZero() {
+		ts = lrcfetch.ParseCommitTimestamp(commits[0].Created)
+	}
+	if ts.IsZero() {
+		return time.Time{}, false, nil
+	}
+	return ts, true, nil
 }

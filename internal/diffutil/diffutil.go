@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/livereview/cmd/mrmodel/lib"
 	"github.com/livereview/internal/lrcconfig"
@@ -66,7 +67,7 @@ func ParseDiffZipBase64(encoded string) ([]lib.LocalCodeDiff, lrcconfig.Bundle, 
 		return nil, lrcconfig.Bundle{}, fmt.Errorf("failed to persist uploaded zip: %w", err)
 	}
 
-	extractedFiles, err := extractZip(zipPath, tempDir)
+	extractedFiles, zipModTimes, err := extractZip(zipPath, tempDir)
 	if err != nil {
 		return nil, lrcconfig.Bundle{}, fmt.Errorf("failed to extract zip: %w", err)
 	}
@@ -85,7 +86,7 @@ func ParseDiffZipBase64(encoded string) ([]lib.LocalCodeDiff, lrcconfig.Bundle, 
 		return nil, lrcconfig.Bundle{}, fmt.Errorf("failed to parse diff: %w", err)
 	}
 
-	bundle, err := collectLRCBundle(tempDir)
+	bundle, err := collectLRCBundle(tempDir, zipModTimes)
 	if err != nil {
 		log.Printf("[WARN] failed to read .lrc/ bundle: %v", err)
 		bundle = lrcconfig.Bundle{}
@@ -97,7 +98,9 @@ func ParseDiffZipBase64(encoded string) ([]lib.LocalCodeDiff, lrcconfig.Bundle, 
 // collectLRCBundle reads the .lrc/ tree extracted under tempDir (if any)
 // into an lrcconfig.Bundle keyed by path relative to .lrc/, with map keys
 // using "/" separators (via filepath.ToSlash) regardless of host OS.
-func collectLRCBundle(tempDir string) (lrcconfig.Bundle, error) {
+// Only explicit valid timestamps carried in zipModTimes are attached to
+// PolicyUpdatedAt (never local temp-file extraction mtime).
+func collectLRCBundle(tempDir string, zipModTimes map[string]time.Time) (lrcconfig.Bundle, error) {
 	bundle := lrcconfig.Bundle{Files: map[string][]byte{}}
 	lrcDir := filepath.Join(tempDir, ".lrc")
 	info, err := os.Stat(lrcDir)
@@ -132,11 +135,18 @@ func collectLRCBundle(tempDir string) (lrcconfig.Bundle, error) {
 		if err != nil {
 			return err
 		}
-		bundle.Files[filepath.ToSlash(rel)] = content
+		slashRel := filepath.ToSlash(rel)
+		bundle.Files[slashRel] = content
 		return nil
 	})
 	if walkErr != nil {
 		return lrcconfig.Bundle{}, walkErr
+	}
+
+	if ts, ok := zipModTimes[".lrc/policy/tools.toml"]; ok && !ts.IsZero() {
+		bundle.PolicyUpdatedAt = ts.UTC()
+	} else if ts, ok := zipModTimes[".lrc/tools.toml"]; ok && !ts.IsZero() {
+		bundle.PolicyUpdatedAt = ts.UTC()
 	}
 
 	return bundle, nil
@@ -155,66 +165,72 @@ func FormatExcludedFiles(excluded []string) string {
 	return fmt.Sprintf("%s, and %d more", strings.Join(shown, ", "), len(excluded)-maxExcludedFilesListed)
 }
 
-func extractZip(zipPath, dest string) ([]string, error) {
+func extractZip(zipPath, dest string) ([]string, map[string]time.Time, error) {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer zr.Close()
 
 	var extracted []string
+	modTimes := make(map[string]time.Time)
 	var totalExtracted int64
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
 		}
 		if int64(f.UncompressedSize64) > maxExtractedFileBytes {
-			return extracted, fmt.Errorf("zip entry too large: %s", f.Name)
+			return extracted, modTimes, fmt.Errorf("zip entry too large: %s", f.Name)
 		}
 		if totalExtracted+int64(f.UncompressedSize64) > maxExtractedTotalBytes {
-			return extracted, fmt.Errorf("zip exceeds maximum extracted size")
+			return extracted, modTimes, fmt.Errorf("zip exceeds maximum extracted size")
 		}
 		cleaned := filepath.Clean(f.Name)
 		targetPath := filepath.Join(dest, cleaned)
 		if !strings.HasPrefix(targetPath, filepath.Clean(dest)+string(os.PathSeparator)) {
-			return nil, fmt.Errorf("illegal file path %s", f.Name)
+			return nil, nil, fmt.Errorf("illegal file path %s", f.Name)
 		}
 		if err := archive.DiffReviewEnsureParentDir(targetPath); err != nil {
-			return extracted, err
+			return extracted, modTimes, err
 		}
 		rc, err := f.Open()
 		if err != nil {
-			return extracted, err
+			return extracted, modTimes, err
 		}
 
 		out, err := archive.DiffReviewOpenExtractedFile(targetPath, f.Mode())
 		if err != nil {
 			_ = rc.Close()
-			return extracted, err
+			return extracted, modTimes, err
 		}
 		written, err := io.CopyN(out, rc, maxExtractedFileBytes+1)
 		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 			out.Close()
 			_ = rc.Close()
-			return extracted, err
+			return extracted, modTimes, err
 		}
 		if written > maxExtractedFileBytes {
 			out.Close()
 			_ = rc.Close()
-			return extracted, fmt.Errorf("zip entry exceeds per-file limit: %s", f.Name)
+			return extracted, modTimes, fmt.Errorf("zip entry exceeds per-file limit: %s", f.Name)
 		}
 		totalExtracted += written
 		if totalExtracted > maxExtractedTotalBytes {
 			out.Close()
 			_ = rc.Close()
-			return extracted, fmt.Errorf("zip exceeds maximum extracted size")
+			return extracted, modTimes, fmt.Errorf("zip exceeds maximum extracted size")
 		}
 		out.Close()
 		_ = rc.Close()
 
+		// Record explicit valid ZIP header mtime (never fall back to temp-file extraction time).
+		if !f.Modified.IsZero() && f.Modified.Year() >= 2000 {
+			modTimes[filepath.ToSlash(cleaned)] = f.Modified.UTC()
+		}
+
 		extracted = append(extracted, targetPath)
 	}
-	return extracted, nil
+	return extracted, modTimes, nil
 }
 
 // ConvertLocalDiffs converts []lib.LocalCodeDiff to []*models.CodeDiff

@@ -671,3 +671,78 @@ func RepositoryMatchesRemote(fullName, webURL, cloneURL, sshURL, remote string) 
 	}
 	return strings.EqualFold(strings.Trim(fullName, "/"), remotePath)
 }
+
+// ResolvedRepository describes an org-scoped public.repositories row matched
+// against a review's repository name or metadata.repo_remote_url.
+type ResolvedRepository struct {
+	ID       int64
+	FullName string
+	WebURL   string
+}
+
+// ResolveReviewRepository resolves a review row to an org-scoped repositories
+// record, prioritizing metadata.repo_remote_url (captured on CLI submit) and
+// falling back to reviews.repository. Returns reason "review_not_found" or
+// "repository_not_connected" when no match exists.
+func ResolveReviewRepository(ctx context.Context, db *sql.DB, orgID, reviewID int64) (ResolvedRepository, string, string, error) {
+	if db == nil || orgID <= 0 || reviewID <= 0 {
+		return ResolvedRepository{}, "", "review_not_found", nil
+	}
+
+	var repository string
+	var metadataRepoURL sql.NullString
+	err := db.QueryRowContext(ctx,
+		`SELECT repository, metadata->>'repo_remote_url' FROM reviews WHERE id = $1 AND org_id = $2`,
+		reviewID, orgID,
+	).Scan(&repository, &metadataRepoURL)
+	if err == sql.ErrNoRows {
+		return ResolvedRepository{}, "", "review_not_found", nil
+	}
+	if err != nil {
+		return ResolvedRepository{}, "", "", fmt.Errorf("load review: %w", err)
+	}
+
+	candidates := make([]string, 0, 2)
+	if metadataRepoURL.Valid && strings.TrimSpace(metadataRepoURL.String) != "" {
+		candidates = append(candidates, metadataRepoURL.String)
+	}
+	if strings.TrimSpace(repository) != "" {
+		candidates = append(candidates, repository)
+	}
+	if len(candidates) == 0 {
+		return ResolvedRepository{}, "", "repository_not_connected", nil
+	}
+
+	rows, err := db.QueryContext(ctx,
+		`SELECT id, full_name, web_url, COALESCE(clone_url, ''), COALESCE(ssh_url, '')
+		 FROM repositories WHERE org_id = $1 ORDER BY id`, orgID)
+	if err != nil {
+		return ResolvedRepository{}, "", "", fmt.Errorf("list repositories: %w", err)
+	}
+	defer rows.Close()
+
+	type candidateRow struct {
+		id                           int64
+		fullName, webURL, clone, ssh string
+	}
+	var repos []candidateRow
+	for rows.Next() {
+		var r candidateRow
+		if err := rows.Scan(&r.id, &r.fullName, &r.webURL, &r.clone, &r.ssh); err != nil {
+			return ResolvedRepository{}, "", "", fmt.Errorf("scan repository: %w", err)
+		}
+		repos = append(repos, r)
+	}
+	if err := rows.Err(); err != nil {
+		return ResolvedRepository{}, "", "", fmt.Errorf("list repositories: %w", err)
+	}
+
+	for _, candidate := range candidates {
+		for _, r := range repos {
+			if RepositoryMatchesRemote(r.fullName, r.webURL, r.clone, r.ssh, candidate) {
+				return ResolvedRepository{ID: r.id, FullName: r.fullName, WebURL: r.webURL}, candidate, "", nil
+			}
+		}
+	}
+	return ResolvedRepository{}, "", "repository_not_connected", nil
+}

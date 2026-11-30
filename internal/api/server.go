@@ -25,6 +25,7 @@ import (
 	"github.com/livereview/internal/api/organizations"
 	"github.com/livereview/internal/api/users"
 	"github.com/livereview/internal/auditlog"
+	"github.com/livereview/internal/blastradius/crossrepolink"
 	"github.com/livereview/internal/database"
 	"github.com/livereview/internal/discordbot"
 	"github.com/livereview/internal/docindex"
@@ -2932,6 +2933,17 @@ func (s *Server) getReviewByID(c echo.Context) error {
 	if review.TriggerType == "cli_diff" && review.Metadata != nil {
 		if aiSummaryTitle, ok := review.Metadata["ai_summary_title"].(string); ok && aiSummaryTitle != "" {
 			review.AISummaryTitle = &aiSummaryTitle
+		}
+	}
+
+	// Populate repository_id in tools_config_source for existing reviews that predate persisting it
+	if review.Metadata != nil {
+		if cfgSource, ok := review.Metadata["tools_config_source"].(map[string]interface{}); ok {
+			if rid, hasID := cfgSource["repository_id"].(float64); !hasID || rid <= 0 {
+				if resolved, _, _, resErr := crossrepolink.ResolveReviewRepository(c.Request().Context(), s.db, review.OrgID, review.ID); resErr == nil && resolved.ID > 0 {
+					cfgSource["repository_id"] = resolved.ID
+				}
+			}
 		}
 	}
 

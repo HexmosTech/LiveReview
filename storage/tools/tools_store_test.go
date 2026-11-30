@@ -580,6 +580,9 @@ func TestToolsStore(t *testing.T) {
 			if len(decoded.Include) != 1 || decoded.Include[0] != "**/*.py" || len(decoded.Exclude) != 1 || decoded.Exclude[0] != "tests/**" {
 				t.Fatalf("expected include/exclude globs persisted, got %+v", decoded)
 			}
+			if saved.UpdatedAt == "" || saved.UpdatedAtTime().IsZero() {
+				t.Fatalf("expected non-zero UpdatedAt timestamp persisted, got %q", saved.UpdatedAt)
+			}
 		})
 	})
 }

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Review, ReviewCommit, ReviewEvent, ReviewSummary } from '../../types/reviews';
-import { ToolAnalysisCard, ToolAccountingData } from './ToolAnalysisCard';
+import { Review, ReviewCommit, ReviewEvent, ReviewSummary, ToolsConfigSource } from '../../types/reviews';
+import { ToolAnalysisCard, ToolAccountingData, formatToolsConfigSummary } from './ToolAnalysisCard';
 import { reviewStatusBadge, SourceIcon } from '../../utils/reviewDisplay';
 import { getStatusText } from '../../api/reviews';
 import { RelativeTime } from '../UIPrimitives';
@@ -46,9 +46,15 @@ export const ReviewDetailHeader: React.FC<ReviewDetailHeaderProps> = ({
     const [allCommitsShown, setAllCommitsShown] = useState(false);
 
     const statusBadge = reviewStatusBadge(review.status);
+    const toolsConfigSource = review.metadata?.tools_config_source as ToolsConfigSource | undefined;
+    const toolsConfigTitle = formatToolsConfigSummary(toolsConfigSource);
+    const hasToolsDrawerContent = (effectiveToolAccounting?.toolBreakdown?.length ?? 0) > 0 || Boolean(toolsConfigSource?.sources?.length);
     const hasToolPagination = (effectiveToolAccounting?.toolBreakdown?.length ?? 0) > 15;
     const drawerContainerClass = `border-t border-slate-700/50 bg-slate-900/30 flex flex-col ${
         risk?.kind === 'ready' || hasToolPagination ? 'md:min-h-[344px]' : 'md:min-h-[304px]'
+    }`;
+    const toolsDrawerContainerClass = `border-t border-slate-700/50 bg-slate-900/30 flex flex-col ${
+        hasToolPagination ? 'md:min-h-[344px]' : ''
     }`;
 
     return (
@@ -175,7 +181,7 @@ export const ReviewDetailHeader: React.FC<ReviewDetailHeaderProps> = ({
                         aria-expanded={toolExpanded}
                         aria-label="Toggle SAST tools"
                         className="ml-auto shrink-0 flex items-center gap-2.5 px-3.5 self-stretch cursor-pointer group select-none hover:bg-slate-700/30 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-slate-500/60"
-                        title="Toggle SAST tools"
+                        title={toolsConfigTitle ? `Config: ${toolsConfigTitle}` : 'Toggle SAST tools'}
                     >
                         <p className="text-xs text-slate-300 whitespace-nowrap">
                             <strong className="font-semibold text-slate-100">{effectiveToolAccounting?.toolsExecuted ?? effectiveToolAccounting?.toolBreakdown?.length ?? 0}</strong> Tools
@@ -370,10 +376,22 @@ export const ReviewDetailHeader: React.FC<ReviewDetailHeaderProps> = ({
             )}
 
             {/* Static Analysis Tools drawer */}
-            {showToolsDropdown && toolExpanded && effectiveToolAccounting && (effectiveToolAccounting.toolBreakdown?.length ?? 0) > 0 && (
-                <div className={drawerContainerClass}>
-                    <div className="p-4 flex-1 flex flex-col">
-                        <ToolAnalysisCard data={effectiveToolAccounting} embedded={true} isExpanded={true} hideSummary={true} />
+            {showToolsDropdown && toolExpanded && hasToolsDrawerContent && (
+                <div className={toolsDrawerContainerClass}>
+                    <div className="px-4 py-3 flex-1 flex flex-col">
+                        <ToolAnalysisCard
+                            data={effectiveToolAccounting ?? { totalToolCredits: 0, toolsExecuted: 0, totalCommentsGenerated: 0, toolBreakdown: [] }}
+                            configSource={toolsConfigSource}
+                            repoContext={{
+                                repository: review.repository,
+                                branch: review.branch,
+                                prMrUrl: review.prMrUrl,
+                                provider: review.provider,
+                            }}
+                            embedded={true}
+                            isExpanded={true}
+                            hideSummary={true}
+                        />
                     </div>
                 </div>
             )}

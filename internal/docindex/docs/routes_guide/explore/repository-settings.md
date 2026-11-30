@@ -38,16 +38,20 @@ configuring repository SAST Tools) needs an org owner or super admin.
   admins can add or remove links; any member can view the list.
 - **SAST Tools** (`#sast-tools`) — visible on Cloud paid plans
   only. Lets owners configure which static analysis tools run during **pull
-  request reviews** on this repository (persisted under
-  `repositories.settings->'tools'`), with two synchronized modes:
-  - **Simple** — a sortable, paginated table where each tool can be toggled
-    individually on or off.
+  request reviews and connected `lrc` CLI reviews** on this repository
+  (persisted under `repositories.settings->'tools'` with an `updated_at`
+  timestamp), with two synchronized modes:
+  - **Simple** — a sortable, filterable, paginated table (matching Reviews
+    column filters for Tool search, Category multi-select, and Status
+    multi-select) where each tool can be toggled individually on or off.
   - **Advanced** — a CI/CD-style `tools.toml` editor supporting `enabled`,
     `include`, and `exclude` path globs, a `Configure tool` category-search
     popup (`Ctrl+Space`), `Ask LLM`, `TOML quick help`, quick presets, a live
     effective table, and interactive path-glob testing.
-  When `.lrc/policy/tools.toml` is also committed in git, its entries overlay
-  on top. See [Settings → SAST Tools](../settings/third-party-tools.md).
+  Organization defaults stay intact as the base list, and Repository UI
+  (`custom`) + `.lrc/policy/tools.toml` merge on top — resolving overlapping
+  tools in favor of whichever configuration was modified most recently. See
+  [Settings → SAST Tools](../settings/third-party-tools.md).
 
 ## Related pages
 

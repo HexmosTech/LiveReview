@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/livereview/internal/aiselection"
 	"github.com/livereview/internal/blobstore"
+	"github.com/livereview/internal/blastradius/crossrepolink"
 	"github.com/livereview/internal/diffutil"
 	"github.com/livereview/internal/license"
 	"github.com/livereview/internal/logging"
@@ -209,35 +210,43 @@ func (w *ManualReviewWorker) extractChangesAndLRC(ctx context.Context, req *revi
 		return nil, bundle, ""
 	}
 
+	var repoFullName, ref string
+	var provider interface{}
 	providerFactory := review.NewStandardProviderFactory()
-	provider, err := providerFactory.CreateProvider(ctx, req.Provider)
-	if err != nil {
+	if createdProvider, err := providerFactory.CreateProvider(ctx, req.Provider); err != nil {
 		log.Warn().Err(err).Str("provider_type", req.Provider.Type).Msg("[review_worker] extractChangesAndLRC: failed to create provider")
+		return nil, bundle, resolvePostingID(req, nil)
+	} else {
+		provider = createdProvider
+	}
+
+	p, ok := provider.(providers.Provider)
+	if !ok {
 		return nil, bundle, resolvePostingID(req, nil)
 	}
 
-	mrDetails, err := provider.GetMergeRequestDetails(ctx, req.URL)
+	mrDetails, err := p.GetMergeRequestDetails(ctx, req.URL)
 	if err != nil {
 		log.Warn().Err(err).Str("url", req.URL).Msg("[review_worker] extractChangesAndLRC: failed to get MR details")
 		return nil, bundle, resolvePostingID(req, nil)
 	}
 
 	prID := providers.ResolveMRID(mrDetails)
-	changes, err := provider.GetMergeRequestChanges(ctx, prID)
+	changes, err := p.GetMergeRequestChanges(ctx, prID)
 	if err != nil {
 		log.Warn().Err(err).Str("pr_id", prID).Msg("[review_worker] extractChangesAndLRC: failed to get MR changes")
 		return nil, bundle, prID
 	}
 
 	if rcp, ok := provider.(lrcfetch.Provider); ok && mrDetails != nil {
-		ref := mrDetails.DiffRefs.HeadSHA
+		ref = mrDetails.DiffRefs.HeadSHA
 		if ref == "" {
 			ref = mrDetails.SourceBranch
 		}
 		if ref == "" {
 			ref = mrDetails.TargetBranch
 		}
-		repoFullName := review.ExtractRepoFullName(mrDetails.RepositoryURL)
+		repoFullName = review.ExtractRepoFullName(mrDetails.RepositoryURL)
 		if repoFullName != "" && ref != "" {
 			lrcFiles, found, lrcErr := rcp.GetRepoConfigFiles(ctx, repoFullName, ref)
 			if lrcErr != nil {
@@ -257,6 +266,24 @@ func (w *ManualReviewWorker) extractChangesAndLRC(ctx context.Context, req *revi
 		for k, v := range inPRFiles {
 			bundle.Files[k] = v
 		}
+	}
+
+	if policyRelPath, hasPolicy := lrcconfig.ResolveToolsPolicyPath(bundle); hasPolicy {
+		var policyTS time.Time
+		if tsp, ok := provider.(lrcfetch.PolicyTimestampProvider); ok && repoFullName != "" && ref != "" {
+			ts, tsOK, tsErr := tsp.GetRepoFileLastModified(ctx, repoFullName, ref, ".lrc/"+policyRelPath)
+			if tsErr != nil {
+				log.Warn().Err(tsErr).Str("repo", repoFullName).Str("ref", ref).Str("path", ".lrc/"+policyRelPath).Msg("[review_worker] extractChangesAndLRC: failed to fetch .lrc policy commit timestamp")
+			} else if tsOK {
+				policyTS = ts
+			}
+		}
+		// If the PR modifies .lrc/policy/tools.toml (or .lrc/tools.toml) directly and
+		// no commit timestamp was resolved, treat the in-PR edit as current.
+		if policyTS.IsZero() && (len(inPRFiles["policy/tools.toml"]) > 0 || len(inPRFiles["tools.toml"]) > 0) {
+			policyTS = time.Now().UTC()
+		}
+		bundle.PolicyUpdatedAt = policyTS
 	}
 
 	return changes, bundle, prID
@@ -597,9 +624,17 @@ func (w *DiffReviewWorker) Work(ctx context.Context, job *river.Job[DiffReviewJo
 	// 6b. Start Static Analysis Tools asynchronously (runs concurrently with AI review inside this job)
 	var toolsHandle *ToolsRunHandle
 	if w.jq != nil {
+		var cliRepoID int64
+		if resolvedRepo, _, reason, rErr := crossrepolink.ResolveReviewRepository(ctx, w.db, args.OrgID, args.ReviewID); rErr != nil {
+			log.Warn().Err(rErr).Int64("review_id", args.ReviewID).Int64("org_id", args.OrgID).Msg("[review_worker] failed to resolve CLI repository for SAST settings")
+		} else if reason == "" && resolvedRepo.ID > 0 {
+			cliRepoID = resolvedRepo.ID
+		}
+
 		var dispatchErr error
 		toolsHandle, dispatchErr = w.jq.StartToolsAsync(ctx, ToolDispatchParams{
 			OrgID:         args.OrgID,
+			RepositoryID:  cliRepoID,
 			ReviewID:      args.ReviewID,
 			PlanCode:      string(planCode),
 			DiffZipBase64: args.DiffZipBase64,

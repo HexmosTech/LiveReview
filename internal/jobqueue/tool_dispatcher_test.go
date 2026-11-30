@@ -50,6 +50,7 @@ type mockDBState struct {
 	resultEvents        []string
 	priorReviewEvents   [][]driver.Value
 	metaDispatchedCount int
+	metaConfigSource    ToolsConfigSourceMetadata
 	toolsCatalog        []storagetools.AvailableTool
 }
 
@@ -327,6 +328,14 @@ func (c *mockDBConn) ExecContext(ctx context.Context, query string, args []drive
 				state.metaDispatchedCount = int(v)
 			case int:
 				state.metaDispatchedCount = v
+			}
+		}
+		if len(args) > 2 {
+			switch v := args[2].Value.(type) {
+			case []byte:
+				_ = json.Unmarshal(v, &state.metaConfigSource)
+			case string:
+				_ = json.Unmarshal([]byte(v), &state.metaConfigSource)
 			}
 		}
 		return mockResult{rowsAffected: 1}, nil
@@ -1184,13 +1193,14 @@ func TestDispatchTools_D13_ZeroRepositoryIDIgnoresRepoSettings(t *testing.T) {
 	}
 }
 
-// D14: PR review with repo custom mode + .lrc/policy/tools.toml uses repo custom as baseline and overlays .lrc.
+// D14: Org enabled list stays intact as base; Repo custom and .lrc/policy/tools.toml
+// merge on top (when repo updated_at is unset, .lrc wins overlapping tools).
 func TestDispatchTools_D14_RepoCustomWithLRCOverlay(t *testing.T) {
 	t.Setenv("LIVEREVIEW_IS_CLOUD", "true")
 	ctx := context.Background()
 	mockDB, state := setupMockDB(t)
 
-	// Org enables gitleaks; repo custom swaps to ruff + bandit; .lrc disables ruff and enables trivy.
+	// Org enables gitleaks; repo custom enables ruff + bandit; .lrc disables ruff and enables trivy.
 	state.orgSettingsJSON = []byte(`{"gitleaks": {"enabled": true}}`)
 	state.repoSettingsJSON = []byte(`{"mode": "custom", "tools": {"ruff": {"enabled": true}, "bandit": {"enabled": true}}}`)
 
@@ -1219,14 +1229,208 @@ enabled = true
 	if err != nil {
 		t.Fatalf("DispatchTools failed: %v", err)
 	}
-	if count != 2 || len(state.ledgerBreakdown) != 2 {
-		t.Fatalf("expected 2 tools (bandit inherited from repo custom + trivy from .lrc), got count=%d breakdown=%+v", count, state.ledgerBreakdown)
+	if count != 3 || len(state.ledgerBreakdown) != 3 {
+		t.Fatalf("expected 3 tools (gitleaks from Org + bandit from repo custom + trivy from .lrc), got count=%d breakdown=%+v", count, state.ledgerBreakdown)
 	}
 	names := map[string]bool{}
 	for _, tc := range state.ledgerBreakdown {
 		names[strings.ToLower(tc.ToolName)] = true
 	}
-	if !names["bandit"] || !names["trivy"] || names["ruff"] || names["gitleaks"] {
+	if !names["gitleaks"] || !names["bandit"] || !names["trivy"] || names["ruff"] {
 		t.Fatalf("unexpected resolved tools: %+v", names)
+	}
+	if state.metaConfigSource.ConflictWinner != "lrc_policy" || len(state.metaConfigSource.Sources) != 3 {
+		t.Fatalf("expected persisted config source conflict_winner=lrc_policy with 3 sources, got %+v", state.metaConfigSource)
+	}
+}
+
+// D15: When Repo UI settings are newer than .lrc/policy/tools.toml, Repo UI wins on
+// conflicting tools/globs while non-conflicting .lrc tools and Org base still merge in.
+func TestDispatchTools_D15_RepoCustomNewerThanLRCWinsConflictsAndMerges(t *testing.T) {
+	t.Setenv("LIVEREVIEW_IS_CLOUD", "true")
+	ctx := context.Background()
+	mockDB, state := setupMockDB(t)
+
+	lrcTime := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	repoTime := lrcTime.Add(2 * time.Hour)
+
+	state.orgSettingsJSON = []byte(`{"gitleaks": {"enabled": true}}`)
+	state.repoSettingsJSON = []byte(fmt.Sprintf(`{
+		"mode": "custom",
+		"updated_at": %q,
+		"tools": {
+			"ruff": {"enabled": true},
+			"bandit": {"enabled": true, "config_json": {"include": ["**/*.py"]}}
+		}
+	}`, repoTime.Format(time.RFC3339)))
+
+	jq := createTestJobQueue(t, mockDB)
+
+	policyTOML := []byte(`
+[ruff]
+enabled = false
+
+[bandit]
+enabled = false
+
+[trivy]
+enabled = true
+`)
+
+	count, err := jq.DispatchTools(ctx, ToolDispatchParams{
+		OrgID:        1,
+		RepositoryID: 58,
+		ReviewID:     905,
+		PlanCode:     string(license.PlanTeam),
+		LocalDiffs:   []lib.LocalCodeDiff{{NewPath: "app.py"}},
+		LRCBundle: lrcconfig.Bundle{
+			Files: map[string][]byte{
+				"policy/tools.toml": policyTOML,
+			},
+			PolicyUpdatedAt: lrcTime,
+		},
+	})
+	if err != nil {
+		t.Fatalf("DispatchTools failed: %v", err)
+	}
+	if count != 4 || len(state.ledgerBreakdown) != 4 {
+		t.Fatalf("expected 4 merged tools (gitleaks, ruff, bandit, trivy), got count=%d breakdown=%+v", count, state.ledgerBreakdown)
+	}
+	names := map[string]bool{}
+	for _, tc := range state.ledgerBreakdown {
+		names[strings.ToLower(tc.ToolName)] = true
+	}
+	if !names["gitleaks"] || !names["ruff"] || !names["bandit"] || !names["trivy"] {
+		t.Fatalf("unexpected resolved tools: %+v", names)
+	}
+	if state.metaConfigSource.ConflictWinner != "repo_ui" || len(state.metaConfigSource.Sources) != 3 {
+		t.Fatalf("expected persisted config source conflict_winner=repo_ui with 3 sources, got %+v", state.metaConfigSource)
+	}
+}
+
+// D16: When .lrc/policy/tools.toml is newer than Repo UI settings, .lrc wins on
+// conflicting tools while non-conflicting Repo UI tools and Org base still apply.
+func TestDispatchTools_D16_LRCNewerThanRepoCustomWinsConflictsAndMerges(t *testing.T) {
+	t.Setenv("LIVEREVIEW_IS_CLOUD", "true")
+	ctx := context.Background()
+	mockDB, state := setupMockDB(t)
+
+	repoTime := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	lrcTime := repoTime.Add(2 * time.Hour)
+
+	state.orgSettingsJSON = []byte(`{"gitleaks": {"enabled": true}}`)
+	state.repoSettingsJSON = []byte(fmt.Sprintf(`{
+		"mode": "custom",
+		"updated_at": %q,
+		"tools": {
+			"ruff": {"enabled": true},
+			"bandit": {"enabled": true}
+		}
+	}`, repoTime.Format(time.RFC3339)))
+
+	jq := createTestJobQueue(t, mockDB)
+
+	policyTOML := []byte(`
+[ruff]
+enabled = false
+
+[trivy]
+enabled = true
+`)
+
+	count, err := jq.DispatchTools(ctx, ToolDispatchParams{
+		OrgID:        1,
+		RepositoryID: 59,
+		ReviewID:     906,
+		PlanCode:     string(license.PlanTeam),
+		LocalDiffs:   []lib.LocalCodeDiff{{NewPath: "app.py"}},
+		LRCBundle: lrcconfig.Bundle{
+			Files: map[string][]byte{
+				"policy/tools.toml": policyTOML,
+			},
+			PolicyUpdatedAt: lrcTime,
+		},
+	})
+	if err != nil {
+		t.Fatalf("DispatchTools failed: %v", err)
+	}
+	if count != 3 || len(state.ledgerBreakdown) != 3 {
+		t.Fatalf("expected 3 merged tools (gitleaks, bandit, trivy), got count=%d breakdown=%+v", count, state.ledgerBreakdown)
+	}
+	names := map[string]bool{}
+	for _, tc := range state.ledgerBreakdown {
+		names[strings.ToLower(tc.ToolName)] = true
+	}
+	if !names["gitleaks"] || !names["bandit"] || !names["trivy"] || names["ruff"] {
+		t.Fatalf("unexpected resolved tools: %+v", names)
+	}
+	if state.metaConfigSource.ConflictWinner != "lrc_policy" || len(state.metaConfigSource.Sources) != 3 {
+		t.Fatalf("expected persisted config source conflict_winner=lrc_policy with 3 sources, got %+v", state.metaConfigSource)
+	}
+}
+
+// D17: Newer Repo UI enablement without globs preserves older .lrc include/exclude globs
+// without inheriting .lrc's stale enabled=false flag.
+func TestDispatchTools_D17_RepoNewerEnablePreservesOlderLRCGlobsSafely(t *testing.T) {
+	t.Setenv("LIVEREVIEW_IS_CLOUD", "true")
+	ctx := context.Background()
+	mockDB, state := setupMockDB(t)
+
+	lrcTime := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	repoTime := lrcTime.Add(time.Hour)
+
+	state.repoSettingsJSON = []byte(fmt.Sprintf(`{
+		"mode": "custom",
+		"updated_at": %q,
+		"tools": {"ruff": {"enabled": true}}
+	}`, repoTime.Format(time.RFC3339)))
+
+	jq := createTestJobQueue(t, mockDB)
+	policyTOML := []byte(`
+[ruff]
+enabled = false
+include = ["**/*.py"]
+`)
+
+	// Matching Python file: runs because Repo UI enabled ruff more recently.
+	countPy, err := jq.DispatchTools(ctx, ToolDispatchParams{
+		OrgID:        1,
+		RepositoryID: 60,
+		ReviewID:     907,
+		PlanCode:     string(license.PlanTeam),
+		LocalDiffs:   []lib.LocalCodeDiff{{NewPath: "app.py"}},
+		LRCBundle: lrcconfig.Bundle{
+			Files: map[string][]byte{
+				"policy/tools.toml": policyTOML,
+			},
+			PolicyUpdatedAt: lrcTime,
+		},
+	})
+	if err != nil {
+		t.Fatalf("DispatchTools py failed: %v", err)
+	}
+	if countPy != 1 {
+		t.Fatalf("expected ruff to run on app.py, got count=%d", countPy)
+	}
+
+	// Non-Python file: skips because .lrc include=["**/*.py"] globs still scope it.
+	countMD, err := jq.DispatchTools(ctx, ToolDispatchParams{
+		OrgID:        1,
+		RepositoryID: 60,
+		ReviewID:     908,
+		PlanCode:     string(license.PlanTeam),
+		LocalDiffs:   []lib.LocalCodeDiff{{NewPath: "README.md"}},
+		LRCBundle: lrcconfig.Bundle{
+			Files: map[string][]byte{
+				"policy/tools.toml": policyTOML,
+			},
+			PolicyUpdatedAt: lrcTime,
+		},
+	})
+	if err != nil {
+		t.Fatalf("DispatchTools md failed: %v", err)
+	}
+	if countMD != 0 {
+		t.Fatalf("expected ruff skipped on README.md via preserved .lrc globs, got count=%d", countMD)
 	}
 }
