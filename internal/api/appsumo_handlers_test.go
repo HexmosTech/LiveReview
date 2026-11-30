@@ -83,6 +83,54 @@ func TestAppSumoWebhookOversizedBodyRejected(t *testing.T) {
 	}
 }
 
+// Anyone can send a request that fails the signature check, so the delivery log keeps only the start of it.
+func TestAppSumoWebhookUnverifiedBodyIsCutInDeliveryLog(t *testing.T) {
+	db, err := sql.Open("postgres", testDatabaseURL())
+	if err != nil || db.Ping() != nil {
+		t.Skip("db not reachable")
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var reg sql.NullString
+	if err := db.QueryRow(`SELECT to_regclass('public.appsumo_deliveries')::text`).Scan(&reg); err != nil || !reg.Valid {
+		t.Skip("appsumo migrations not applied")
+	}
+	h := appSumoTestHandlers(db, appsumosvc.Config{PrivateKeys: []string{"key"}})
+	now := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	marker := uuid.NewString()
+	t.Cleanup(func() { _, _ = db.Exec(`DELETE FROM appsumo_deliveries WHERE raw_body LIKE $1`, marker+"%") })
+	logged := func(status int) (kept, sent int) {
+		t.Helper()
+		if err := db.QueryRow(`SELECT octet_length(raw_body), (details->>'body_bytes')::int FROM appsumo_deliveries
+			WHERE raw_body LIKE $1 AND http_status = $2`, marker+"%", status).Scan(&kept, &sent); err != nil {
+			t.Fatalf("read delivery %d: %v", status, err)
+		}
+		return kept, sent
+	}
+
+	body := marker + strings.Repeat("a", 10000)
+	if rec := callWebhook(h, body, now, appSumoSign("wrong", now, body)); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if kept, sent := logged(http.StatusUnauthorized); kept != 2048 || sent != len(body) {
+		t.Fatalf("bad signature: kept %d of %d", kept, sent)
+	}
+	huge := marker + strings.Repeat("a", appSumoWebhookMaxBody)
+	if rec := callWebhook(h, huge, now, "00"); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if kept, _ := logged(http.StatusRequestEntityTooLarge); kept != 2048 {
+		t.Fatalf("too large: kept %d", kept)
+	}
+	// A signed request stays whole, even when its payload is then rejected.
+	signed := marker + strings.Repeat("b", 5000)
+	if rec := callWebhook(h, signed, now, appSumoSign("key", now, signed)); rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if kept, _ := logged(http.StatusBadRequest); kept != len(signed) {
+		t.Fatalf("signed: kept %d of %d", kept, len(signed))
+	}
+}
+
 // A signed test webhook (sent when the URL is saved in the portal) must get 200 {"success":true}.
 func TestAppSumoWebhookSignedTestEventReturns200(t *testing.T) {
 	db, err := sql.Open("postgres", testDatabaseURL())
