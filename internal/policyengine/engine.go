@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 
+	"github.com/livereview/internal/blobstore"
 	"github.com/livereview/internal/canonicaldoc"
 	"github.com/livereview/internal/riskscore"
 )
@@ -312,7 +314,12 @@ func (e *Engine) riskStage(ctx context.Context, orgID, reviewID int64, p *Policy
 	if err != nil {
 		br = riskscore.BlastStats{}
 	}
-	features := riskscore.ExtractFeatures(br, doc)
+	repoID := e.reviewRepositoryID(ctx, orgID, reviewID)
+	sentryAgg, err := riskscore.LoadSentrySignals(ctx, e.db, orgID, repoID, br.Files)
+	if err != nil {
+		sentryAgg = riskscore.SentryAggregate{}
+	}
+	features := riskscore.ExtractFeatures(br, doc, sentryAgg)
 	score, err := e.scorer.ScoreFor(ctx, orgID, features)
 	if err != nil {
 		return riskStageResult{StageResult: StageResult{Stage: StageRisk, Verdict: VerdictFail,
@@ -329,6 +336,7 @@ func (e *Engine) riskStage(ctx context.Context, orgID, reviewID int64, p *Policy
 		if infoErr == nil {
 			_ = e.store.SaveFeatureSnapshot(ctx, reviewID, orgID, info.Version, features, score)
 		}
+		e.writeSentrySignalsArtifact(ctx, orgID, reviewID, repoID, br.Files)
 	}
 
 	detail := map[string]interface{}{
@@ -344,6 +352,67 @@ func (e *Engine) riskStage(ctx context.Context, orgID, reviewID int64, p *Policy
 		return riskStageResult{StageResult: StageResult{Stage: StageRisk, Verdict: VerdictFail, Detail: detail}, Score: score, Percentile: pct, Cutoff: cutoff}
 	}
 	return riskStageResult{StageResult: StageResult{Stage: StageRisk, Verdict: VerdictPass, Detail: detail}, Score: score, Percentile: pct, Cutoff: cutoff}
+}
+
+// writeSentrySignalsArtifact stores the top touched-file Sentry matches for
+// this review as a best-effort diff-review artifact (blobstore.
+// ArtifactSentrySignals), for the diff viewer's "production signals" panel.
+// Fire-and-forget: it never affects the funnel's verdict, and any failure
+// (no blob store configured, no Sentry matches, lookup error) is swallowed
+// rather than surfaced - matching PutDiffReviewArtifact's own
+// replicateBlastRadiusToPostgres best-effort convention. repositoryID==0 or
+// no touched files is the common case (CLI reviews, no blast-radius cache,
+// or no Sentry integration) and is a cheap no-op, not an error path.
+func (e *Engine) writeSentrySignalsArtifact(ctx context.Context, orgID, reviewID, repositoryID int64, files []string) {
+	if repositoryID == 0 || len(files) == 0 {
+		return
+	}
+
+	rows, err := e.db.QueryContext(ctx, `
+		SELECT file_path, error_count, blast_radius, sentry_issue_url
+		FROM sentry_file_signals
+		WHERE org_id = $1 AND repository_id = $2 AND file_path = ANY($3)
+		ORDER BY error_count DESC
+		LIMIT 3`, orgID, repositoryID, files)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	type match struct {
+		FilePath       string  `json:"file_path"`
+		ErrorCount     int     `json:"error_count"`
+		BlastRadius    float64 `json:"blast_radius"`
+		SentryIssueURL string  `json:"sentry_issue_url,omitempty"`
+	}
+	var matches []match
+	for rows.Next() {
+		var m match
+		var issueURL sql.NullString
+		if scanErr := rows.Scan(&m.FilePath, &m.ErrorCount, &m.BlastRadius, &issueURL); scanErr != nil {
+			continue
+		}
+		m.SentryIssueURL = issueURL.String
+		matches = append(matches, m)
+	}
+	if len(matches) == 0 {
+		return
+	}
+
+	payload, err := json.Marshal(map[string]interface{}{"matches": matches})
+	if err != nil {
+		return
+	}
+
+	bucket, err := blobstore.OpenBucketFromDB(ctx, e.db)
+	if err != nil {
+		return
+	}
+	defer bucket.Close()
+
+	if err := blobstore.SaveArtifactWithBucket(ctx, bucket, orgID, reviewID, blobstore.ArtifactSentrySignals, payload); err != nil {
+		log.Printf("[WARN] policyengine: failed to write sentry-signals artifact for review %d: %v", reviewID, err)
+	}
 }
 
 // riskReason builds the risk stage message. P numbers only mean something
