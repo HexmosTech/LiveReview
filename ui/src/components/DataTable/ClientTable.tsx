@@ -1,6 +1,5 @@
 import React from 'react';
 import { flexRender, Table } from '@tanstack/react-table';
-import { motion, AnimatePresence } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import { Button, Icons, Spinner } from '../UIPrimitives';
 import { DataTablePaginationControls, DataTableEmptyState } from './DataTable';
@@ -53,6 +52,8 @@ export interface ClientTableProps<TData> {
   enableColumnResizing?: boolean;
   /** Optional min-width for table element. Omit to let the table adapt to container width. */
   minWidth?: string;
+  /** Optional minimum height class for the scrollable table body wrapper. Defaults to 'min-h-[360px]'. */
+  minHeightClass?: string;
 }
 
 /**
@@ -77,6 +78,7 @@ export function ClientTable<TData>({
   manualTotal,
   enableColumnResizing = false,
   minWidth,
+  minHeightClass = 'min-h-[360px]',
 }: ClientTableProps<TData>) {
   // Show loading until the first rows arrive, even when filters keep isEmpty false.
   if (loading && (isEmpty || table.getRowModel().rows.length === 0)) {
@@ -130,7 +132,7 @@ export function ClientTable<TData>({
   return (
     <div className="bg-[#1F2836] rounded-lg border border-slate-700">
       <div
-        className="overflow-x-auto [&::-webkit-scrollbar]:hidden min-h-[360px]"
+        className={`overflow-x-auto [&::-webkit-scrollbar]:hidden ${minHeightClass}`}
         style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
       >
       <table className="w-full table-fixed text-sm" style={minWidth ? { minWidth } : undefined}>
@@ -176,61 +178,55 @@ export function ClientTable<TData>({
               </td>
             </tr>
           )}
-          <AnimatePresence initial={false}>
-            {table.getRowModel().rows.map((row) => (
-              <motion.tr
-                key={row.id}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.15 }}
-                className={`hover:bg-slate-700/30 transition-colors ${onRowClick ? 'cursor-pointer' : ''}`}
-                onClick={onRowClick ? () => onRowClick(row.original) : undefined}
-                onKeyDown={
-                  onRowClick
-                    ? (e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onRowClick(row.original);
-                        }
+          {table.getRowModel().rows.map((row) => (
+            <tr
+              key={row.id}
+              className={`hover:bg-slate-700/30 transition-colors ${onRowClick ? 'cursor-pointer' : ''}`}
+              onClick={onRowClick ? () => onRowClick(row.original) : undefined}
+              onKeyDown={
+                onRowClick
+                  ? (e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onRowClick(row.original);
                       }
-                    : undefined
-                }
-                tabIndex={onRowClick ? 0 : undefined}
-              >
-                {row.getVisibleCells().map((cell) => {
-                  const content = flexRender(cell.column.columnDef.cell, cell.getContext());
-                  const meta = cell.column.columnDef.meta as { rowLink?: boolean } | undefined;
-                  const href = getRowHref?.(row.original);
-                  if (!href) {
-                    return (
-                      <td key={cell.id} className="px-6 py-2.5 align-middle min-h-[52px]">
-                        {content}
-                      </td>
-                    );
-                  }
-                  if (meta?.rowLink === false) {
-                    // This cell has its own links/buttons: a link behind it covers the rest, and only those stay clickable.
-                    return (
-                      <td key={cell.id} className="relative px-6 py-2.5 align-middle min-h-[52px]">
-                        <Link to={href} tabIndex={-1} aria-hidden="true" onClick={(e) => e.stopPropagation()} className="absolute inset-0" />
-                        <div className="pointer-events-none relative [&_a]:pointer-events-auto [&_button]:pointer-events-auto">{content}</div>
-                      </td>
-                    );
-                  }
-                  // The link fills the whole cell (padding included), so right-click "Open in new tab" works anywhere in it.
-                  // Stop the row's onClick so it doesn't navigate a second time.
+                    }
+                  : undefined
+              }
+              tabIndex={onRowClick ? 0 : undefined}
+            >
+              {row.getVisibleCells().map((cell) => {
+                const content = flexRender(cell.column.columnDef.cell, cell.getContext());
+                const meta = cell.column.columnDef.meta as { rowLink?: boolean } | undefined;
+                const href = getRowHref?.(row.original);
+                if (!href) {
                   return (
-                    <td key={cell.id} className="h-px p-0 align-middle">
-                      <Link to={href} onClick={(e) => e.stopPropagation()} className="flex h-full w-full items-center px-6 py-2.5 text-inherit">
-                        <div className="min-w-0 w-full">{content}</div>
-                      </Link>
+                    <td key={cell.id} className="px-6 py-2.5 align-middle min-h-[52px]">
+                      {content}
                     </td>
                   );
-                })}
-              </motion.tr>
-            ))}
-          </AnimatePresence>
+                }
+                if (meta?.rowLink === false) {
+                  // This cell has its own links/buttons: a link behind it covers the rest, and only those stay clickable.
+                  return (
+                    <td key={cell.id} className="relative px-6 py-2.5 align-middle min-h-[52px]">
+                      <Link to={href} tabIndex={-1} aria-hidden="true" onClick={(e) => e.stopPropagation()} className="absolute inset-0" />
+                      <div className="pointer-events-none relative [&_a]:pointer-events-auto [&_button]:pointer-events-auto">{content}</div>
+                    </td>
+                  );
+                }
+                // The link fills the whole cell (padding included), so right-click "Open in new tab" works anywhere in it.
+                // Stop the row's onClick so it doesn't navigate a second time.
+                return (
+                  <td key={cell.id} className="h-px p-0 align-middle">
+                    <Link to={href} onClick={(e) => e.stopPropagation()} className="flex h-full w-full items-center px-6 py-2.5 text-inherit">
+                      <div className="min-w-0 w-full">{content}</div>
+                    </Link>
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
         </tbody>
       </table>
       </div>
