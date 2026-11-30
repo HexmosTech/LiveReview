@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 )
 
 type AvailableTool struct {
@@ -102,8 +103,25 @@ type RepoToolRuleConfig struct {
 }
 
 type RepoToolSettings struct {
-	Mode  string                   `json:"mode"`
-	Tools map[string]OrgToolConfig `json:"tools,omitempty"`
+	Mode      string                   `json:"mode"`
+	UpdatedAt string                   `json:"updated_at,omitempty"`
+	Tools     map[string]OrgToolConfig `json:"tools,omitempty"`
+}
+
+// UpdatedAtTime parses UpdatedAt (RFC3339 / RFC3339Nano) into a UTC time.Time.
+// Returns the zero time if unset or unparseable.
+func (s RepoToolSettings) UpdatedAtTime() time.Time {
+	raw := strings.TrimSpace(s.UpdatedAt)
+	if raw == "" {
+		return time.Time{}
+	}
+	if ts, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return ts.UTC()
+	}
+	if ts, err := time.Parse(time.RFC3339, raw); err == nil {
+		return ts.UTC()
+	}
+	return time.Time{}
 }
 
 type RepoToolView struct {
@@ -209,8 +227,9 @@ func parseRepoToolSettingsJSON(settingsJSON []byte) (RepoToolSettings, error) {
 	}
 
 	var raw struct {
-		Mode  string                 `json:"mode"`
-		Tools map[string]interface{} `json:"tools"`
+		Mode      string                 `json:"mode"`
+		UpdatedAt string                 `json:"updated_at"`
+		Tools     map[string]interface{} `json:"tools"`
 	}
 	if err := json.Unmarshal(settingsJSON, &raw); err != nil {
 		return RepoToolSettings{}, fmt.Errorf("unmarshal repository tool settings: %w", err)
@@ -218,6 +237,7 @@ func parseRepoToolSettingsJSON(settingsJSON []byte) (RepoToolSettings, error) {
 	if strings.EqualFold(strings.TrimSpace(raw.Mode), RepoToolModeCustom) {
 		res.Mode = RepoToolModeCustom
 	}
+	res.UpdatedAt = strings.TrimSpace(raw.UpdatedAt)
 	if len(raw.Tools) > 0 {
 		res.Tools = parseToolConfigMap(raw.Tools)
 	}
@@ -409,8 +429,9 @@ func (s *ToolsStore) UpsertRepoToolSettingsWithConfigs(ctx context.Context, orgI
 	}
 
 	updated := RepoToolSettings{
-		Mode:  normalizedMode,
-		Tools: nextTools,
+		Mode:      normalizedMode,
+		UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		Tools:     nextTools,
 	}
 	payloadBytes, err := json.Marshal(updated)
 	if err != nil {

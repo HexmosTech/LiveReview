@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/livereview/internal/lrcfetch"
 )
 
 type glLRCTreeEntry struct {
@@ -124,4 +126,69 @@ func glLRCFetchFileRaw(ctx context.Context, client *http.Client, baseURL, encode
 		return nil, fmt.Errorf("gitlab lrc: fetch %s status %d: %s", filePath, resp.StatusCode, string(body))
 	}
 	return io.ReadAll(resp.Body)
+}
+
+// GetRepoFileLastModified fetches the latest commit timestamp for filePath at ref.
+// Implements lrcfetch.PolicyTimestampProvider.
+func (p *GitLabProvider) GetRepoFileLastModified(ctx context.Context, repoFullName, ref, filePath string) (time.Time, bool, error) {
+	if repoFullName == "" || filePath == "" {
+		return time.Time{}, false, nil
+	}
+	instanceURL := strings.TrimSuffix(p.config.URL, "/")
+	if instanceURL == "" {
+		instanceURL = "https://gitlab.com"
+	}
+	client := &http.Client{Timeout: 10 * time.Second}
+	encodedProject := url.PathEscape(repoFullName)
+
+	q := url.Values{}
+	q.Set("path", filePath)
+	q.Set("per_page", "1")
+	if strings.TrimSpace(ref) != "" {
+		q.Set("ref_name", ref)
+	}
+	reqURL := fmt.Sprintf("%s/api/v4/projects/%s/repository/commits?%s", instanceURL, encodedProject, q.Encode())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("gitlab lrc: create commits request for %s: %w", filePath, err)
+	}
+	req.Header.Set("Authorization", "Bearer "+p.config.Token)
+	req.Header.Set("User-Agent", "LiveReview-Bot")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("gitlab lrc: fetch commits for %s: %w", filePath, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return time.Time{}, false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return time.Time{}, false, fmt.Errorf("gitlab lrc: commits status %d for %s: %s", resp.StatusCode, filePath, string(body))
+	}
+
+	var commits []struct {
+		CommittedDate string `json:"committed_date"`
+		AuthoredDate  string `json:"authored_date"`
+		CreatedAt     string `json:"created_at"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&commits); err != nil {
+		return time.Time{}, false, fmt.Errorf("gitlab lrc: decode commits for %s: %w", filePath, err)
+	}
+	if len(commits) == 0 {
+		return time.Time{}, false, nil
+	}
+	ts := lrcfetch.ParseCommitTimestamp(commits[0].CommittedDate)
+	if ts.IsZero() {
+		ts = lrcfetch.ParseCommitTimestamp(commits[0].AuthoredDate)
+	}
+	if ts.IsZero() {
+		ts = lrcfetch.ParseCommitTimestamp(commits[0].CreatedAt)
+	}
+	if ts.IsZero() {
+		return time.Time{}, false, nil
+	}
+	return ts, true, nil
 }

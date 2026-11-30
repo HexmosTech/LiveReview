@@ -93,6 +93,15 @@ export interface SeverityCounts {
   low: number;
 }
 
+export interface ToolsConfigSource {
+  sources?: string[];
+  conflict_winner?: 'repo_ui' | 'lrc_policy' | string;
+  repo_updated_at?: string;
+  lrc_updated_at?: string;
+  repo_matched?: boolean;
+  repository_id?: number;
+}
+
 export interface ToolSummary {
   toolsExecuted: number;
   totalCommentsGenerated: number;

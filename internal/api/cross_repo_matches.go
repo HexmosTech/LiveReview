@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"net/http"
 	"sort"
@@ -255,58 +254,11 @@ func normalizeCrossRepoSymbols(in []CrossRepoSymbolCalls) ([]CrossRepoSymbolCall
 // identity; the old value is a best-effort fallback. No client-supplied id or
 // URL is ever trusted past this org-scoped comparison.
 func (s *Server) resolveReviewRepositoryForCrossRepo(ctx context.Context, orgID, reviewID int64) (repoID int64, ref *crossRepoRepoRef, remote string, reason string, err error) {
-	var repository string
-	var metadataRepoURL sql.NullString
-	err = s.db.QueryRowContext(ctx,
-		`SELECT repository, metadata->>'repo_remote_url' FROM reviews WHERE id = $1 AND org_id = $2`,
-		reviewID, orgID,
-	).Scan(&repository, &metadataRepoURL)
-	if err == sql.ErrNoRows {
-		return 0, nil, "", "review_not_found", nil
+	resolved, matchedCandidate, reason, err := crossrepolink.ResolveReviewRepository(ctx, s.db, orgID, reviewID)
+	if err != nil || reason != "" || resolved.ID <= 0 {
+		return 0, nil, "", reason, err
 	}
-	if err != nil {
-		return 0, nil, "", "", fmt.Errorf("load review: %w", err)
-	}
-
-	candidates := make([]string, 0, 2)
-	if metadataRepoURL.Valid && strings.TrimSpace(metadataRepoURL.String) != "" {
-		candidates = append(candidates, metadataRepoURL.String)
-	}
-	if strings.TrimSpace(repository) != "" {
-		candidates = append(candidates, repository)
-	}
-
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, full_name, web_url, COALESCE(clone_url, ''), COALESCE(ssh_url, '')
-		 FROM repositories WHERE org_id = $1 ORDER BY id`, orgID)
-	if err != nil {
-		return 0, nil, "", "", fmt.Errorf("list repositories: %w", err)
-	}
-	defer rows.Close()
-	type candidateRow struct {
-		id                           int64
-		fullName, webURL, clone, ssh string
-	}
-	var repos []candidateRow
-	for rows.Next() {
-		var r candidateRow
-		if err := rows.Scan(&r.id, &r.fullName, &r.webURL, &r.clone, &r.ssh); err != nil {
-			return 0, nil, "", "", fmt.Errorf("scan repository: %w", err)
-		}
-		repos = append(repos, r)
-	}
-	if err := rows.Err(); err != nil {
-		return 0, nil, "", "", fmt.Errorf("list repositories: %w", err)
-	}
-
-	for _, candidate := range candidates {
-		for _, r := range repos {
-			if crossrepolink.RepositoryMatchesRemote(r.fullName, r.webURL, r.clone, r.ssh, candidate) {
-				return r.id, &crossRepoRepoRef{ID: r.id, FullName: r.fullName, WebURL: r.webURL}, candidate, "", nil
-			}
-		}
-	}
-	return 0, nil, "", "repository_not_connected", nil
+	return resolved.ID, &crossRepoRepoRef{ID: resolved.ID, FullName: resolved.FullName, WebURL: resolved.WebURL}, matchedCandidate, "", nil
 }
 
 func truncateError(err error) string {

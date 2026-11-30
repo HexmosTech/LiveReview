@@ -1,4 +1,8 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
+import { ToolsConfigSource } from '../../types/reviews';
+import { isSafeExternalUrl } from '../../pages/Reviews/reviewDetailHelpers';
 
 export interface ToolBreakdownItem {
   toolName: string;
@@ -14,14 +18,396 @@ export interface ToolAccountingData {
   toolBreakdown: ToolBreakdownItem[];
 }
 
+export interface ToolAnalysisRepoContext {
+  repository?: string;
+  branch?: string;
+  prMrUrl?: string;
+  provider?: string;
+}
+
 interface ToolAnalysisCardProps {
   data: ToolAccountingData;
+  configSource?: ToolsConfigSource | null;
+  repoContext?: ToolAnalysisRepoContext;
   embedded?: boolean;
   isExpanded?: boolean;
   onToggle?: () => void;
   hideSummary?: boolean;
   onToolSelect?: (item: ToolBreakdownItem) => void;
 }
+
+const formatConfigSourceName = (source: string): string => {
+  switch (source) {
+    case 'org':
+      return 'Org Settings';
+    case 'repo_ui':
+      return 'Repository Settings';
+    case 'lrc_policy':
+      return '.lrc/policy/tools.toml';
+    default:
+      return source;
+  }
+};
+
+const formatShortConfigTimestamp = (iso?: string): string => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
+
+interface AppliedToolsConfig {
+  source: string;
+  label: string;
+  updatedAt?: string;
+}
+
+const resolveAppliedToolsConfig = (configSource?: ToolsConfigSource | null): AppliedToolsConfig | null => {
+  const sources = configSource?.sources;
+  if (!sources || sources.length === 0) return null;
+
+  let applied = configSource.conflict_winner;
+  if (!applied) {
+    if (sources.includes('lrc_policy')) {
+      applied = 'lrc_policy';
+    } else if (sources.includes('repo_ui')) {
+      applied = 'repo_ui';
+    } else {
+      applied = sources[0];
+    }
+  }
+
+  const rawTimestamp =
+    applied === 'repo_ui'
+      ? configSource.repo_updated_at
+      : applied === 'lrc_policy'
+      ? configSource.lrc_updated_at
+      : undefined;
+
+  return {
+    source: applied,
+    label: formatConfigSourceName(applied),
+    updatedAt: rawTimestamp ? formatShortConfigTimestamp(rawTimestamp) : undefined,
+  };
+};
+
+interface ConfigLayerRow {
+  source: string;
+  label: string;
+  timestamp?: string;
+  roleLabel: string;
+  isApplied: boolean;
+  internalTo?: string;
+  externalHref?: string;
+}
+
+const deriveRepoWebBaseUrl = (repoContext?: ToolAnalysisRepoContext): string | undefined => {
+  const candidates = [repoContext?.repository, repoContext?.prMrUrl];
+  for (const raw of candidates) {
+    if (!raw || !isSafeExternalUrl(raw)) continue;
+    try {
+      const parsed = new URL(raw);
+      const cleanPath = parsed.pathname
+        .replace(/\/-\/merge_requests\/\d+.*$/, '')
+        .replace(/\/pull\/\d+.*$/, '')
+        .replace(/\/pull-requests\/\d+.*$/, '')
+        .replace(/\/pulls\/\d+.*$/, '')
+        .replace(/\/+$/, '');
+      if (cleanPath && cleanPath !== '/') {
+        return `${parsed.origin}${cleanPath}`;
+      }
+    } catch {
+      // Ignore malformed URLs and try next candidate
+    }
+  }
+  return undefined;
+};
+
+const buildLrcPolicyExternalUrl = (repoContext?: ToolAnalysisRepoContext): string | undefined => {
+  const baseUrl = deriveRepoWebBaseUrl(repoContext);
+  if (!baseUrl) return undefined;
+  const branchPath = (repoContext?.branch || 'HEAD')
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+  const provider = (repoContext?.provider || '').toLowerCase();
+  const host = baseUrl.toLowerCase();
+  let candidate = `${baseUrl}/blob/${branchPath}/.lrc/policy/tools.toml`;
+  if (provider.startsWith('gitlab') || host.includes('gitlab')) {
+    candidate = `${baseUrl}/-/blob/${branchPath}/.lrc/policy/tools.toml`;
+  } else if (provider.startsWith('bitbucket') || host.includes('bitbucket.org')) {
+    candidate = `${baseUrl}/src/${branchPath}/.lrc/policy/tools.toml`;
+  } else if (provider.startsWith('gitea') || host.includes('gitea')) {
+    candidate = `${baseUrl}/src/branch/${branchPath}/.lrc/policy/tools.toml`;
+  }
+  return isSafeExternalUrl(candidate) ? candidate : undefined;
+};
+
+const buildConfigLayerRows = (
+  configSource: ToolsConfigSource,
+  appliedSource: string,
+  repoContext?: ToolAnalysisRepoContext,
+): ConfigLayerRow[] => {
+  const sources = configSource.sources ?? [];
+  const rows: ConfigLayerRow[] = [];
+  const ordered = ['repo_ui', 'lrc_policy', 'org'].filter((s) => sources.includes(s));
+  for (const s of sources) {
+    if (!ordered.includes(s)) ordered.push(s);
+  }
+
+  for (const src of ordered) {
+    const isApplied = src === appliedSource;
+    const rawTs =
+      src === 'repo_ui'
+        ? configSource.repo_updated_at
+        : src === 'lrc_policy'
+        ? configSource.lrc_updated_at
+        : undefined;
+    const roleLabel = isApplied
+      ? 'Applied'
+      : src === 'org'
+      ? 'Base default'
+      : 'Overridden';
+
+    let internalTo: string | undefined;
+    let externalHref: string | undefined;
+    if (src === 'org') {
+      internalTo = '/settings#sast-tools';
+    } else if (src === 'repo_ui') {
+      internalTo = configSource.repository_id
+        ? `/explore/repositories/${configSource.repository_id}/settings#sast-tools`
+        : '/explore/repositories';
+    } else if (src === 'lrc_policy') {
+      externalHref = buildLrcPolicyExternalUrl(repoContext);
+    }
+
+    rows.push({
+      source: src,
+      label: formatConfigSourceName(src),
+      timestamp: rawTs ? formatShortConfigTimestamp(rawTs) : undefined,
+      roleLabel,
+      isApplied,
+      internalTo,
+      externalHref,
+    });
+  }
+  return rows;
+};
+
+const ConfigSourceInfoPopover: React.FC<{
+  configSource: ToolsConfigSource;
+  applied: AppliedToolsConfig;
+  repoContext?: ToolAnalysisRepoContext;
+}> = ({ configSource, applied, repoContext }) => {
+  const [isHovered, setIsHovered] = useState(false);
+  const [isPinned, setIsPinned] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const isOpen = isHovered || isPinned;
+
+  const cancelScheduledClose = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHoverClose = useCallback(() => {
+    cancelScheduledClose();
+    closeTimerRef.current = window.setTimeout(() => {
+      setIsHovered(false);
+    }, 100);
+  }, [cancelScheduledClose]);
+
+  const openOnHover = useCallback(() => {
+    cancelScheduledClose();
+    setIsHovered(true);
+  }, [cancelScheduledClose]);
+
+  const updatePopoverPosition = useCallback(() => {
+    const trigger = buttonRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const width = 288; // w-72
+    const edge = 12;
+    const left = Math.max(edge, Math.min(rect.right - width, window.innerWidth - width - edge));
+    const top = rect.bottom + 8;
+    setCoords({ top, left });
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    updatePopoverPosition();
+    const handleReposition = () => updatePopoverPosition();
+    window.addEventListener('scroll', handleReposition, true);
+    window.addEventListener('resize', handleReposition);
+    return () => {
+      window.removeEventListener('scroll', handleReposition, true);
+      window.removeEventListener('resize', handleReposition);
+    };
+  }, [isOpen, updatePopoverPosition]);
+
+  useEffect(() => {
+    if (!isPinned) return;
+    const handleOutside = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        !rootRef.current?.contains(target) &&
+        !popoverRef.current?.contains(target)
+      ) {
+        setIsPinned(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsPinned(false);
+        setIsHovered(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [isPinned]);
+
+  useEffect(() => () => cancelScheduledClose(), [cancelScheduledClose]);
+
+  const rows = buildConfigLayerRows(configSource, applied.source, repoContext);
+  const hasConflict = Boolean(configSource.conflict_winner);
+
+  const closePopover = () => {
+    cancelScheduledClose();
+    setIsPinned(false);
+    setIsHovered(false);
+  };
+
+  return (
+    <div
+      ref={rootRef}
+      className="relative inline-flex items-center"
+      onMouseEnter={openOnHover}
+      onMouseLeave={scheduleHoverClose}
+    >
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-label="Inspect config source details"
+        aria-expanded={isOpen}
+        onClick={(e) => {
+          e.stopPropagation();
+          setIsPinned((prev) => !prev);
+        }}
+        onFocus={openOnHover}
+        onBlur={(e) => {
+          const related = e.relatedTarget as Node | null;
+          if (!rootRef.current?.contains(related) && !popoverRef.current?.contains(related)) {
+            setIsHovered(false);
+          }
+        }}
+        className={`inline-flex h-4 w-4 items-center justify-center rounded-full border text-[10px] font-semibold transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          isOpen
+            ? 'bg-blue-500/20 text-blue-200 border-blue-400/60'
+            : 'bg-slate-800/70 text-slate-400 border-slate-700/80 hover:text-white hover:border-slate-500'
+        }`}
+      >
+        i
+      </button>
+
+      {isOpen &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            role="dialog"
+            aria-label="Configuration source details"
+            style={{ position: 'fixed', top: coords.top, left: coords.left }}
+            onMouseEnter={openOnHover}
+            onMouseLeave={scheduleHoverClose}
+            className="z-[9999] w-72 rounded-xl border border-slate-700 bg-slate-900/95 p-3.5 shadow-2xl backdrop-blur-md text-left"
+          >
+            <div className="text-xs font-semibold text-white">SAST Config Source</div>
+            <div className="mt-2.5 space-y-2">
+              {rows.map((row) => {
+                const linkClass = `inline-flex items-center gap-1 underline decoration-slate-600 underline-offset-2 transition-colors hover:text-blue-300 hover:decoration-blue-400 ${
+                  row.isApplied ? 'text-slate-100 font-medium' : 'text-slate-300'
+                }`;
+                return (
+                  <div key={row.source} className="flex items-start justify-between gap-2 text-[11px]">
+                    <div className="min-w-0">
+                      <div>
+                        {row.internalTo ? (
+                          <Link to={row.internalTo} onClick={closePopover} className={linkClass}>
+                            <span>{row.label}</span>
+                            <svg className="w-3 h-3 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                            </svg>
+                          </Link>
+                        ) : row.externalHref ? (
+                          <a
+                            href={row.externalHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={closePopover}
+                            className={linkClass}
+                          >
+                            <span>{row.label}</span>
+                            <svg className="w-3 h-3 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                            </svg>
+                          </a>
+                        ) : (
+                          <span className={row.isApplied ? 'text-slate-100 font-medium' : 'text-slate-400'}>
+                            {row.label}
+                          </span>
+                        )}
+                      </div>
+                      {row.timestamp && (
+                        <div className="text-[10px] text-slate-500 tabular-nums">
+                          Updated {row.timestamp}
+                        </div>
+                      )}
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                        row.isApplied
+                          ? 'border-blue-400/50 bg-blue-500/15 text-blue-200'
+                          : 'border-slate-700 bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {row.roleLabel}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+            {hasConflict && (
+              <p className="mt-2.5 pt-2 border-t border-slate-800 text-[10px] text-slate-400 leading-relaxed">
+                Latest update wins conflicts between Repository Settings and .lrc/policy/tools.toml.
+              </p>
+            )}
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+};
+
+export const formatToolsConfigSummary = (configSource?: ToolsConfigSource | null): string => {
+  const applied = resolveAppliedToolsConfig(configSource);
+  if (!applied) return '';
+  return applied.updatedAt
+    ? `Used ${applied.label} (latest updated at ${applied.updatedAt})`
+    : `Used ${applied.label}`;
+};
 
 const isToolClean = (item: ToolBreakdownItem): boolean =>
   item.commentsGenerated === 0 &&
@@ -58,6 +444,8 @@ const PAGE_SIZE = 15;
 
 export const ToolAnalysisCard: React.FC<ToolAnalysisCardProps> = ({
   data,
+  configSource,
+  repoContext,
   embedded = false,
   isExpanded,
   onToggle,
@@ -287,7 +675,32 @@ export const ToolAnalysisCard: React.FC<ToolAnalysisCardProps> = ({
             embedded ? 'flex-1 flex flex-col justify-between gap-3' : 'space-y-3'
           } ${hideSummary ? '' : 'mt-3 pt-3 border-t border-slate-800'}`}
         >
-          <div className="space-y-3">
+          <div className="space-y-2.5">
+          {(() => {
+            const applied = resolveAppliedToolsConfig(configSource);
+            if (!applied || !configSource) return null;
+            return (
+              <div className="flex items-center justify-end gap-1.5 pb-2 border-b border-slate-800/80 text-[11px] text-slate-400">
+                <span>
+                  Used <strong className="font-medium text-blue-300">{applied.label}</strong>
+                  {applied.updatedAt && (
+                    <>
+                      {' '}
+                      (latest updated at <span className="tabular-nums text-slate-300">{applied.updatedAt}</span>)
+                    </>
+                  )}
+                </span>
+                <ConfigSourceInfoPopover configSource={configSource} applied={applied} repoContext={repoContext} />
+              </div>
+            );
+          })()}
+
+          {totalItems === 0 && (
+            <p className="text-xs text-slate-400 py-2">
+              No static analysis tools matched this diff under the active configuration.
+            </p>
+          )}
+
           {failedGroup.length > 0 && (
             <section>
               <div className="flex items-center justify-between mb-1.5">

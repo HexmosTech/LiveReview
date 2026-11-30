@@ -46,29 +46,32 @@ Tools run automatically across all review workflows:
 
 ## 4. How Organizations and Repositories Control Tools
 
-Tool execution uses a three-level control model: **Organization Default**, **Repository UI Override (PR reviews only)**, and **Repository File Policy (`.lrc/policy/tools.toml`)**.
+Tool execution uses a three-source merge model: **Organization Default (`orgs.settings->'tools'`)**, **Repository UI Override (`repositories.settings->'tools'`)**, and **Repository File Policy (`.lrc/policy/tools.toml`)**.
 
-### 4.1 Organization Level (Settings → Third-Party Tools)
-- Organization owners choose which tools are allowed to run by default for the organization (`orgs.settings->'tools'`).
-- When a repository is set to inherit (default) and provides no `.lrc/policy/tools.toml` file, reviews run these organization-level enabled tools.
+### 4.1 Organization Level (Settings → SAST Tools)
+- Organization owners choose which tools are enabled by default for the organization (`orgs.settings->'tools'`).
+- This organization-enabled list always stays intact as the untouched base list across reviews; any tool not overridden by Repository UI settings or `.lrc/policy/tools.toml` inherits its organization state.
 
-### 4.2 Repository UI Level (`repositories.settings->'tools'`, PR Reviews Only)
-From **Explore → Repositories → Settings → Third-Party Tools**:
-- **Inherit organization default (`inherit`)**: Automatically follows Changes in Organization Settings.
-- **Custom for this repository (`custom`)**: Saves a repository-specific selection of enabled tools under `repositories.settings->'tools'`.
-- **PR-Only Scope**: Applies **only to pull/merge request reviews**. CLI reviews (`lrc review`) and scheduled branch reviews ignore per-repository UI overrides and continue using organization defaults plus local `.lrc/policy/tools.toml`.
+### 4.2 Repository UI Level (`repositories.settings->'tools'`)
+From **Explore → Repositories → Settings → SAST Tools**:
+- **Inherit organization default (`inherit`)**: Follows Organization Settings (unless overlaid by `.lrc/policy/tools.toml`).
+- **Custom for this repository (`custom`)**: Saves a repository-specific tool map and `include`/`exclude` globs with an `updated_at` timestamp under `repositories.settings->'tools'`.
+- **PR & Connected CLI Scope**: Applies to pull/merge request reviews **and** connected `lrc` CLI reviews (resolved org-safely via `repo_remote_url` / repository identity).
 
-### 4.3 Repository File Policy (`.lrc/policy/tools.toml`)
-Repositories can fine-tune and override tool execution by adding a configuration file at `.lrc/policy/tools.toml` (or `.lrc/tools.toml`):
+### 4.3 Repository File Policy (`.lrc/policy/tools.toml`) & Timestamp-Based Merge
+Repositories can configure tools via `.lrc/policy/tools.toml` (or `.lrc/tools.toml`):
 
-1. **Baseline + Overlay Model**: Organization settings (or custom Repository UI settings on PR reviews) act as the baseline. `.lrc/policy/tools.toml` serves as the final overlay:
-   - **Explicit Opt-In**: A tool configured with `enabled = true` (or custom rules) will run even if disabled in the organization's settings.
-   - **Explicit Opt-Out**: A tool configured with `enabled = false` will NOT run, even if enabled in the organization's settings:
-     ```toml
-     [gitleaks]
-     enabled = false
-     ```
-   - **Inherited Default**: Any tool **not mentioned** in `tools.toml` automatically inherits its setting from the organization defaults (runs if enabled globally, skips if disabled globally).
+1. **Base + Timestamp-Resolved Merge**:
+   - **Organization Settings** remains the base list.
+   - **Repository UI (`custom`)** and **`.lrc/policy/tools.toml`** both merge on top of Organization Settings:
+     - Tools configured in only one of Repository UI or `.lrc/policy/tools.toml` override Organization Settings directly.
+     - **Latest-Change Conflict Resolution**: When a tool is configured in **both** Repository UI (`custom`) and `.lrc/policy/tools.toml`, LiveReview compares `repositories.settings->'tools'->'updated_at'` against `.lrc/policy/tools.toml`'s commit/file modification timestamp and applies whichever changed most recently (preserving untouched path globs if the newer UI save only changed toggles).
+     - **Explicit Opt-In / Opt-Out**: Either repo layer can enable (`enabled = true`) or disable (`enabled = false`) tools over the organization base:
+       ```toml
+       [gitleaks]
+       enabled = false
+       ```
+     - **Inherited Default**: Any tool **not mentioned** in either repo override inherits its setting from Organization Settings.
 2. **File Pattern Scoping (`include` / `exclude`)**: A repository can choose which files a tool should inspect:
    ```toml
    [ruff]
@@ -76,8 +79,8 @@ Repositories can fine-tune and override tool execution by adding a configuration
    exclude = ["tests/fixtures/**"]
    ```
 3. **Zero-Credit Skip**: If a pull request does not change any files matching a tool (for example, a PR with only Markdown changes), the tool does not run and **zero credits** are consumed.
-4. **Safe Fallback**: If `tools.toml` has a syntax error, LiveReview logs a warning and falls back safely to the organization's default enabled tools without failing the review.
-5. **In-PR Changes**: If `.lrc/policy/tools.toml` is modified or added directly within the pull request diff, LiveReview extracts and applies the PR's version so reviewers test the proposed configuration immediately.
+4. **Safe Fallback**: If `tools.toml` has a syntax error, LiveReview logs a warning and merges only Organization Settings + valid Repository UI overrides without failing the review.
+5. **In-PR Changes**: If `.lrc/policy/tools.toml` is modified or added directly within the pull request diff, LiveReview extracts and applies the PR's version (using its commit/current timestamp so proposed PR edits take effect immediately).
 
 ---
 

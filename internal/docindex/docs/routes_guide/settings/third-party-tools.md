@@ -44,9 +44,9 @@ The platform provides 15 supported launch tools (catalog IDs 1–15):
 
 Tool execution follows a layered configuration hierarchy:
 
-- **Organization Default (`orgs.settings->'tools'`)**: Organization Owners (and Super Admins) configure default enabled tools in this tab.
-- **Repository UI Override (`repositories.settings->'tools'`, PR reviews only)**: From [Explore → Repository Settings](../explore/repository-settings.md), owners can set a repository to either **Inherit organization default** (`mode: "inherit"`) or **Custom for this repository** (`mode: "custom"`). Repository UI overrides apply **only on PR/MR reviews** (managed via `GET/PUT /api/v1/repositories/:repoId/tools`); CLI (`lrc review`) and scheduled branch reviews do not use repository UI overrides.
-- **In-Repo Policy File (`.lrc/policy/tools.toml`)**: Repositories can also include `.lrc/policy/tools.toml` to enable/disable individual tools or scope them with `include`/`exclude` file matchers. On PR reviews, `.lrc/policy/tools.toml` overlays on top of the active repository/org baseline.
+- **Organization Default (`orgs.settings->'tools'`)**: Organization Owners (and Super Admins) configure default enabled tools in this tab. The organization list stays intact as the base configuration across reviews.
+- **Repository UI Override (`repositories.settings->'tools'`)**: From [Explore → Repository Settings](../explore/repository-settings.md), owners can set a repository to either **Inherit organization default** (`mode: "inherit"`) or **Custom for this repository** (`mode: "custom"`), persisted with an `updated_at` timestamp (managed via `GET/PUT /api/v1/repositories/:repoId/tools`) and applied on PR/MR reviews and connected `lrc` CLI reviews.
+- **In-Repo Policy File (`.lrc/policy/tools.toml`) & Timestamp Merge**: Repositories can also include `.lrc/policy/tools.toml` to enable/disable tools or scope them with `include`/`exclude` path globs. Repo UI (`custom`) and `.lrc/policy/tools.toml` both merge over the Organization Default base; when both define the same tool, whichever configuration changed most recently (`repositories.settings->'tools'->'updated_at'` vs `.lrc/policy/tools.toml` commit/file time) wins.
 
 ## Credit Pool & Multiplier Model
 
@@ -61,8 +61,9 @@ Tool execution consumes credits from the organization's monthly credit pool (def
 
 - **Inspect tool details (`i` button)** — hover over or click the `(i)` button next to any tool name to open a popover showing what the tool does, why it is used, and a link to its official GitHub repository.
 - **Toggle tool enablement** — enable or disable any tool using the status toggle switches.
+- **Search & filter tools** — filter inline from column headers via the Tool search popover, Category multi-select popover, and Status multi-select popover.
 - **Sort tools** — sort the tool catalog by tool name, use case, category, credit multiplier, or enabled status.
-- **Paginate catalog** — navigate through tools in batches of 10 items per page.
+- **Paginate catalog** — navigate through tools (`10`, `20`, or `50` items per page).
 - **Review credit usage and impact** — inspect current monthly credit usage, progress bar, active total multiplier, and estimated remaining reviews.
 - **Save configurations** — commit changed tool statuses in a batch update via `PUT /api/v1/orgs/:org_id/tools/:tool_id`.
 - **Discard changes** — reload current settings from the backend by navigating away or refreshing if unsaved changes are pending.

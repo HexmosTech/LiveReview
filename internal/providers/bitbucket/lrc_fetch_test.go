@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 )
 
 func TestIsHexSHA(t *testing.T) {
@@ -132,5 +133,43 @@ type roundTripFunc func(req *http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
+}
+
+func TestGetRepoFileLastModified(t *testing.T) {
+	ctx := context.Background()
+	wantTS := time.Date(2026, 11, 29, 10, 15, 30, 0, time.UTC)
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/2.0/repositories/ws/repo/commits/main" && r.URL.Query().Get("path") == ".lrc/policy/tools.toml" {
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"values": []map[string]interface{}{
+					{"date": wantTS.Format(time.RFC3339)},
+				},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+
+	p := &BitbucketProvider{
+		token: "tok",
+		email: "mail",
+		httpClient: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				u, _ := url.Parse(ts.URL + req.URL.Path + "?" + req.URL.RawQuery)
+				req.URL = u
+				return http.DefaultTransport.RoundTrip(req)
+			}),
+		},
+	}
+
+	got, ok, err := p.GetRepoFileLastModified(ctx, "ws/repo", "main", ".lrc/policy/tools.toml")
+	if err != nil {
+		t.Fatalf("GetRepoFileLastModified error: %v", err)
+	}
+	if !ok || !got.Equal(wantTS) {
+		t.Fatalf("expected (%v, true), got (%v, %v)", wantTS, got, ok)
+	}
 }
 

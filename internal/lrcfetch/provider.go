@@ -12,7 +12,11 @@
 //	bundle := lrcconfig.Bundle{Files: files}
 package lrcfetch
 
-import "context"
+import (
+	"context"
+	"strings"
+	"time"
+)
 
 // Provider is an optional capability for fetching a repository's .lrc/
 // directory at a given ref, for non-CLI (PR/MR) triggered reviews.
@@ -26,4 +30,26 @@ import "context"
 // Returns (nil, false, err) for unexpected API errors.
 type Provider interface {
 	GetRepoConfigFiles(ctx context.Context, repoFullName, ref string) (files map[string][]byte, ok bool, err error)
+}
+
+// PolicyTimestampProvider is an optional extension to Provider that resolves
+// the latest git commit timestamp for a specific file (e.g. ".lrc/policy/tools.toml")
+// at a given ref so LiveReview can merge Repo UI and .lrc configs by recency.
+type PolicyTimestampProvider interface {
+	GetRepoFileLastModified(ctx context.Context, repoFullName, ref, filePath string) (modifiedAt time.Time, ok bool, err error)
+}
+
+// ParseCommitTimestamp parses an RFC3339/RFC3339Nano commit timestamp into UTC.
+func ParseCommitTimestamp(raw string) time.Time {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.UTC()
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UTC()
+	}
+	return time.Time{}
 }
