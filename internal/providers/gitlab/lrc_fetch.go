@@ -19,6 +19,13 @@ type glLRCTreeEntry struct {
 	Path string `json:"path"`
 }
 
+func (p *GitLabProvider) lrcHTTPClient() *http.Client {
+	if p.httpClient != nil && p.httpClient.client != nil {
+		return p.httpClient.client
+	}
+	return &http.Client{Timeout: 15 * time.Second}
+}
+
 // GetRepoConfigFiles fetches .lrc/ from GitLab at the given ref.
 // Implements lrcfetch.Provider. Returns (nil, false, nil) when .lrc/ does not exist.
 func (p *GitLabProvider) GetRepoConfigFiles(ctx context.Context, repoFullName, ref string) (map[string][]byte, bool, error) {
@@ -28,7 +35,7 @@ func (p *GitLabProvider) GetRepoConfigFiles(ctx context.Context, repoFullName, r
 	}
 	token := p.config.Token
 
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := p.lrcHTTPClient()
 	encodedProject := url.PathEscape(repoFullName)
 
 	treeURL := fmt.Sprintf("%s/api/v4/projects/%s/repository/tree?path=.lrc&ref=%s&recursive=true&per_page=100",
@@ -138,7 +145,7 @@ func (p *GitLabProvider) GetRepoFileLastModified(ctx context.Context, repoFullNa
 	if instanceURL == "" {
 		instanceURL = "https://gitlab.com"
 	}
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := p.lrcHTTPClient()
 	encodedProject := url.PathEscape(repoFullName)
 
 	q := url.Values{}

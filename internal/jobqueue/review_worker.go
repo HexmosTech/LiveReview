@@ -222,6 +222,7 @@ func (w *ManualReviewWorker) extractChangesAndLRC(ctx context.Context, req *revi
 
 	p, ok := provider.(providers.Provider)
 	if !ok {
+		log.Warn().Str("provider_type", req.Provider.Type).Msg("[review_worker] extractChangesAndLRC: provider does not implement providers.Provider")
 		return nil, bundle, resolvePostingID(req, nil)
 	}
 

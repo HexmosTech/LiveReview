@@ -263,9 +263,11 @@ func (p *BitbucketProvider) GetRepoFileLastModified(ctx context.Context, repoFul
 	q := url.Values{}
 	q.Set("path", filePath)
 	q.Set("pagelen", "1")
-	reqURL := fmt.Sprintf("https://api.bitbucket.org/2.0/repositories/%s/%s/commits/%s?%s",
-		workspace, repoSlug, url.PathEscape(resolvedRef), q.Encode())
-	if strings.TrimSpace(resolvedRef) == "" {
+	var reqURL string
+	if strings.TrimSpace(resolvedRef) != "" {
+		reqURL = fmt.Sprintf("https://api.bitbucket.org/2.0/repositories/%s/%s/commits/%s?%s",
+			workspace, repoSlug, url.PathEscape(resolvedRef), q.Encode())
+	} else {
 		reqURL = fmt.Sprintf("https://api.bitbucket.org/2.0/repositories/%s/%s/commits?%s",
 			workspace, repoSlug, q.Encode())
 	}
