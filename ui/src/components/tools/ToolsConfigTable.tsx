@@ -18,7 +18,6 @@ import {
   HeaderFilterPopover,
   SortIcon,
   SortableHeaderLabel,
-  TruncatedWithTooltip,
   multiSelectFilterFn,
 } from '../DataTable/HeaderControls';
 import ToolInfoPopover, { ToolInfoItem } from './ToolInfoPopover';
@@ -43,13 +42,9 @@ export interface ToolsConfigTableProps<T extends ToolsConfigTableItem> {
   renderToolExtra?: (tool: T) => React.ReactNode;
 }
 
-const TOOL_COLUMN_WIDTHS = ['25%', '25%', '21%', '14%', '15%'];
+const TOOL_COLUMN_WIDTHS = ['34%', '32%', '16%', '18%'];
 const PAGE_SIZE_OPTIONS = [10, 20, 50];
-const TEXT_MAX = 80;
 const UNCATEGORIZED_VALUE = '__uncategorized__';
-
-const truncate = (text: string, max: number): string =>
-  text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
 interface ToolPopoverContextValue {
   hoveredInfoId: number | null;
@@ -196,7 +191,7 @@ export function ToolsConfigTable<T extends ToolsConfigTableItem>({
     () => [
       {
         id: 'name',
-        size: 25,
+        size: 34,
         accessorFn: (tool) => tool.name.toLowerCase(),
         filterFn: (row, _columnId, filterValue: string) => {
           const q = (filterValue || '').trim().toLowerCase();
@@ -247,36 +242,8 @@ export function ToolsConfigTable<T extends ToolsConfigTableItem>({
         },
       },
       {
-        id: 'use_case',
-        size: 25,
-        accessorFn: (tool) => (tool.use_case || '').toLowerCase(),
-        enableColumnFilter: false,
-        header: ({ column }) => (
-          <div className="flex items-center justify-between gap-2">
-            <SortableHeaderLabel
-              label="Use Case"
-              onToggle={column.getToggleSortingHandler()}
-            />
-            <SortIcon
-              sorted={column.getIsSorted()}
-              onToggle={column.getToggleSortingHandler()}
-            />
-          </div>
-        ),
-        cell: ({ row }) => {
-          const text = row.original.use_case || 'General Analysis';
-          return (
-            <TruncatedWithTooltip text={text} max={TEXT_MAX}>
-              <div className="min-w-0 truncate text-sm text-slate-300">
-                {truncate(text, TEXT_MAX)}
-              </div>
-            </TruncatedWithTooltip>
-          );
-        },
-      },
-      {
         id: 'category',
-        size: 21,
+        size: 32,
         accessorFn: (tool) => tool.category?.trim() || UNCATEGORIZED_VALUE,
         filterFn: multiSelectFilterFn,
         header: ({ column }) => (
@@ -307,7 +274,7 @@ export function ToolsConfigTable<T extends ToolsConfigTableItem>({
             return <span className="text-slate-500">—</span>;
           }
           return (
-            <span className="inline-flex items-center rounded-md border border-slate-600 bg-slate-800/70 px-2.5 py-0.5 text-xs font-medium text-slate-200">
+            <span className="inline-flex items-center whitespace-nowrap rounded-md border border-slate-600 bg-slate-800/70 px-2.5 py-0.5 text-xs font-medium text-slate-200">
               {cat}
             </span>
           );
@@ -315,7 +282,7 @@ export function ToolsConfigTable<T extends ToolsConfigTableItem>({
       },
       {
         id: 'multiplier',
-        size: 14,
+        size: 16,
         accessorFn: (tool) => Number(tool.multiplier),
         enableColumnFilter: false,
         header: ({ column }) => (
@@ -338,7 +305,7 @@ export function ToolsConfigTable<T extends ToolsConfigTableItem>({
       },
       {
         id: 'status',
-        size: 15,
+        size: 18,
         accessorFn: (tool) => (isEnabled(tool) ? 'enabled' : 'disabled'),
         filterFn: multiSelectFilterFn,
         header: ({ column }) => (
@@ -432,6 +399,7 @@ export function ToolsConfigTable<T extends ToolsConfigTableItem>({
         table={table}
         columnWidths={TOOL_COLUMN_WIDTHS}
         enableColumnResizing
+        minHeightClass={table.getPageCount() > 1 && pagination.pageSize === 10 ? 'min-h-[502px]' : 'min-h-[360px]'}
         loading={loading}
         loadingLabel={loadingLabel}
         error={error}
