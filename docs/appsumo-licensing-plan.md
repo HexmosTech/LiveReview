@@ -950,3 +950,13 @@ callback rate limit.
     `TestVerifySignatureAppSumoDocsVector`.
   - The full test plan, including how AppSumo expects partners to test (there is no sandbox), is in
     [appsumo-test-plan.md](appsumo-test-plan.md).
+
+## Known issues
+
+- **Older pull requests can be skipped if a repository's first import fails.** Repository discovery sets
+  `repositories.last_synced_at = now()` (`UpsertRepository`) before any PR is fetched. If the initial
+  backfill job then fails for good, a later incremental sync stops at that time, reports `ok`, and never
+  imports the earlier PRs (for Azure DevOps, the earlier closed ones). Affects every provider with Explore
+  sync; older than this release. A fix would set `last_synced_at` only after a successful PR sync. Until
+  then, run `cmd/backfill-existing-connector-repositories -connector-id=N`, which does a full backfill.
+
