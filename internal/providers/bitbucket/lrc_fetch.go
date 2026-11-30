@@ -8,6 +8,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
+
+	"github.com/livereview/internal/lrcfetch"
 )
 
 type bbLRCSrcEntry struct {
@@ -242,4 +245,66 @@ func queryBitbucketRefTarget(ctx context.Context, client *http.Client, queryURL,
 		return branchResp.Values[0].Target.Hash
 	}
 	return ""
+}
+
+// GetRepoFileLastModified fetches the latest commit timestamp for filePath at ref.
+// Implements lrcfetch.PolicyTimestampProvider.
+func (p *BitbucketProvider) GetRepoFileLastModified(ctx context.Context, repoFullName, ref, filePath string) (time.Time, bool, error) {
+	if repoFullName == "" || filePath == "" {
+		return time.Time{}, false, nil
+	}
+	parts := strings.SplitN(repoFullName, "/", 2)
+	if len(parts) != 2 {
+		return time.Time{}, false, fmt.Errorf("bitbucket lrc: invalid repoFullName %q", repoFullName)
+	}
+	workspace, repoSlug := parts[0], parts[1]
+	resolvedRef := resolveBitbucketRef(ctx, p.httpClient, workspace, repoSlug, ref, p.token, p.email)
+
+	q := url.Values{}
+	q.Set("path", filePath)
+	q.Set("pagelen", "1")
+	reqURL := fmt.Sprintf("https://api.bitbucket.org/2.0/repositories/%s/%s/commits/%s?%s",
+		workspace, repoSlug, url.PathEscape(resolvedRef), q.Encode())
+	if strings.TrimSpace(resolvedRef) == "" {
+		reqURL = fmt.Sprintf("https://api.bitbucket.org/2.0/repositories/%s/%s/commits?%s",
+			workspace, repoSlug, q.Encode())
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("bitbucket lrc: create commits request for %s: %w", filePath, err)
+	}
+	req.SetBasicAuth(p.email, p.token)
+	req.Header.Set("User-Agent", "LiveReview-Bot")
+
+	resp, err := p.httpClient.Do(req)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("bitbucket lrc: fetch commits for %s: %w", filePath, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return time.Time{}, false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return time.Time{}, false, fmt.Errorf("bitbucket lrc: commits status %d for %s: %s", resp.StatusCode, filePath, string(body))
+	}
+
+	var commitsResp struct {
+		Values []struct {
+			Date string `json:"date"`
+		} `json:"values"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&commitsResp); err != nil {
+		return time.Time{}, false, fmt.Errorf("bitbucket lrc: decode commits for %s: %w", filePath, err)
+	}
+	if len(commitsResp.Values) == 0 {
+		return time.Time{}, false, nil
+	}
+	ts := lrcfetch.ParseCommitTimestamp(commitsResp.Values[0].Date)
+	if ts.IsZero() {
+		return time.Time{}, false, nil
+	}
+	return ts, true, nil
 }

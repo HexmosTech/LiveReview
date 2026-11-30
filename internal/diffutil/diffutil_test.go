@@ -1,8 +1,12 @@
 package diffutil
 
 import (
+	"archive/zip"
+	"bytes"
+	"encoding/base64"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/livereview/pkg/models"
 )
@@ -69,6 +73,70 @@ func TestPackageModelDiffsToZipBase64_Roundtrip(t *testing.T) {
 
 	if toolsToml, ok := bundle.Files["policy/tools.toml"]; !ok || !strings.Contains(string(toolsToml), "ruff") {
 		t.Errorf("expected .lrc bundle to contain policy/tools.toml with ruff, got %v", bundle.Files)
+	}
+}
+
+func TestParseDiffZipBase64_PreservesPolicyModTime(t *testing.T) {
+	wantTime := time.Date(2026, 11, 29, 12, 30, 0, 0, time.UTC)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+
+	diffHdr := &zip.FileHeader{Name: "changes.diff", Method: zip.Deflate, Modified: wantTime}
+	diffW, err := zw.CreateHeader(diffHdr)
+	if err != nil {
+		t.Fatalf("CreateHeader diff: %v", err)
+	}
+	_, _ = diffW.Write([]byte("diff --git a/app.py b/app.py\n--- a/app.py\n+++ b/app.py\n@@ -1,1 +1,1 @@\n-x = 1\n+x = 2\n"))
+
+	policyHdr := &zip.FileHeader{Name: ".lrc/policy/tools.toml", Method: zip.Deflate, Modified: wantTime}
+	policyW, err := zw.CreateHeader(policyHdr)
+	if err != nil {
+		t.Fatalf("CreateHeader policy: %v", err)
+	}
+	_, _ = policyW.Write([]byte("[ruff]\nenabled = true\n"))
+
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+
+	_, bundle, err := ParseDiffZipBase64(base64.StdEncoding.EncodeToString(buf.Bytes()))
+	if err != nil {
+		t.Fatalf("ParseDiffZipBase64 failed: %v", err)
+	}
+	if bundle.PolicyUpdatedAt.IsZero() {
+		t.Fatalf("expected non-zero PolicyUpdatedAt preserved from zip entry")
+	}
+	if diff := bundle.PolicyUpdatedAt.Sub(wantTime); diff < -2*time.Second || diff > 2*time.Second {
+		t.Fatalf("expected PolicyUpdatedAt close to %v, got %v", wantTime, bundle.PolicyUpdatedAt)
+	}
+}
+
+func TestParseDiffZipBase64_ZeroZipModTimeLeavesPolicyUpdatedAtZero(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+
+	diffW, err := zw.Create("changes.diff")
+	if err != nil {
+		t.Fatalf("Create diff: %v", err)
+	}
+	_, _ = diffW.Write([]byte("diff --git a/app.py b/app.py\n--- a/app.py\n+++ b/app.py\n@@ -1,1 +1,1 @@\n-x = 1\n+x = 2\n"))
+
+	policyW, err := zw.Create(".lrc/policy/tools.toml")
+	if err != nil {
+		t.Fatalf("Create policy: %v", err)
+	}
+	_, _ = policyW.Write([]byte("[ruff]\nenabled = true\n"))
+
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+
+	_, bundle, err := ParseDiffZipBase64(base64.StdEncoding.EncodeToString(buf.Bytes()))
+	if err != nil {
+		t.Fatalf("ParseDiffZipBase64 failed: %v", err)
+	}
+	if !bundle.PolicyUpdatedAt.IsZero() {
+		t.Fatalf("expected zero PolicyUpdatedAt when zip header omits mtime (must not read extraction time), got %v", bundle.PolicyUpdatedAt)
 	}
 }
 

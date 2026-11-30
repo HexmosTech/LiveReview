@@ -9,6 +9,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/livereview/cmd/mrmodel/lib"
 	apimiddleware "github.com/livereview/internal/api/middleware"
@@ -25,8 +26,8 @@ import (
 // concurrently alongside the AI review within a single review worker job.
 type ToolDispatchParams struct {
 	OrgID int64
-	// RepositoryID is set ONLY for pull/merge request reviews so per-repo UI settings apply;
-	// CLI diff and non-PR reviews leave this 0 to keep org + .lrc behavior.
+	// RepositoryID links both PR reviews and connected CLI (`lrc`) reviews to
+	// public.repositories so per-repo UI settings merge with Org Settings and .lrc.
 	RepositoryID   int64
 	ReviewID       int64
 	PlanCode       string
@@ -237,29 +238,21 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 	toolsStore := storagetools.NewToolsStore(jq.db)
 
 	var toolRuleConfigs map[string]*lrcconfig.ToolRuleConfig
-	var hasPolicyFile bool
+	_, hasPolicyFile := lrcconfig.ResolveToolsPolicyPath(p.LRCBundle)
 	var parseErr error
-	if p.LRCBundle.Files != nil {
-		if _, ok := p.LRCBundle.Files["policy/tools.toml"]; ok {
-			hasPolicyFile = true
-		} else if _, ok := p.LRCBundle.Files["tools.toml"]; ok {
-			hasPolicyFile = true
-		}
-
-		if hasPolicyFile {
-			toolRuleConfigs, parseErr = lrcconfig.ParseToolRuleConfigs(p.LRCBundle)
-			if parseErr != nil {
-				logMsg("[WARN] Failed to parse tool rule configs from .lrc bundle: %v", parseErr)
-			}
+	if hasPolicyFile {
+		toolRuleConfigs, parseErr = lrcconfig.ParseToolRuleConfigs(p.LRCBundle)
+		if parseErr != nil {
+			logMsg("[WARN] Failed to parse tool rule configs from .lrc bundle: %v", parseErr)
 		}
 	}
 
 	var enabledTools []storagetools.AvailableTool
 
-	// 1. Resolve baseline: org settings by default, overridden when a PR review's repository sets mode='custom'.
-	baselineEnabledMap := make(map[string]bool)
+	// 1. Keep org enabled list intact as base, and load optional custom Repo UI overrides.
 	usingRepoCustom := false
 	var repoCustomTools map[string]storagetools.OrgToolConfig
+	var repoUpdatedAt time.Time
 
 	if p.RepositoryID > 0 {
 		repoSettings, repoErr := toolsStore.GetRepoToolSettings(ctx, p.OrgID, p.RepositoryID)
@@ -270,78 +263,63 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 		} else if repoSettings.Mode == storagetools.RepoToolModeCustom {
 			usingRepoCustom = true
 			repoCustomTools = repoSettings.Tools
-			for k, cfg := range repoSettings.Tools {
-				if cfg.Enabled {
-					baselineEnabledMap[strings.ToLower(k)] = true
-				}
-			}
+			repoUpdatedAt = repoSettings.UpdatedAtTime()
 		}
 	}
 
-	var orgTools []storagetools.AvailableTool
-	if !usingRepoCustom {
-		var orgErr error
-		orgTools, orgErr = toolsStore.GetEnabledToolsForOrg(ctx, p.OrgID)
-		if orgErr != nil {
-			logMsg("[WARN] StartToolsAsync: Failed to fetch enabled tools for org %d: %v", p.OrgID, orgErr)
-			if !hasPolicyFile {
-				return nil, fmt.Errorf("failed to fetch enabled tools for org %d: %w", p.OrgID, orgErr)
-			}
-		}
-		for _, t := range orgTools {
-			baselineEnabledMap[strings.ToLower(t.Name)] = true
+	orgTools, orgErr := toolsStore.GetEnabledToolsForOrg(ctx, p.OrgID)
+	if orgErr != nil {
+		logMsg("[WARN] StartToolsAsync: Failed to fetch enabled tools for org %d: %v", p.OrgID, orgErr)
+		if !hasPolicyFile && !usingRepoCustom {
+			return nil, fmt.Errorf("failed to fetch enabled tools for org %d: %w", p.OrgID, orgErr)
 		}
 	}
+	orgEnabledMap := make(map[string]bool, len(orgTools))
+	for _, t := range orgTools {
+		orgEnabledMap[strings.ToLower(t.Name)] = true
+	}
+
+	hasValidPolicy := hasPolicyFile && parseErr == nil
+	var lrcUpdatedAt time.Time
+	var repoWinsConflicts bool
 
 	if !hasPolicyFile && !usingRepoCustom {
 		enabledTools = orgTools
 	} else {
-		// 2. Load the full tools catalog so repo UI custom mode and/or .lrc policy can resolve over it
+		// 2. Load the full tools catalog so Org base + Repo UI + .lrc policy can merge cleanly.
 		catalog, catErr := toolsStore.LoadCatalog(ctx)
 		if catErr != nil {
 			logMsg("[WARN] StartToolsAsync: Failed to load tools catalog for org %d: %v", p.OrgID, catErr)
 			return nil, fmt.Errorf("failed to load tools catalog for org %d: %w", p.OrgID, catErr)
 		}
 
-		// 3. Precedence: Org Settings -> Repo UI Settings (custom mode, PR reviews only) -> .lrc/policy/tools.toml overlay:
+		lrcUpdatedAt = p.LRCBundle.PolicyUpdatedAt.UTC()
+		repoWinsConflicts = repoSettingsNewerThanLRC(repoUpdatedAt, lrcUpdatedAt)
+		if usingRepoCustom && hasValidPolicy {
+			winner := ".lrc/policy/tools.toml"
+			if repoWinsConflicts {
+				winner = "repository UI settings"
+			}
+			logMsg("[INFO] StartToolsAsync: merging Org base + Repo UI (updated=%s) + .lrc policy (updated=%s); conflict winner=%s",
+				formatOptionalTime(repoUpdatedAt), formatOptionalTime(lrcUpdatedAt), winner)
+		}
+
+		// 3. Keep Org enabled list as base; merge Repo UI (custom) and .lrc/policy/tools.toml
+		// on top, resolving conflicts in favor of whichever configuration changed most recently.
 		for _, t := range catalog {
-			toolNameLower := strings.ToLower(t.Name)
-			shouldRun := baselineEnabledMap[toolNameLower]
-			if usingRepoCustom && !shouldRun {
-				if cfgByID, ok := repoCustomTools[fmt.Sprintf("%d", t.ID)]; ok {
-					shouldRun = cfgByID.Enabled
-				}
-			}
-
-			var cfg *lrcconfig.ToolRuleConfig
-			if usingRepoCustom {
-				if repoCfg, ok := storagetools.LookupToolConfig(repoCustomTools, t); ok && len(repoCfg.ConfigJSON) > 0 {
-					var rule storagetools.RepoToolRuleConfig
-					if umErr := json.Unmarshal(repoCfg.ConfigJSON, &rule); umErr != nil {
-						logMsg("[WARN] StartToolsAsync: invalid config_json for tool %q: %v", t.Name, umErr)
-					} else if len(rule.Include) > 0 || len(rule.Exclude) > 0 {
-						cfg = &lrcconfig.ToolRuleConfig{
-							Include: rule.Include,
-							Exclude: rule.Exclude,
-						}
-					}
-				}
-			}
-			if hasPolicyFile && parseErr == nil {
-				if c, configured := toolRuleConfigs[toolNameLower]; configured {
-					cfg = c
-					if c.Enabled != nil {
-						shouldRun = *c.Enabled
-					} else {
-						shouldRun = true
-					}
-				}
-			}
-
+			shouldRun, cfg := resolveToolRuleForCatalogItem(
+				t,
+				orgEnabledMap[strings.ToLower(t.Name)],
+				usingRepoCustom,
+				repoCustomTools,
+				hasValidPolicy,
+				toolRuleConfigs,
+				repoWinsConflicts,
+				logMsg,
+			)
 			if !shouldRun {
 				continue
 			}
-
 			if lrcconfig.ShouldRunToolRuleForDiff(cfg, p.LocalDiffs) {
 				enabledTools = append(enabledTools, t)
 			} else {
@@ -350,7 +328,10 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 		}
 	}
 
+	configSource := buildToolsConfigSourceMetadata(p.RepositoryID, usingRepoCustom, repoUpdatedAt, hasValidPolicy, lrcUpdatedAt, repoWinsConflicts)
+
 	if len(enabledTools) == 0 {
+		persistToolsDispatchMetadata(ctx, jq.db, p.ReviewID, 0, configSource, logMsg)
 		return closedToolsRunHandle(0), nil
 	}
 
@@ -404,18 +385,8 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 		}
 	}
 
-	// Persist tools_dispatched count directly into review metadata
-	if _, err := jq.db.ExecContext(ctx, `
-		UPDATE public.reviews
-		SET metadata = jsonb_set(
-			COALESCE(metadata, '{}'::jsonb),
-			'{tools_dispatched}',
-			to_jsonb($1::int)
-		)
-		WHERE id = $2
-	`, toolsDispatched, p.ReviewID); err != nil {
-		logMsg("[WARN] StartToolsAsync: failed to persist tools_dispatched for review=%d: %v", p.ReviewID, err)
-	}
+	// Persist tools_dispatched count and active config provenance directly into review metadata
+	persistToolsDispatchMetadata(ctx, jq.db, p.ReviewID, toolsDispatched, configSource, logMsg)
 
 	payloadBytes, marshalErr := json.Marshal(map[string]interface{}{
 		"zip_file": p.DiffZipBase64,
@@ -556,4 +527,186 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 	}()
 
 	return handle, nil
+}
+
+// ToolsConfigSourceMetadata records which SAST configuration layers were merged
+// for a review and, when both Repository Settings and .lrc/policy/tools.toml were active,
+// which timestamp won conflicts.
+type ToolsConfigSourceMetadata struct {
+	Sources        []string `json:"sources"`
+	ConflictWinner string   `json:"conflict_winner,omitempty"`
+	RepoUpdatedAt  string   `json:"repo_updated_at,omitempty"`
+	LrcUpdatedAt   string   `json:"lrc_updated_at,omitempty"`
+	RepoMatched    bool     `json:"repo_matched"`
+	RepositoryID   int64    `json:"repository_id,omitempty"`
+}
+
+func buildToolsConfigSourceMetadata(
+	repoID int64,
+	usingRepoCustom bool,
+	repoUpdatedAt time.Time,
+	hasValidPolicy bool,
+	lrcUpdatedAt time.Time,
+	repoWinsConflicts bool,
+) ToolsConfigSourceMetadata {
+	sources := []string{"org"}
+	if usingRepoCustom {
+		sources = append(sources, "repo_ui")
+	}
+	if hasValidPolicy {
+		sources = append(sources, "lrc_policy")
+	}
+
+	meta := ToolsConfigSourceMetadata{
+		Sources:      sources,
+		RepoMatched:  repoID > 0,
+		RepositoryID: repoID,
+	}
+	if usingRepoCustom && !repoUpdatedAt.IsZero() {
+		meta.RepoUpdatedAt = repoUpdatedAt.UTC().Format(time.RFC3339)
+	}
+	if hasValidPolicy && !lrcUpdatedAt.IsZero() {
+		meta.LrcUpdatedAt = lrcUpdatedAt.UTC().Format(time.RFC3339)
+	}
+	if usingRepoCustom && hasValidPolicy {
+		if repoWinsConflicts {
+			meta.ConflictWinner = "repo_ui"
+		} else {
+			meta.ConflictWinner = "lrc_policy"
+		}
+	}
+	return meta
+}
+
+func persistToolsDispatchMetadata(
+	ctx context.Context,
+	db *sql.DB,
+	reviewID int64,
+	toolsDispatched int,
+	configSource ToolsConfigSourceMetadata,
+	logMsg func(string, ...interface{}),
+) {
+	if db == nil || reviewID <= 0 {
+		return
+	}
+	sourceBytes, err := json.Marshal(configSource)
+	if err != nil {
+		logMsg("[WARN] StartToolsAsync: failed to marshal tools_config_source for review=%d: %v", reviewID, err)
+		sourceBytes = []byte(`{"sources":["org"]}`)
+	}
+	if _, err := db.ExecContext(ctx, `
+		UPDATE public.reviews
+		SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+			'tools_dispatched', to_jsonb($1::int),
+			'tools_config_source', $3::jsonb
+		)
+		WHERE id = $2
+	`, toolsDispatched, reviewID, sourceBytes); err != nil {
+		logMsg("[WARN] StartToolsAsync: failed to persist tools metadata for review=%d: %v", reviewID, err)
+	}
+}
+
+func formatOptionalTime(ts time.Time) string {
+	if ts.IsZero() {
+		return "unset"
+	}
+	return ts.UTC().Format(time.RFC3339)
+}
+
+func repoSettingsNewerThanLRC(repoUpdatedAt, lrcUpdatedAt time.Time) bool {
+	if repoUpdatedAt.IsZero() {
+		return false
+	}
+	if lrcUpdatedAt.IsZero() {
+		return true
+	}
+	return repoUpdatedAt.After(lrcUpdatedAt)
+}
+
+func sanitizeRuleGlobsOnly(cfg *lrcconfig.ToolRuleConfig) *lrcconfig.ToolRuleConfig {
+	if cfg == nil || (len(cfg.Include) == 0 && len(cfg.Exclude) == 0) {
+		return nil
+	}
+	return &lrcconfig.ToolRuleConfig{
+		Include: cfg.Include,
+		Exclude: cfg.Exclude,
+	}
+}
+
+func parseRepoRuleConfig(toolName string, repoCfg storagetools.OrgToolConfig, logMsg func(string, ...interface{})) *lrcconfig.ToolRuleConfig {
+	if len(repoCfg.ConfigJSON) == 0 {
+		return nil
+	}
+	var rule storagetools.RepoToolRuleConfig
+	if err := json.Unmarshal(repoCfg.ConfigJSON, &rule); err != nil {
+		logMsg("[WARN] StartToolsAsync: invalid config_json for tool %q: %v", toolName, err)
+		return nil
+	}
+	if len(rule.Include) == 0 && len(rule.Exclude) == 0 {
+		return nil
+	}
+	return &lrcconfig.ToolRuleConfig{
+		Include: rule.Include,
+		Exclude: rule.Exclude,
+	}
+}
+
+func resolveToolRuleForCatalogItem(
+	t storagetools.AvailableTool,
+	orgEnabled bool,
+	usingRepoCustom bool,
+	repoCustomTools map[string]storagetools.OrgToolConfig,
+	hasValidPolicy bool,
+	toolRuleConfigs map[string]*lrcconfig.ToolRuleConfig,
+	repoWinsConflicts bool,
+	logMsg func(string, ...interface{}),
+) (bool, *lrcconfig.ToolRuleConfig) {
+	toolNameLower := strings.ToLower(t.Name)
+
+	var repoCfg storagetools.OrgToolConfig
+	var hasRepo bool
+	var repoRuleCfg *lrcconfig.ToolRuleConfig
+	if usingRepoCustom {
+		repoCfg, hasRepo = storagetools.LookupToolConfig(repoCustomTools, t)
+		if hasRepo {
+			repoRuleCfg = parseRepoRuleConfig(t.Name, repoCfg, logMsg)
+		}
+	}
+
+	var lrcRuleCfg *lrcconfig.ToolRuleConfig
+	var hasLRC bool
+	if hasValidPolicy {
+		lrcRuleCfg, hasLRC = toolRuleConfigs[toolNameLower]
+	}
+	lrcEnabled := false
+	if hasLRC && lrcRuleCfg != nil {
+		if lrcRuleCfg.Enabled != nil {
+			lrcEnabled = *lrcRuleCfg.Enabled
+		} else {
+			lrcEnabled = true
+		}
+	}
+	lrcGlobs := sanitizeRuleGlobsOnly(lrcRuleCfg)
+
+	switch {
+	case hasRepo && hasLRC:
+		if repoWinsConflicts {
+			cfg := repoRuleCfg
+			if cfg == nil && repoCfg.Enabled {
+				cfg = lrcGlobs
+			}
+			return repoCfg.Enabled, cfg
+		}
+		cfg := lrcGlobs
+		if cfg == nil && lrcEnabled {
+			cfg = repoRuleCfg
+		}
+		return lrcEnabled, cfg
+	case hasRepo:
+		return repoCfg.Enabled, repoRuleCfg
+	case hasLRC:
+		return lrcEnabled, lrcGlobs
+	default:
+		return orgEnabled, nil
+	}
 }

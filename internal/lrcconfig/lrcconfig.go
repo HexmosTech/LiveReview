@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/livereview/cmd/mrmodel/lib"
@@ -46,8 +47,26 @@ type Issue struct {
 
 // Bundle holds the raw contents of a repository's .lrc/ directory, keyed by
 // path relative to .lrc/ (e.g. "rules/design.md", "ignore").
+// PolicyUpdatedAt carries the last-modified UTC timestamp of policy/tools.toml
+// (or tools.toml) when known, used to resolve conflicts with Repo UI settings.
 type Bundle struct {
-	Files map[string][]byte
+	Files           map[string][]byte
+	PolicyUpdatedAt time.Time
+}
+
+// ResolveToolsPolicyPath returns the relative path within .lrc/ for the active
+// tools policy file ("policy/tools.toml" preferred over "tools.toml").
+func ResolveToolsPolicyPath(b Bundle) (string, bool) {
+	if b.Files == nil {
+		return "", false
+	}
+	if _, ok := b.Files[policyToolsTomlPath]; ok {
+		return policyToolsTomlPath, true
+	}
+	if _, ok := b.Files[toolsTomlPath]; ok {
+		return toolsTomlPath, true
+	}
+	return "", false
 }
 
 // BuildRulesBundle concatenates rules/*.md (direct children only),
