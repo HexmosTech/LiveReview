@@ -42,10 +42,12 @@ never paid is cancelled automatically during the claim.
   Google, LinkedIn and email buttons under "Or sign in with". The page has the
   same layout and text as the GitHub sign-in page (/gh-login), plus "Lifetime
   deal powered by AppSumo" and the AppSumo logo in small grey text under the card.
-- Signed in, owning exactly one organization that can take the license (every new buyer): the license
-  is activated automatically, with no click, and the success screen shows the tier, the free LOC and the
-  next steps. Owning several: choose the organization and **Activate license**. If automatic activation
-  fails (for example a Razorpay subscription), the picker is shown with the reason.
+- Signed in, owning exactly one organization that can take the license (every new buyer), in the same
+  browser that clicked **Redeem** on AppSumo: the license is activated automatically, with no click, and
+  the success screen shows the tier, the free LOC and the next steps. Owning several, or opening the redeem
+  link in another browser (for example one copied or sent to you): choose the organization and
+  **Activate license**. If automatic activation fails (for example a Razorpay subscription), the picker is
+  shown with the reason.
 - After activating: **Connect repositories** (the GitHub App), or add your own AI key. Users on
   GitLab, Bitbucket, Gitea or Azure DevOps use the "Connect it here" link under the buttons, which
   opens Git Providers.

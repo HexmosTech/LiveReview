@@ -1,22 +1,29 @@
 package api
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	_ "github.com/lib/pq"
 
+	"github.com/livereview/internal/api/auth"
 	"github.com/livereview/internal/auditlog"
 	appsumosvc "github.com/livereview/internal/license/appsumo"
+	networkappsumo "github.com/livereview/network/appsumo"
+	"github.com/livereview/pkg/models"
 )
 
 func appSumoTestHandlers(db *sql.DB, cfg appsumosvc.Config) *appSumoHandlers {
@@ -113,6 +120,87 @@ func TestAppSumoOAuthCallbackWithoutCodeReturns200(t *testing.T) {
 	_ = h.OAuthCallback(e.NewContext(httptest.NewRequest(http.MethodGet, "/api/v1/appsumo/oauth/callback?code=abc", nil), rec))
 	if rec.Code != http.StatusFound || !strings.Contains(rec.Header().Get("Location"), "error=not_configured") {
 		t.Fatalf("unconfigured callback: status = %d location = %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+// fakeAppSumoNet answers the OAuth exchange for one license.
+type fakeAppSumoNet struct{ key string }
+
+func (f fakeAppSumoNet) ExchangeCode(context.Context, networkappsumo.OAuthCredentials, string) (networkappsumo.TokenResponse, error) {
+	return networkappsumo.TokenResponse{AccessToken: "a"}, nil
+}
+
+func (f fakeAppSumoNet) FetchOAuthLicense(context.Context, string) (networkappsumo.OAuthLicense, error) {
+	return networkappsumo.OAuthLicense{LicenseKey: f.key, Status: "active"}, nil
+}
+
+func (f fakeAppSumoNet) GetLicense(context.Context, string, string) (networkappsumo.License, error) {
+	return networkappsumo.License{Status: "active", Tier: 1}, nil
+}
+
+// The redeem page may activate without a click only in the browser that came through the OAuth callback.
+func TestAppSumoLookupSameBrowser(t *testing.T) {
+	db, err := sql.Open("postgres", testDatabaseURL())
+	if err != nil || db.Ping() != nil {
+		t.Skip("db not reachable")
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var reg sql.NullString
+	if err := db.QueryRow(`SELECT to_regclass('public.appsumo_redemptions')::text`).Scan(&reg); err != nil || !reg.Valid {
+		t.Skip("appsumo migrations not applied")
+	}
+	key := uuid.NewString()
+	t.Cleanup(func() {
+		for _, table := range []string{"appsumo_redemptions", "appsumo_deliveries", "appsumo_webhook_events", "appsumo_licenses"} {
+			_, _ = db.Exec(`DELETE FROM `+table+` WHERE license_key = $1`, key)
+		}
+	})
+	cfg := appsumosvc.Config{PrivateKeys: []string{"key"}, ClientID: "id", ClientSecret: "secret", RedirectURI: "https://x/cb"}
+	h := &appSumoHandlers{s: &Server{db: db}, svc: appsumosvc.NewService(db, fakeAppSumoNet{key: key}, cfg, auditlog.NewRecorder(db), nil)}
+	e := echo.New()
+
+	redirect := httptest.NewRecorder()
+	_ = h.OAuthCallback(e.NewContext(httptest.NewRequest(http.MethodGet, "/api/v1/appsumo/oauth/callback?code=abc", nil), redirect))
+	location := redirect.Header().Get("Location")
+	_, query, _ := strings.Cut(location, "redeem?")
+	values, err := url.ParseQuery(query)
+	token := values.Get("token")
+	if err != nil || token == "" {
+		t.Fatalf("callback did not issue a token: %q", location)
+	}
+	cookies := redirect.Result().Cookies()
+	if len(cookies) != 1 || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteLaxMode || cookies[0].MaxAge != 1800 ||
+		cookies[0].Value == token || cookies[0].Path != "/api/v1/appsumo/redemptions" {
+		t.Fatalf("binding cookie wrong: %+v", cookies)
+	}
+
+	lookup := func(cookie *http.Cookie) bool {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/appsumo/redemptions/lookup", strings.NewReader(`{"token":"`+token+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+		c.Set(string(auth.UserContextKey), &models.User{ID: -1})
+		_ = h.LookupRedemption(c)
+		var body struct {
+			SameBrowser *bool `json:"same_browser"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK || body.SameBrowser == nil {
+			t.Fatalf("lookup: status %d body %s", rec.Code, rec.Body.String())
+		}
+		return *body.SameBrowser
+	}
+	if !lookup(cookies[0]) {
+		t.Fatal("same browser: want true")
+	}
+	if lookup(nil) {
+		t.Fatal("no cookie (token sent in a link): want false")
+	}
+	if lookup(&http.Cookie{Name: cookies[0].Name, Value: appsumosvc.TokenHash("another token")}) {
+		t.Fatal("cookie for another token: want false")
 	}
 }
 

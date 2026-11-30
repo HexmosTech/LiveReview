@@ -571,6 +571,9 @@ func (s *Service) StartRedemption(ctx context.Context, code string) (RedemptionR
 	return RedemptionResult{Token: token, LicenseKey: key}, nil
 }
 
+// TokenHash is the form of a redemption token that is stored, and set in the browser-binding cookie.
+func TokenHash(token string) string { return hashToken(token) }
+
 func hashToken(token string) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(token)))
 	return hex.EncodeToString(sum[:])
