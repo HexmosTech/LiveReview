@@ -32,6 +32,7 @@ type (
 type bitbucketUserInfo struct {
 	UUID        string `json:"uuid"`
 	Username    string `json:"username"`
+	Nickname    string `json:"nickname"`
 	DisplayName string `json:"display_name"`
 	AccountID   string `json:"account_id"`
 	Type        string `json:"type"`
@@ -114,6 +115,7 @@ type BitbucketV2CommentLinks struct {
 type BitbucketV2User struct {
 	UUID        string `json:"uuid"`
 	Username    string `json:"username"`
+	Nickname    string `json:"nickname"`
 	DisplayName string `json:"display_name"`
 	AccountID   string `json:"account_id"`
 	Type        string `json:"type"`
@@ -161,10 +163,22 @@ type BitbucketV2PullRequest struct {
 	UpdatedOn    string                   `json:"updated_on"`
 }
 
-// BitbucketV2Branch represents a Bitbucket branch
+// BitbucketV2Branch represents a pull request's source or destination. Bitbucket puts the branch name under
+// "branch": {"name": ...}; the top-level Name is kept for older captured payloads. Use BranchName().
 type BitbucketV2Branch struct {
-	Name   string                `json:"name"`
+	Name   string `json:"name"`
+	Branch struct {
+		Name string `json:"name"`
+	} `json:"branch"`
 	Commit BitbucketV2BranchInfo `json:"commit"`
+}
+
+// BranchName returns the branch name from "branch.name", falling back to a top-level "name".
+func (b BitbucketV2Branch) BranchName() string {
+	if b.Branch.Name != "" {
+		return b.Branch.Name
+	}
+	return b.Name
 }
 
 // BitbucketV2BranchInfo represents branch commit information
@@ -649,8 +663,8 @@ func (p *BitbucketV2Provider) convertPullRequestV2(pr BitbucketV2PullRequest) *U
 		Description:  pr.Description,
 		State:        pr.State,
 		Author:       p.convertUserV2(pr.Author),
-		SourceBranch: pr.Source.Name,
-		TargetBranch: pr.Destination.Name,
+		SourceBranch: pr.Source.BranchName(),
+		TargetBranch: pr.Destination.BranchName(),
 		WebURL:       pr.Links.HTML.Href,
 		CreatedAt:    pr.CreatedOn,
 		UpdatedAt:    pr.UpdatedOn,

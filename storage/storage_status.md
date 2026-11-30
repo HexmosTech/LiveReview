@@ -221,6 +221,7 @@ Latest milestone batch note (MF-LOC-007, MF-LOC-008, MF-PRORATION-003, MF-ATTRIB
 | providersgithub.OtherOrgOwnerEmailsForInstallation | added | [OtherOrgOwnerEmailsForInstallation](providers/github/token_store.go#L299) |
 | providersgithub.LatestReviewConnector | added | [LatestReviewConnector](providers/github/token_store.go#L327) |
 | providersgithub.DisconnectAppConnector | added | [DisconnectAppConnector](providers/github/token_store.go#L475) |
+| pullrequests.UpsertPullRequest (Authoritative flag for Azure DevOps listings; provider_updated_at never moves backwards) | updated | [UpsertPullRequest](providers/pullrequests/upsert.go#L168) |
 | pullrequests.DeleteRepositoryByProviderID | added | [DeleteRepositoryByProviderID](providers/pullrequests/upsert.go#L244) |
 | pullrequests.ListRepositoryFullNamesByConnector | added | [ListRepositoryFullNamesByConnector](providers/pullrequests/upsert.go#L322) |
 | pullrequests.DeleteRepositoriesByConnector | added | [DeleteRepositoriesByConnector](providers/pullrequests/upsert.go#L341) |

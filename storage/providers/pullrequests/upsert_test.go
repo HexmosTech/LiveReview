@@ -452,3 +452,51 @@ func TestEnsureRepositoryStub_RejectsIncompatibleProvider(t *testing.T) {
 		t.Fatal("expected error when creating stub for github repo with gitlab connector, got nil")
 	}
 }
+
+// An Azure DevOps listing has no "last updated" date, so a webhook's event time can be newer than anything the
+// listing reports. Authoritative writes still apply, and provider_updated_at never moves backwards.
+func TestUpsertPullRequest_AuthoritativeWriteApplies(t *testing.T) {
+	db := testDB(t)
+	store := NewStore(db)
+	// Repository/connector provider matching is covered elsewhere; a github pair keeps this to the PR upsert.
+	connectorID := insertTestConnector(t, db, "github")
+	repoID := insertTestRepository(t, db, connectorID, "r-authoritative")
+
+	webhook := PullRequestUpsert{
+		RepositoryID: repoID, OrgID: 1, Provider: "azuredevops", ProviderPRID: "9", Number: 9,
+		Title: "from webhook", State: "open", WebURL: "https://dev.azure.com/o/p/_git/r/pullrequest/9",
+		ProviderUpdatedAt: time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC),
+		LastSyncedSource:  "webhook",
+	}
+	id1, err := store.UpsertPullRequest(webhook)
+	if err != nil {
+		t.Fatalf("insert from webhook: %v", err)
+	}
+
+	listing := webhook
+	listing.Title = "from listing"
+	listing.State = "merged"
+	listing.ProviderUpdatedAt = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC) // older: only the created date
+	listing.LastSyncedSource = "poll"
+	listing.Authoritative = true
+	id2, err := store.UpsertPullRequest(listing)
+	if err != nil {
+		t.Fatalf("authoritative upsert: %v", err)
+	}
+	if id1 != id2 {
+		t.Fatalf("expected the same row, got %d then %d", id1, id2)
+	}
+
+	var title, state string
+	var updated time.Time
+	if err := db.QueryRow(`SELECT title, state, provider_updated_at FROM pull_requests WHERE id = $1`, id1).
+		Scan(&title, &state, &updated); err != nil {
+		t.Fatalf("select: %v", err)
+	}
+	if title != "from listing" || state != "merged" {
+		t.Fatalf("authoritative write must apply, got title=%q state=%q", title, state)
+	}
+	if !updated.Equal(webhook.ProviderUpdatedAt) {
+		t.Fatalf("provider_updated_at must not move backwards, got %s", updated)
+	}
+}

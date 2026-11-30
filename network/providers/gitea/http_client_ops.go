@@ -81,3 +81,16 @@ func FetchPatchContent(ctx context.Context, client *http.Client, patchURL string
 
 	return string(body), nil
 }
+
+// FetchAPIPage GETs one page of a Gitea API listing with a personal access token. Callers must close resp.Body
+// when err is nil.
+func FetchAPIPage(ctx context.Context, client *http.Client, requestURL, token string) (*http.Response, error) {
+	req, err := NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "token "+strings.TrimSpace(token))
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "LiveReview/1.0")
+	return Do(client, req)
+}

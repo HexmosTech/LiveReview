@@ -99,3 +99,16 @@ func FetchWorkspaceRepositoriesPage(ctx context.Context, client *http.Client, ne
 
 	return Do(client, req)
 }
+
+// FetchAPIPage GETs one page of a Bitbucket Cloud API listing with email + API token basic auth. Callers must
+// close resp.Body when err is nil.
+func FetchAPIPage(ctx context.Context, client *http.Client, requestURL, email, token string) (*http.Response, error) {
+	req, err := NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.SetBasicAuth(email, token)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "LiveReview/1.0")
+	return Do(client, req)
+}

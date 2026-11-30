@@ -65,7 +65,7 @@ const ManualGiteaConnector: React.FC = () => {
     return (
         <Card title="Manual Gitea Connector">
             <div className="mb-4 rounded-md bg-emerald-900 text-emerald-100 px-4 py-3 border border-emerald-500 text-sm">
-                <span className="font-semibold">Heads up:</span> Use your Gitea instance URL (e.g., https://gitea.mycompany.com), a PAT with repository read access, and the bot username/password for inline comment sessions. A dedicated service account (e.g., livereview-bot) is recommended.
+                <span className="font-semibold">Heads up:</span> Use your Gitea instance URL (e.g., https://gitea.mycompany.com), a PAT with read and write access to repositories and issues, and the bot username/password for inline comment sessions. To add webhooks automatically, the token's user must be an admin of each repository. A dedicated service account (e.g., livereview-bot) is recommended.
             </div>
 
             {!profile && (
@@ -118,7 +118,7 @@ const ManualGiteaConnector: React.FC = () => {
                                     <div className="space-y-2">
                                         <p className="text-slate-200 font-medium text-sm">Gitea PAT Setup</p>
                                         <p className="text-xs text-slate-400 leading-relaxed">
-                                            Create a Personal Access Token with repo read permissions on your Gitea instance.
+                                            Create a Personal Access Token with read and write access to repositories and issues on your Gitea instance. Its user must be an admin of each repository for LiveReview to add webhooks.
                                         </p>
                                         <ul className="text-xs text-slate-300 list-disc pl-4 space-y-1">
                                             <li>Generate under: <code className="text-green-400 bg-slate-700 px-1 rounded">Settings → Applications</code></li>

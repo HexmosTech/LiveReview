@@ -216,8 +216,10 @@ func (wo *WebhookOrchestratorV2) ProcessWebhookEvent(c echo.Context) error {
 				log.Printf("[ERROR] Failed to queue PR state sync job: %v", err)
 				return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to queue pr state sync"})
 			}
-			// These providers' PR events also feed the normal flow (e.g. reviewer assignment), so keep going.
-			if !prStateEventAlsoUnified[providerName] {
+			// These providers' PR events also feed the normal flow (e.g. reviewer assignment), so keep going -
+			// except for a merged or declined PR, which that flow has nothing to do with (it would answer 422).
+			action, _ := stateEvent.Metadata["action"].(string)
+			if !prStateEventAlsoUnified[providerName] || action == "merged" || action == "declined" {
 				return c.JSON(http.StatusOK, map[string]string{
 					"status":     "accepted",
 					"provider":   providerName,

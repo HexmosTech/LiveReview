@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -294,4 +297,29 @@ func FormatAPIResponseBody(body []byte) string {
 		return s[:300] + "..."
 	}
 	return s
+}
+
+// CheckListResponse turns the status of a provider listing response into the errors the repo/PR sync worker acts
+// on: 429 → *RateLimitedError (honouring Retry-After, default one minute), 401/403 → *AuthError, any other status
+// outside 2xx → a plain error. It returns nil for a 2xx response and leaves the body unread in that case.
+func CheckListResponse(provider string, resp *http.Response) error {
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests:
+		return &RateLimitedError{Provider: provider, RetryAfter: RetryAfter(resp, time.Minute)}
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return &AuthError{Provider: provider, StatusCode: resp.StatusCode, Message: FormatAPIResponseBody(body)}
+	}
+	return fmt.Errorf("%s API request failed with status %d: %s", provider, resp.StatusCode, FormatAPIResponseBody(body))
+}
+
+// RetryAfter reads a Retry-After header given in seconds, or returns def when it is missing or not a number.
+func RetryAfter(resp *http.Response, def time.Duration) time.Duration {
+	if secs, err := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After"))); err == nil && secs > 0 {
+		return time.Duration(secs) * time.Second
+	}
+	return def
 }
