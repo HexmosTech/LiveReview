@@ -29,15 +29,15 @@ import (
 // repositoryConnectorInfo is what RepoPRSyncWorker and PRStateSyncWorker need
 // to know about a repository's owning connector to call the right provider API.
 type repositoryConnectorInfo struct {
-	RepositoryID   int64
-	OrgID          int64
-	ConnectorID    int64
-	Provider       string
-	ProviderRepoID string
-	FullName       string
-	LastSyncedAt   sql.NullTime
-	ProviderURL    string
-	PATToken       string
+	RepositoryID      int64
+	OrgID             int64
+	ConnectorID       int64
+	Provider          string
+	ProviderRepoID    string
+	FullName          string
+	LastSyncedAt      sql.NullTime
+	ProviderURL       string
+	PATToken          string
 	AccessToken       string
 	Email             string // Bitbucket basic-auth user, from connector metadata
 	TokenType         string // 'GITHUB_APP' rows hold an hourly installation token in pat_token
@@ -191,6 +191,16 @@ func (w *RepoPRSyncWorker) Work(ctx context.Context, job *river.Job[RepoPRSyncJo
 		syncSource = "backfill"
 	}
 
+	// Azure DevOps PRs have no "last updated" date, so an incremental sync can't stop at the first unchanged PR.
+	// It lists every active PR plus those closed since the last sync (an hour earlier, to cover a change that
+	// raced the previous run) and writes them as authoritative.
+	isAzure := info.Provider == "azuredevops"
+	var azureClosedSince time.Time
+	if isAzure && !stopAt.IsZero() {
+		azureClosedSince = stopAt.Add(-time.Hour)
+		stopAt = time.Time{}
+	}
+
 	cursor := ""
 	synced := 0
 	for {
@@ -201,8 +211,15 @@ func (w *RepoPRSyncWorker) Work(ctx context.Context, job *river.Job[RepoPRSyncJo
 			page, err = providergithub.ListPullRequests(ctx, info.ProviderURL, info.token(), info.FullName, state, cursor)
 		case "gitlab", "gitlab-com", "gitlab-self-hosted":
 			page, err = providergitlab.ListPullRequests(ctx, info.ProviderURL, info.token(), info.ProviderRepoID, state, cursor)
+		case "gitea":
+			page, err = providergitea.ListPullRequests(ctx, info.ProviderURL, info.token(), info.FullName, state, cursor)
+		case "bitbucket":
+			page, err = providerbitbucket.ListPullRequests(ctx, info.ProviderURL, info.Email, info.token(), info.FullName, state, cursor)
+		case "azuredevops":
+			page, err = providerazure.ListPullRequests(ctx, info.ProviderURL, info.token(), info.ProviderRepoID, state, azureClosedSince, cursor)
 		default:
-			return fmt.Errorf("repo sync not supported for provider %q", info.Provider)
+			w.markSyncError(args.RepositoryID, fmt.Sprintf("Pull request sync is not supported for provider %q.", info.Provider))
+			return river.JobCancel(fmt.Errorf("repo sync not supported for provider %q", info.Provider))
 		}
 		if err != nil {
 			var rlErr *providers.RateLimitedError
@@ -249,6 +266,7 @@ func (w *RepoPRSyncWorker) Work(ctx context.Context, job *river.Job[RepoPRSyncJo
 				ProviderUpdatedAt: pr.ProviderUpdatedAt,
 				LastSyncedSource:  syncSource,
 				Metadata:          pr.Metadata,
+				Authoritative:     isAzure,
 			}); err != nil {
 				w.markSyncError(args.RepositoryID, err.Error())
 				return fmt.Errorf("failed to upsert pull request %s for repository %d: %w", pr.ProviderPRID, args.RepositoryID, err)

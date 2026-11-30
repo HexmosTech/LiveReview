@@ -80,3 +80,14 @@ func firstNonEmpty(values ...string) string {
 	}
 	return ""
 }
+
+// RepoWebURL turns a repository's remoteUrl into its browser URL by dropping the "user@" part Azure DevOps puts
+// in it. The webhook converter and the bulk listing both use it, so a repository gets the same URL either way.
+func RepoWebURL(remoteURL string) string {
+	u, err := neturl.Parse(remoteURL)
+	if err != nil {
+		return remoteURL
+	}
+	u.User = nil
+	return strings.TrimSuffix(u.String(), "/")
+}

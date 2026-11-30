@@ -8,6 +8,11 @@
 Table of open pull/merge requests across all connected repositories, with
 their review state (PR open/merged/closed and whether it's been reviewed).
 
+Pull requests from all five providers (GitHub, GitLab, Bitbucket, Gitea, Azure
+DevOps) are listed. They are imported when a Git provider is connected, kept
+current by webhooks, and refreshed by a background sync about every 20 minutes;
+see [Repositories](repositories.md) for details.
+
 ## Who can access it
 
 Any authenticated org member.

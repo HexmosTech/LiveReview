@@ -107,6 +107,8 @@ function wikiUrlForProvider(provider: string): string {
   if (norm.startsWith('gitlab')) return 'https://github.com/HexmosTech/LiveReview/wiki/Gitlab';
   if (norm.startsWith('github')) return 'https://github.com/HexmosTech/LiveReview/wiki/Github';
   if (norm.startsWith('bitbucket')) return 'https://github.com/HexmosTech/LiveReview/wiki/BitBucket';
+  if (norm.startsWith('gitea')) return 'https://github.com/HexmosTech/LiveReview/wiki/Gitea';
+  if (norm.startsWith('azuredevops')) return 'https://github.com/HexmosTech/LiveReview/wiki/Azure-DevOps';
   return 'https://github.com/HexmosTech/LiveReview/wiki';
 }
 

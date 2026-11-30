@@ -234,6 +234,12 @@ const AppSumoRedeem: React.FC = () => {
                             Connect repositories
                         </Button>
                     </div>
+                    <p className="mt-3 text-right text-sm text-slate-400">
+                        Using GitLab, Bitbucket, Gitea or Azure DevOps?{' '}
+                        <button type="button" className="text-blue-400 hover:text-blue-300 underline-offset-2 hover:underline" onClick={() => navigate('/git')}>
+                            Connect it here
+                        </button>
+                    </p>
                 </div>
             </div>
         );

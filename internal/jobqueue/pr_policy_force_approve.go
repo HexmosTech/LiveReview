@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log"
 
+	providerbitbucket "github.com/livereview/internal/providers/bitbucket"
+	providergitea "github.com/livereview/internal/providers/gitea"
 	providergithub "github.com/livereview/internal/providers/github"
 	providergitlab "github.com/livereview/internal/providers/gitlab"
 	storagejobqueue "github.com/livereview/storage/jobqueue"
@@ -110,6 +112,33 @@ func (w *PRPolicyForceApproveWorker) Work(ctx context.Context, job *river.Job[PR
 		}
 		if err := client.ApproveMR(info.ProviderRepoID, number); err != nil {
 			log.Printf("[WARN] pr policy force-approve: approve failed for review %d: %v", args.ReviewID, err)
+		}
+		return nil
+	case "gitea":
+		if err := providergitea.SubmitPullRequestReview(ctx, info.ProviderURL, info.token(), info.FullName, number, "APPROVED", body); err != nil {
+			// Gitea refuses reviews on the bot's own PRs; still show the override.
+			log.Printf("[WARN] pr policy force-approve: APPROVED failed for review %d, posting as comment: %v", args.ReviewID, err)
+			return providergitea.PostIssueComment(ctx, info.ProviderURL, info.token(), info.FullName, number, body)
+		}
+		return nil
+	case "bitbucket":
+		if err := providerbitbucket.PostPRComment(ctx, info.Email, info.token(), info.FullName, number, body); err != nil {
+			return err
+		}
+		if err := providerbitbucket.SetPRVerdict(ctx, info.Email, info.token(), info.FullName, number, true); err != nil {
+			log.Printf("[WARN] pr policy force-approve: bitbucket approve failed for review %d: %v", args.ReviewID, err)
+		}
+		return nil
+	case "azuredevops":
+		client, err := azureClient(info)
+		if err != nil {
+			return err
+		}
+		if err := client.PostPRThread(ctx, info.FullName, number, body); err != nil {
+			return err
+		}
+		if err := client.SetPRVote(ctx, info.FullName, number, true); err != nil {
+			log.Printf("[WARN] pr policy force-approve: azure devops vote failed for review %d: %v", args.ReviewID, err)
 		}
 		return nil
 	default:

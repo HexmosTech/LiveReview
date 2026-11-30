@@ -46,6 +46,9 @@ Latest milestone batch note (MF-051, MF-059, MF-073, MF-074, MF-076, MF-083, MF-
 | providersgitea.NewRequestWithContext | moved | [NewRequestWithContext](providers/gitea/http_client_ops.go#L34) |
 | providersgitea.Do | moved | [Do](providers/gitea/http_client_ops.go#L42) |
 | providersgitea.FetchPatchContent | added | [FetchPatchContent](providers/gitea/http_client_ops.go#L52) |
+| providersgitea.FetchAPIPage | added | [FetchAPIPage](providers/gitea/http_client_ops.go#L87) |
+| providersgitea.ListRepositories (Explore repo import, via FetchAPIPage) | added | [ListRepositories](../internal/providers/gitea/repo_list.go#L41) |
+| providersgitea.ListPullRequests (Explore PR sync, via FetchAPIPage) | added | [ListPullRequests](../internal/providers/gitea/pr_list.go#L60) |
 | providersgithub.NewHTTPClient | moved | [NewHTTPClient](providers/github/http_client_ops.go#L11) |
 | providersgithub.NewRequest | moved | [NewRequest](providers/github/http_client_ops.go#L18) |
 | providersgithub.NewRequestWithContext | moved | [NewRequestWithContext](providers/github/http_client_ops.go#L26) |
@@ -62,6 +65,12 @@ Latest milestone batch note (MF-051, MF-059, MF-073, MF-074, MF-076, MF-083, MF-
 | providersbitbucket.FetchUserProfile | added | [FetchUserProfile](providers/bitbucket/http_client_ops.go#L56) |
 | providersbitbucket.FetchUserWorkspacesPage | added | [FetchUserWorkspacesPage](providers/bitbucket/http_client_ops.go#L75) |
 | providersbitbucket.FetchWorkspaceRepositoriesPage | added | [FetchWorkspaceRepositoriesPage](providers/bitbucket/http_client_ops.go#L90) |
+| providersbitbucket.FetchAPIPage | added | [FetchAPIPage](providers/bitbucket/http_client_ops.go#L105) |
+| providersbitbucket.ListRepositories (Explore repo import; only calls api.bitbucket.org) | added | [ListRepositories](../internal/providers/bitbucket/repo_list.go#L63) |
+| providersbitbucket.ListPullRequests (Explore PR sync; only calls api.bitbucket.org) | added | [ListPullRequests](../internal/providers/bitbucket/pr_list.go#L65) |
+| providersazuredevops.FetchAPIPage | added | [FetchAPIPage](providers/azuredevops/http_client_ops.go#L54) |
+| providersazuredevops.ListRepositories (Explore repo import, via FetchAPIPage) | added | [ListRepositories](../internal/providers/azuredevops/list.go#L62) |
+| providersazuredevops.ListPullRequests (Explore PR sync, via FetchAPIPage) | added | [ListPullRequests](../internal/providers/azuredevops/list.go#L99) |
 | aiconnectors.NewHTTPClient | moved | [NewHTTPClient](aiconnectors/http_client_ops.go#L11) |
 | aiconnectors.NewRequestWithContext | moved | [NewRequestWithContext](aiconnectors/http_client_ops.go#L18) |
 | aiconnectors.Do | moved | [Do](aiconnectors/http_client_ops.go#L26) |

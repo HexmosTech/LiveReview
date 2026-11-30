@@ -46,7 +46,9 @@ never paid is cancelled automatically during the claim.
   is activated automatically, with no click, and the success screen shows the tier, the free LOC and the
   next steps. Owning several: choose the organization and **Activate license**. If automatic activation
   fails (for example a Razorpay subscription), the picker is shown with the reason.
-- After activating: connect repositories, or add your own AI key.
+- After activating: **Connect repositories** (the GitHub App), or add your own AI key. Users on
+  GitLab, Bitbucket, Gitea or Azure DevOps use the "Connect it here" link under the buttons, which
+  opens Git Providers.
 - If the license is already linked: members are taken straight into that
   organization; non-members are told to ask its owner or support.
 - Signed in with nothing to redeem (for example signing in again later): you
