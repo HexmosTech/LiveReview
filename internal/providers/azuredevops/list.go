@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/livereview/internal/providers"
 	"github.com/livereview/internal/prsync"
@@ -17,6 +18,10 @@ import (
 
 // prPageSize is the $top used when paging pull requests.
 const prPageSize = 100
+
+// listDescriptionLimit: the pull request list cuts "description" off at 400 UTF-16 units, so one this long (less
+// one, for a surrogate pair cut in half) is re-read from the pull request itself.
+const listDescriptionLimit = 399
 
 type azureRepositoryListItem struct {
 	ID            string `json:"id"`
@@ -47,8 +52,12 @@ type azurePullRequestListItem struct {
 	TargetRefName string `json:"targetRefName"`
 	CreationDate  string `json:"creationDate"`
 	ClosedDate    string `json:"closedDate"`
-	Repository    struct {
-		RemoteURL string `json:"remoteUrl"`
+	// The list has no remoteUrl here, only the repository and project names.
+	Repository struct {
+		Name    string `json:"name"`
+		Project struct {
+			Name string `json:"name"`
+		} `json:"project"`
 	} `json:"repository"`
 }
 
@@ -141,18 +150,26 @@ func ListPullRequests(ctx context.Context, orgURL, rawToken, repositoryID string
 		if state == providers.PRListStateClosed && phase == "s" && strings.EqualFold(pr.Status, "active") {
 			continue
 		}
-		page.PullRequests = append(page.PullRequests, pr.summary())
+		if len(utf16.Encode([]rune(pr.Description))) >= listDescriptionLimit {
+			var full azurePullRequestListItem
+			fullURL := fmt.Sprintf("%s/_apis/git/repositories/%s/pullrequests/%d?api-version=%s", apiBase, neturl.PathEscape(repositoryID), pr.PullRequestID, apiVersion)
+			if err := getJSON(ctx, fullURL, rawToken, &full); err != nil {
+				return nil, fmt.Errorf("failed to read the description of pull request %d: %w", pr.PullRequestID, err)
+			}
+			pr.Description = full.Description
+		}
+		page.PullRequests = append(page.PullRequests, pr.summary(apiBase))
 	}
 	return page, nil
 }
 
-func (pr azurePullRequestListItem) summary() prsync.PullRequestSummary {
+func (pr azurePullRequestListItem) summary(apiBase string) prsync.PullRequestSummary {
 	created := parseAzureListTime(pr.CreationDate)
 	updated := created
 	if closed := parseAzureListTime(pr.ClosedDate); closed.After(updated) {
 		updated = closed
 	}
-	repoWebURL := RepoWebURL(pr.Repository.RemoteURL)
+	repoWebURL := fmt.Sprintf("%s/%s/_git/%s", apiBase, neturl.PathEscape(pr.Repository.Project.Name), neturl.PathEscape(pr.Repository.Name))
 	return prsync.PullRequestSummary{
 		ProviderPRID:      strconv.Itoa(pr.PullRequestID),
 		Number:            pr.PullRequestID,
