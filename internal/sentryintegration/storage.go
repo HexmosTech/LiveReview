@@ -207,6 +207,14 @@ func (s *Storage) UpsertProjectLink(ctx context.Context, orgID, repositoryID int
 	return scanProjectLink(row.Scan)
 }
 
+// DeleteProjectLink removes a repository's Sentry project mapping entirely
+// (the "Unmapped" choice) - sentry_project_slug is NOT NULL, so unmapping is
+// row deletion, not an update to an empty value.
+func (s *Storage) DeleteProjectLink(ctx context.Context, orgID, repositoryID int64) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sentry_project_links WHERE org_id = $1 AND repository_id = $2`, orgID, repositoryID)
+	return err
+}
+
 // UpdateBackfillStatus records the outcome of a (re)backfill run for one
 // repository's project link. errMsg is stored only when status is "error";
 // startedAt/finishedAt are each applied only when non-nil, so a caller can

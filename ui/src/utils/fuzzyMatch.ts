@@ -1,64 +1,39 @@
-// Tiny local fuzzy-matching helper used to auto-suggest a Sentry project for a repository
-// (comparing a repo name against Sentry project slugs/names). No new dependency - this is a
-// small, self-contained normalized-Levenshtein similarity score.
+// Fuzzy-matching helper used to auto-suggest a Sentry project for a repository (comparing a
+// repo name against Sentry project slugs/names). Backed by Fuse.js - the same approximate
+// string-matching library already used for the mega-menu search - rather than a hand-rolled
+// scorer, so match quality and edge cases (typos, reordering, partial words) are handled by a
+// maintained library instead of ad-hoc string-distance code.
+import Fuse from 'fuse.js';
 
 function normalize(s: string): string {
   return s.toLowerCase().replace(/[-_\s]+/g, '');
 }
 
-function levenshtein(a: string, b: string): number {
-  const m = a.length;
-  const n = b.length;
-  if (m === 0) return n;
-  if (n === 0) return m;
-
-  let prev = new Array(n + 1);
-  let curr = new Array(n + 1);
-  for (let j = 0; j <= n; j++) prev[j] = j;
-
-  for (let i = 1; i <= m; i++) {
-    curr[0] = i;
-    for (let j = 1; j <= n; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      curr[j] = Math.min(
-        prev[j] + 1, // deletion
-        curr[j - 1] + 1, // insertion
-        prev[j - 1] + cost, // substitution
-      );
-    }
-    [prev, curr] = [curr, prev];
-  }
-  return prev[n];
-}
-
-// Returns a similarity score in [0, 1]: 1 for an exact (normalized) match, 0.85 for a
-// substring containment match, otherwise 1 minus the normalized edit distance.
-export function similarity(a: string, b: string): number {
-  const na = normalize(a);
-  const nb = normalize(b);
-  if (!na || !nb) return 0;
-  if (na === nb) return 1;
-  if (na.includes(nb) || nb.includes(na)) return 0.85;
-  const dist = levenshtein(na, nb);
-  return 1 - dist / Math.max(na.length, nb.length);
-}
-
-// Finds the candidate in `candidates` whose `key(candidate)` best matches `target`, provided
-// its similarity score clears `threshold`. Returns null if nothing clears the bar.
+// Finds the candidate in `candidates` whose `key(candidate)` best matches `target`, provided its
+// Fuse match score clears `threshold` (Fuse scores run 0 = perfect match to 1 = no match at all,
+// so lower is better here - the default of 0.4 mirrors the mega-menu search's cutoff). Returns
+// null if nothing clears the bar, including when `candidates` is empty.
 export function bestMatch<T>(
   target: string,
   candidates: T[],
   key: (candidate: T) => string,
-  threshold = 0.6,
+  threshold = 0.4,
 ): T | null {
-  let best: T | null = null;
-  let bestScore = threshold;
-  for (const candidate of candidates) {
-    const score = similarity(target, key(candidate));
-    if (score >= bestScore) {
-      bestScore = score;
-      best = candidate;
-    }
-  }
-  return best;
+  const normalizedTarget = normalize(target);
+  if (!normalizedTarget || candidates.length === 0) return null;
+
+  const indexed = candidates.map((candidate) => ({ candidate, normalized: normalize(key(candidate)) }));
+  const fuse = new Fuse(indexed, {
+    keys: ['normalized'],
+    includeScore: true,
+    threshold: 1, // let Fuse return every candidate ranked; we apply our own cutoff below
+    ignoreLocation: true,
+    isCaseSensitive: false,
+    minMatchCharLength: 1,
+  });
+
+  const results = fuse.search(normalizedTarget);
+  const best = results[0];
+  if (!best || best.score === undefined || best.score > threshold) return null;
+  return best.item.candidate;
 }

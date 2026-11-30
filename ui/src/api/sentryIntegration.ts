@@ -97,6 +97,11 @@ export const putSentryProjectLink = (
 ): Promise<SentryProjectLink> =>
   apiClient.put(`/orgs/${orgId}/sentry-config/project-links/${repositoryId}`, body);
 
+// sentry_project_slug is NOT NULL on the backend - "Unmapped" means no row at all, so it's a
+// delete, not an update with an empty value.
+export const deleteSentryProjectLink = (orgId: number, repositoryId: number): Promise<{ status: string }> =>
+  apiClient.delete(`/orgs/${orgId}/sentry-config/project-links/${repositoryId}`);
+
 export const triggerSentryBackfill = (orgId: number, repositoryId: number): Promise<{ status: string }> =>
   apiClient.post(`/orgs/${orgId}/sentry-config/project-links/${repositoryId}/backfill`, {});
 

@@ -1579,6 +1579,7 @@ func (s *Server) setupRoutes() {
 		orgGroup.POST("/sentry-config/test", sentryConfigHandler.TestSentryConnection)
 		orgGroup.DELETE("/sentry-config", sentryConfigHandler.DeleteSentryConfig)
 		orgGroup.PUT("/sentry-config/project-links/:repository_id", sentryConfigHandler.PutProjectLink)
+		orgGroup.DELETE("/sentry-config/project-links/:repository_id", sentryConfigHandler.DeleteProjectLink)
 		orgGroup.POST("/sentry-config/project-links/:repository_id/backfill", sentryConfigHandler.TriggerBackfill)
 		orgGroup.GET("/sentry-config/project-links/:repository_id/signals", sentryConfigHandler.ListSignals)
 		orgGroup.GET("/sentry-signals/report", sentryConfigHandler.GetSentrySignalsReport)

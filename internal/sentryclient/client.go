@@ -157,7 +157,10 @@ func (c *Client) ListProjects(ctx context.Context) ([]Project, error) {
 // there is no next page), per Sentry's RFC 5988 Link-header pagination.
 func (c *Client) ListIssues(ctx context.Context, projectSlug string, since time.Time, cursor string) ([]Issue, string, error) {
 	q := url.Values{}
-	q.Set("query", fmt.Sprintf("lastSeen:-%ds", int(time.Since(since).Seconds())))
+	// Sentry's search grammar only accepts duration units of h/d/w/m (not
+	// seconds) for a relative lastSeen filter - confirmed via direct API
+	// testing, where "-7776000s" is rejected but "-2160h" is accepted.
+	q.Set("query", fmt.Sprintf("lastSeen:-%dh", int(time.Since(since).Hours())+1))
 	q.Set("statsPeriod", "")
 	if cursor != "" {
 		q.Set("cursor", cursor)

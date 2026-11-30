@@ -12,6 +12,7 @@ import {
   getSentryConfig,
   getSentryRepoSignals,
   putSentryProjectLink,
+  deleteSentryProjectLink,
   triggerSentryBackfill,
 } from '../../api/sentryIntegration';
 
@@ -124,7 +125,11 @@ const RepoSentrySection: React.FC<{ repo: Repository }> = ({ repo }) => {
     setSelectSaving(true);
     setError('');
     try {
-      await putSentryProjectLink(currentOrg.id, repo.id, { sentry_project_slug: slug || null });
+      if (slug) {
+        await putSentryProjectLink(currentOrg.id, repo.id, { sentry_project_slug: slug });
+      } else {
+        await deleteSentryProjectLink(currentOrg.id, repo.id);
+      }
       await load();
     } catch (e: any) {
       setError(e?.message || 'Failed to update the Sentry project mapping');

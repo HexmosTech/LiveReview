@@ -258,13 +258,22 @@ func pullAndUpsert(ctx context.Context, db *sql.DB, client *sentryclient.Client,
 // of whether a spike was found) so callers can report a meaningful
 // prs_matched count.
 func correlateRelease(ctx context.Context, db *sql.DB, orgID, repositoryID int64, release sentryclient.Release) (int, error) {
+	// Two commit-SHA sources need checking: reviews.commit_hash (the legacy/CLI
+	// review path) and review_commits.ref (the actual SHA source for
+	// webhook-driven GitHub/GitLab PR reviews - confirmed by inspecting real
+	// data, where commit_hash is empty for every webhook-driven review).
 	rows, err := db.QueryContext(ctx, `
 		SELECT r.id
 		FROM reviews r
 		JOIN pull_requests pr ON pr.id = r.pull_request_id
 		WHERE pr.repository_id = $1 AND r.org_id = $2
 		  AND r.commit_hash IS NOT NULL AND r.commit_hash <> ''
-		  AND ($3 LIKE '%' || r.commit_hash || '%')`,
+		  AND ($3 LIKE '%' || r.commit_hash || '%')
+		UNION
+		SELECT rc.review_id
+		FROM review_commits rc
+		WHERE rc.repository_id = $1 AND rc.org_id = $2
+		  AND ($3 LIKE '%' || rc.ref || '%')`,
 		repositoryID, orgID, release.Version)
 	if err != nil {
 		return 0, err

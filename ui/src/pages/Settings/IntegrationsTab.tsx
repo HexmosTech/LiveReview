@@ -1,13 +1,25 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { SiSentry } from 'react-icons/si';
-import { Button, Alert, Icons, Tabs } from '../../components/UIPrimitives';
+import { Button, Alert, Icons, Tabs, Select, Toggle, Spinner, Input } from '../../components/UIPrimitives';
 import apiClient, { authFetch } from '../../api/apiClient';
 import { useOrgContext } from '../../hooks/useOrgContext';
 import { isCloudMode } from '../../utils/deploymentMode';
 import { notify } from '../../utils/notify';
-import { SentryOrgConfig, getSentryConfig, putSentryConfig, testSentryConfig, deleteSentryConfig } from '../../api/sentryIntegration';
+import {
+    SentryOrgConfig,
+    getSentryConfig,
+    putSentryConfig,
+    testSentryConfig,
+    deleteSentryConfig,
+    putSentryProjectLink,
+    deleteSentryProjectLink,
+    triggerSentryBackfill,
+} from '../../api/sentryIntegration';
+import { getRepositories } from '../../api/repositories';
+import { Repository } from '../../types/explore';
+import { bestMatch } from '../../utils/fuzzyMatch';
 
 interface SlackConfig {
     configured: boolean;
@@ -1186,6 +1198,20 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
     const [isTesting, setIsTesting] = useState(false);
     const [testResult, setTestResult] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
+    // Bulk repo<->Sentry project mapping table, shown once connected - this is the primary flow
+    // (not RepoSentrySection.tsx, which is single-repo detail/signals view only; doing hundreds
+    // of repos one at a time there doesn't scale, so this card is the unified bulk place both to
+    // map and to correct mappings later).
+    const [repos, setRepos] = useState<Repository[]>([]);
+    const [reposTotal, setReposTotal] = useState(0);
+    const [reposLoading, setReposLoading] = useState(false);
+    const [reposPage, setReposPage] = useState(1);
+    const [reposSearchInput, setReposSearchInput] = useState('');
+    const [reposSearch, setReposSearch] = useState('');
+    const [rowBusy, setRowBusy] = useState<Record<number, boolean>>({});
+    const [bulkMapping, setBulkMapping] = useState(false);
+    const REPOS_PER_PAGE = 20;
+
     const loadConfig = useCallback(async () => {
         if (!currentOrg) return;
         setLoading(true);
@@ -1206,6 +1232,117 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
     useEffect(() => {
         loadConfig();
     }, [loadConfig]);
+
+    const loadRepos = useCallback(async () => {
+        if (!currentOrg || !config?.configured) return;
+        setReposLoading(true);
+        try {
+            const r = await getRepositories({ page: reposPage, perPage: REPOS_PER_PAGE, search: reposSearch || undefined });
+            setRepos(r.repositories);
+            setReposTotal(r.total);
+        } catch {
+            setRepos([]);
+            setReposTotal(0);
+        } finally {
+            setReposLoading(false);
+        }
+    }, [currentOrg?.id, config?.configured, reposPage, reposSearch]);
+
+    useEffect(() => {
+        loadRepos();
+    }, [loadRepos]);
+
+    // Debounce the search box so every keystroke doesn't fire a request.
+    useEffect(() => {
+        const t = setTimeout(() => {
+            setReposPage(1);
+            setReposSearch(reposSearchInput);
+        }, 300);
+        return () => clearTimeout(t);
+    }, [reposSearchInput]);
+
+    const projectOptions = [
+        { value: '', label: 'Unmapped' },
+        ...(config?.sentry_projects || []).map((p) => ({ value: p.slug, label: p.name || p.slug })),
+    ];
+
+    const linkFor = (repoId: number) => config?.sentry_project_links?.find((l) => l.repository_id === repoId);
+
+    const setRowBusyState = (repoId: number, busy: boolean) =>
+        setRowBusy((prev) => ({ ...prev, [repoId]: busy }));
+
+    const handleProjectChange = async (repo: Repository, slug: string) => {
+        if (!currentOrg) return;
+        setRowBusyState(repo.id, true);
+        try {
+            if (slug) {
+                await putSentryProjectLink(currentOrg.id, repo.id, { sentry_project_slug: slug });
+            } else {
+                await deleteSentryProjectLink(currentOrg.id, repo.id);
+            }
+            await loadConfig();
+        } catch (e: any) {
+            notify.error(e?.message || `Failed to update the Sentry mapping for ${repo.full_name}`);
+        } finally {
+            setRowBusyState(repo.id, false);
+        }
+    };
+
+    const handleToggleEnabled = async (repo: Repository, enabled: boolean) => {
+        if (!currentOrg) return;
+        const link = linkFor(repo.id);
+        setRowBusyState(repo.id, true);
+        try {
+            await putSentryProjectLink(currentOrg.id, repo.id, { sentry_project_slug: link?.sentry_project_slug ?? null, enabled });
+            await loadConfig();
+        } catch (e: any) {
+            notify.error(e?.message || `Failed to update Sentry status for ${repo.full_name}`);
+        } finally {
+            setRowBusyState(repo.id, false);
+        }
+    };
+
+    const handleImportHistory = async (repo: Repository) => {
+        if (!currentOrg) return;
+        setRowBusyState(repo.id, true);
+        try {
+            await triggerSentryBackfill(currentOrg.id, repo.id);
+            await loadConfig();
+            notify.success(`Started importing Sentry history for ${repo.full_name}.`);
+        } catch (e: any) {
+            notify.error(e?.message || `Failed to start the Sentry import for ${repo.full_name}`);
+        } finally {
+            setRowBusyState(repo.id, false);
+        }
+    };
+
+    // Fuzzy-match every currently-unmapped repo on this page against the Sentry project list and
+    // save every suggestion above the threshold in one go - the bulk-correction/bulk-setup action
+    // for orgs with many repos, instead of repeating the single-repo flow by hand each time.
+    const handleAutoMapPage = async () => {
+        if (!currentOrg || !config?.sentry_projects?.length) return;
+        setBulkMapping(true);
+        try {
+            const candidates = repos.filter((r) => !linkFor(r.id)?.sentry_project_slug);
+            const matches = candidates
+                .map((r) => ({
+                    repo: r,
+                    match: bestMatch(r.name, config.sentry_projects!, (p) => p.slug) || bestMatch(r.name, config.sentry_projects!, (p) => p.name),
+                }))
+                .filter((m): m is { repo: Repository; match: NonNullable<typeof m.match> } => !!m.match);
+            if (matches.length === 0) {
+                notify.info('No confident automatic matches found for the unmapped repos on this page.');
+                return;
+            }
+            await Promise.all(matches.map((m) => putSentryProjectLink(currentOrg.id, m.repo.id, { sentry_project_slug: m.match.slug })));
+            await loadConfig();
+            notify.success(`Auto-mapped ${matches.length} repositor${matches.length === 1 ? 'y' : 'ies'} to a matching Sentry project.`);
+        } catch (e: any) {
+            notify.error(e?.message || 'Failed to auto-map some repositories');
+        } finally {
+            setBulkMapping(false);
+        }
+    };
 
     const handleTestConnection = async () => {
         if (!currentOrg) return;
@@ -1337,67 +1474,206 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
                                 <div className="w-5 h-5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
                             </div>
                         ) : config?.configured && !editMode ? (
-                            <div className="mt-3 flex items-center justify-between gap-3 flex-wrap">
-                                <div className="flex items-center space-x-3 flex-wrap gap-y-2">
-                                    {config.sentry_org_slug && (
-                                        <span className="text-xs text-slate-500">
-                                            Sentry org: <code className="px-1.5 py-0.5 bg-slate-900/60 border border-slate-600 text-slate-100 rounded">{config.sentry_org_slug}</code>
-                                        </span>
-                                    )}
+                            <>
+                                <div className="mt-3 flex items-center justify-between gap-3 flex-wrap">
+                                    <div className="flex items-center space-x-3 flex-wrap gap-y-2">
+                                        {config.sentry_org_slug && (
+                                            <span className="text-xs text-slate-500">
+                                                Sentry org: <code className="px-1.5 py-0.5 bg-slate-900/60 border border-slate-600 text-slate-100 rounded">{config.sentry_org_slug}</code>
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="flex items-center space-x-3">
+                                        <Button size="sm" variant="outline" className="!px-2 !py-1 border-blue-500/60 text-blue-300 hover:border-blue-400 hover:bg-blue-500/10 hover:text-blue-200" onClick={() => setEditMode(true)}>
+                                            Edit
+                                        </Button>
+                                        <Button size="sm" variant="outline" className="!px-2 !py-1 border-red-500/60 text-red-300 hover:border-red-400 hover:bg-red-500/10 hover:text-red-200" onClick={handleDisconnect}>
+                                            Disconnect
+                                        </Button>
+                                    </div>
                                 </div>
-                                <div className="flex items-center space-x-3">
-                                    <Button size="sm" variant="outline" className="!px-2 !py-1 border-blue-500/60 text-blue-300 hover:border-blue-400 hover:bg-blue-500/10 hover:text-blue-200" onClick={() => setEditMode(true)}>
-                                        Edit
-                                    </Button>
-                                    <Button size="sm" variant="outline" className="!px-2 !py-1 border-red-500/60 text-red-300 hover:border-red-400 hover:bg-red-500/10 hover:text-red-200" onClick={handleDisconnect}>
-                                        Disconnect
-                                    </Button>
-                                </div>
-                            </div>
-                        ) : (
-                            <div className="mt-3 space-y-3">
-                                <div className="text-xs text-slate-400 space-y-3">
-                                    <ol className="list-decimal list-inside space-y-1.5">
-                                        <li>
-                                            In{' '}
-                                            <a href="https://sentry.io/orgredirect/organizations/:orgslug/settings/auth-tokens/" target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline">
-                                                Sentry Organization Settings → Auth Tokens
-                                            </a>
-                                            , create a new token with <strong className="text-slate-200">org:read</strong>, <strong className="text-slate-200">project:read</strong>, and <strong className="text-slate-200">event:read</strong> scopes.
-                                        </li>
-                                    </ol>
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+                                <div className="mt-4 rounded-lg border border-slate-700 bg-slate-900/40 p-4">
+                                    <div className="flex items-start justify-between gap-3 flex-wrap">
                                         <div>
-                                            <label className="block text-xs font-medium text-slate-400 mb-1">Organization Slug</label>
-                                            <input
-                                                type="text"
-                                                autoComplete="off"
-                                                value={orgSlug}
-                                                onChange={(e) => { setOrgSlug(e.target.value); setTestResult(null); }}
-                                                placeholder="e.g. my-company"
-                                                className="w-full px-3 py-2 text-sm bg-slate-700 border border-slate-600 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                                            />
+                                            <h5 className="text-sm font-semibold text-slate-200">Repository mapping</h5>
+                                            <p className="mt-1 text-xs text-slate-400 leading-relaxed max-w-xl">
+                                                Map each repository to a Sentry project to feed its production error outcomes into the risk model. Mappings can be changed or corrected here any time.
+                                            </p>
                                         </div>
-                                        <div>
-                                            <label className="block text-xs font-medium text-slate-400 mb-1">API Token</label>
-                                            <input
-                                                type="password"
-                                                autoComplete="off"
-                                                value={apiToken}
-                                                onChange={(e) => { setApiToken(e.target.value); setTestResult(null); }}
-                                                placeholder="sntryu_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-                                                className="w-full px-3 py-2 text-sm bg-slate-700 border border-slate-600 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                                            />
-                                        </div>
+                                        <Button
+                                            size="sm"
+                                            variant="outline"
+                                            className="!px-2 !py-1 border-blue-500/60 text-blue-300 hover:border-blue-400 hover:bg-blue-500/10 hover:text-blue-200 flex-shrink-0"
+                                            onClick={handleAutoMapPage}
+                                            isLoading={bulkMapping}
+                                            disabled={!config.sentry_projects?.length}
+                                        >
+                                            Auto-map this page
+                                        </Button>
                                     </div>
 
-                                    {testResult && (
-                                        <div className={`rounded-lg border px-3 py-2 text-xs ${testResult.type === 'success' ? 'border-green-700/50 bg-green-900/30 text-green-200' : 'border-red-700/50 bg-red-900/30 text-red-200'}`}>
-                                            {testResult.message}
-                                        </div>
+                                    <div className="mt-3">
+                                        <Input
+                                            value={reposSearchInput}
+                                            onChange={(e) => setReposSearchInput(e.target.value)}
+                                            placeholder="Search repositories by name..."
+                                            className="max-w-sm"
+                                        />
+                                    </div>
+
+                                    {reposLoading ? (
+                                        <div className="mt-3 flex justify-center py-6"><Spinner size="sm" /></div>
+                                    ) : repos.length === 0 ? (
+                                        <p className="mt-3 text-xs text-slate-500">
+                                            {reposSearch
+                                                ? 'No repositories match that search.'
+                                                : (
+                                                    <>No repositories yet - connect a Git provider under{' '}
+                                                        <Link to="/git" className="text-blue-400 hover:text-blue-300 underline">Git Providers</Link>{' '}
+                                                        first.
+                                                    </>
+                                                )}
+                                        </p>
+                                    ) : (
+                                        <>
+                                            <div className="mt-3 border border-slate-700/60 rounded-lg overflow-hidden">
+                                                <table className="w-full text-sm">
+                                                    <thead>
+                                                        <tr className="bg-slate-800/80 text-left text-[11px] uppercase tracking-wide text-slate-400">
+                                                            <th className="px-3 py-2 font-medium">Repository</th>
+                                                            <th className="px-3 py-2 font-medium">Sentry project</th>
+                                                            <th className="px-3 py-2 font-medium">Enabled</th>
+                                                            <th className="px-3 py-2 font-medium">Import</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-slate-700/60">
+                                                        {repos.map((repo) => {
+                                                            const repoLink = linkFor(repo.id);
+                                                            const busy = !!rowBusy[repo.id];
+                                                            const status = repoLink?.backfill_status;
+                                                            return (
+                                                                <tr key={repo.id} className="bg-slate-800/40">
+                                                                    <td className="px-3 py-2 align-middle">
+                                                                        <span className="text-slate-200 truncate block max-w-[16rem]" title={repo.full_name}>{repo.full_name}</span>
+                                                                    </td>
+                                                                    <td className="px-3 py-2 align-middle">
+                                                                        <div className="flex items-center gap-2">
+                                                                            <Select
+                                                                                value={repoLink?.sentry_project_slug || ''}
+                                                                                onChange={(e) => handleProjectChange(repo, e.target.value)}
+                                                                                disabled={busy}
+                                                                                options={projectOptions}
+                                                                                className="!py-1 text-xs min-w-[10rem]"
+                                                                            />
+                                                                            {busy && <Spinner size="sm" />}
+                                                                        </div>
+                                                                    </td>
+                                                                    <td className="px-3 py-2 align-middle">
+                                                                        <Toggle
+                                                                            checked={!!repoLink?.enabled}
+                                                                            onChange={(enabled) => handleToggleEnabled(repo, enabled)}
+                                                                            disabled={busy || !repoLink?.sentry_project_slug}
+                                                                            aria-label={`Enable Sentry signals for ${repo.full_name}`}
+                                                                        />
+                                                                    </td>
+                                                                    <td className="px-3 py-2 align-middle">
+                                                                        {!repoLink?.sentry_project_slug ? (
+                                                                            <span className="text-xs text-slate-600">-</span>
+                                                                        ) : status === 'running' ? (
+                                                                            <span className="inline-flex items-center gap-1.5 text-xs text-blue-300"><Spinner size="sm" /> Importing…</span>
+                                                                        ) : status === 'done' ? (
+                                                                            <span className="text-xs text-green-300">
+                                                                                Done ({repoLink.events_imported} issues)
+                                                                                <button type="button" className="ml-2 text-blue-400 hover:text-blue-300 underline" onClick={() => handleImportHistory(repo)}>Re-import</button>
+                                                                            </span>
+                                                                        ) : status === 'error' ? (
+                                                                            <span className="text-xs text-red-300" title={repoLink.backfill_error}>
+                                                                                Failed
+                                                                                <button type="button" className="ml-2 text-blue-400 hover:text-blue-300 underline" onClick={() => handleImportHistory(repo)}>Retry</button>
+                                                                            </span>
+                                                                        ) : (
+                                                                            <button type="button" disabled={busy} className="text-xs font-medium text-blue-400 hover:text-blue-300 underline disabled:opacity-50" onClick={() => handleImportHistory(repo)}>
+                                                                                Import history
+                                                                            </button>
+                                                                        )}
+                                                                    </td>
+                                                                </tr>
+                                                            );
+                                                        })}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                            <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
+                                                <span>
+                                                    {reposTotal} repositor{reposTotal === 1 ? 'y' : 'ies'} total
+                                                    {config.sentry_project_links && (
+                                                        <> · {config.sentry_project_links.filter((l) => l.sentry_project_slug).length} mapped</>
+                                                    )}
+                                                </span>
+                                                <div className="flex items-center gap-2">
+                                                    <Button size="sm" variant="ghost" disabled={reposPage <= 1} onClick={() => setReposPage((p) => p - 1)}>Previous</Button>
+                                                    <span>Page {reposPage} of {Math.max(1, Math.ceil(reposTotal / REPOS_PER_PAGE))}</span>
+                                                    <Button size="sm" variant="ghost" disabled={reposPage >= Math.ceil(reposTotal / REPOS_PER_PAGE)} onClick={() => setReposPage((p) => p + 1)}>Next</Button>
+                                                </div>
+                                            </div>
+                                        </>
                                     )}
                                 </div>
-                                <div className="flex items-center space-x-3">
+                            </>
+                        ) : (
+                            <div className="mt-4 space-y-5">
+                                <div>
+                                    <label className="block text-sm font-semibold text-slate-200 mb-1">Organization Slug</label>
+                                    <p className="text-xs text-slate-400 leading-relaxed mb-2">
+                                        Open{' '}
+                                        <a href="https://sentry.io/organizations/" target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline font-medium">
+                                            sentry.io/organizations
+                                        </a>
+                                        {' '}— your org's slug is shown in a read-only text field right under its name there. Copy that value exactly.
+                                    </p>
+                                    <input
+                                        type="text"
+                                        autoComplete="off"
+                                        value={orgSlug}
+                                        onChange={(e) => { setOrgSlug(e.target.value); setTestResult(null); }}
+                                        placeholder="e.g. my-company"
+                                        className="w-full px-3 py-2 text-sm bg-slate-700 border border-slate-600 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-semibold text-slate-200 mb-1">API Token</label>
+                                    <p className="text-xs text-slate-400 leading-relaxed mb-2">
+                                        Create one at{' '}
+                                        <a href="https://sentry.io/settings/account/api/auth-tokens/new-token/" target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline font-medium">
+                                            sentry.io/settings/account/api/auth-tokens/new-token
+                                        </a>
+                                        {' '}with the <strong className="text-slate-200">org:read</strong>, <strong className="text-slate-200">project:read</strong>, and <strong className="text-slate-200">event:read</strong> scopes checked. Paste the generated token below.
+                                    </p>
+                                    <input
+                                        type="text"
+                                        autoComplete="one-time-code"
+                                        data-lpignore="true"
+                                        data-1p-ignore="true"
+                                        name="sentry-token-not-a-password"
+                                        value={apiToken}
+                                        onChange={(e) => { setApiToken(e.target.value); setTestResult(null); }}
+                                        placeholder="sntryu_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                                        style={{ WebkitTextSecurity: 'disc' } as React.CSSProperties & { WebkitTextSecurity: string }}
+                                        className="w-full px-3 py-2 text-sm bg-slate-700 border border-slate-600 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                    />
+                                </div>
+
+                                {testResult && (
+                                    <Alert variant={testResult.type === 'success' ? 'success' : 'error'}>
+                                        {testResult.message}
+                                    </Alert>
+                                )}
+                            </div>
+                        )}
+
+                        {(!config?.configured || editMode) && (
+                            <div className="mt-4 flex items-center space-x-3">
                                     <Button
                                         size="sm"
                                         variant="outline"
@@ -1431,7 +1707,6 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
                                         </Button>
                                     )}
                                 </div>
-                            </div>
                         )}
                     </div>
                 </div>

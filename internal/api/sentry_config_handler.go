@@ -290,6 +290,27 @@ func (h *SentryConfigHandler) PutProjectLink(c echo.Context) error {
 	return c.JSON(http.StatusOK, projectLinkJSON(*pl))
 }
 
+// DeleteProjectLink un-maps a repository from its Sentry project (the
+// "Unmapped" choice in the UI's project Select) by deleting the link row -
+// sentry_project_slug is NOT NULL, so this can't be done via PutProjectLink.
+func (h *SentryConfigHandler) DeleteProjectLink(c echo.Context) error {
+	orgID, err := strconv.ParseInt(c.Param("org_id"), 10, 64)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid org_id")
+	}
+	if _, err := h.requireOwnerOrSuperAdmin(c, orgID); err != nil {
+		return err
+	}
+	repositoryID, err := strconv.ParseInt(c.Param("repository_id"), 10, 64)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid repository_id")
+	}
+	if err := h.storage.DeleteProjectLink(c.Request().Context(), orgID, repositoryID); err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, "failed to remove sentry project link")
+	}
+	return c.JSON(http.StatusOK, map[string]interface{}{"status": "ok"})
+}
+
 // TriggerBackfill enqueues a one-off historical backfill for one repository's
 // linked Sentry project (owner/super-admin only, keeps the HTTP request
 // fast - the actual pull runs on the "repo_sync" queue via
