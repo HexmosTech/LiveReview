@@ -116,6 +116,11 @@ func NewAgent(provider *Provider, mcpSession *MCPSession, maxSteps int) *Agent {
 	}
 }
 
+// ForConnector is an agent like this one (same MCP session, step limit and analytics) that calls connector.
+func (a *Agent) ForConnector(connector *aiconnectors.Connector) *Agent {
+	return NewAgent(NewProvider(connector), a.mcpSession, a.maxSteps).WithAnalytics(a.analytics)
+}
+
 // RunTurn processes one user message through the ReAct loop and returns the
 // final text response and updated history. sessionID/source identify the
 // conversation for the debug log (see internal/logging.ChatTurnLogger) - the

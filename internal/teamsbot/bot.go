@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/livereview/internal/aiconnectors"
+	"github.com/livereview/internal/aiselection"
 	"github.com/livereview/internal/mcpagent"
 	"github.com/livereview/internal/vlrender"
 )
@@ -31,20 +33,21 @@ type conversation struct {
 }
 
 type orgHandler struct {
-	orgID         int64
-	orgName       string
-	botAppID      string
-	botPassword   string
-	tenantID      string
-	agent         *mcpagent.Agent
-	conversations map[string]*conversation
-	mu            sync.Mutex
-	agentMu       sync.Mutex
-	mcpServerURL  string
-	mcpHeaders    map[string]string
-	connector     *aiconnectors.Connector
-	analytics     mcpagent.AnalyticsEngine
-	maxSteps      int
+	orgID            int64
+	orgName          string
+	botAppID         string
+	botPassword      string
+	tenantID         string
+	agent            *mcpagent.Agent
+	conversations    map[string]*conversation
+	mu               sync.Mutex
+	agentMu          sync.Mutex
+	mcpServerURL     string
+	mcpHeaders       map[string]string
+	connector        *aiconnectors.Connector
+	analytics        mcpagent.AnalyticsEngine
+	maxSteps         int
+	messageConnector func(context.Context) (*aiconnectors.Connector, error)
 }
 
 type Bot struct {
@@ -69,6 +72,8 @@ type BotConfig struct {
 	Connector    *aiconnectors.Connector
 	Analytics    mcpagent.AnalyticsEngine
 	MaxSteps     int
+	// MessageConnector is asked for each message, see aiselection.MessageConnector. nil, nil keeps Connector.
+	MessageConnector func(context.Context) (*aiconnectors.Connector, error)
 }
 
 func NewBot(ctx context.Context, configs []BotConfig, baseURL string) *Bot {
@@ -83,17 +88,18 @@ func NewBot(ctx context.Context, configs []BotConfig, baseURL string) *Bot {
 	}
 	for _, cfg := range configs {
 		oh := &orgHandler{
-			orgID:         cfg.OrgID,
-			orgName:       cfg.OrgName,
-			botAppID:      cfg.BotAppID,
-			botPassword:   cfg.BotPassword,
-			tenantID:      cfg.TenantID,
-			conversations: make(map[string]*conversation),
-			mcpServerURL:  cfg.MCPServerURL,
-			mcpHeaders:    cfg.MCPHeaders,
-			connector:     cfg.Connector,
-			analytics:     cfg.Analytics,
-			maxSteps:      cfg.MaxSteps,
+			orgID:            cfg.OrgID,
+			orgName:          cfg.OrgName,
+			botAppID:         cfg.BotAppID,
+			botPassword:      cfg.BotPassword,
+			tenantID:         cfg.TenantID,
+			conversations:    make(map[string]*conversation),
+			mcpServerURL:     cfg.MCPServerURL,
+			mcpHeaders:       cfg.MCPHeaders,
+			connector:        cfg.Connector,
+			messageConnector: cfg.MessageConnector,
+			analytics:        cfg.Analytics,
+			maxSteps:         cfg.MaxSteps,
 		}
 		b.orgs[cfg.OrgID] = oh
 		if len(b.orgs) == 1 {
@@ -116,16 +122,17 @@ func (b *Bot) AddOrg(cfg BotConfig) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	oh := &orgHandler{
-		orgID:         cfg.OrgID,
-		orgName:       cfg.OrgName,
-		botAppID:      cfg.BotAppID,
-		botPassword:   cfg.BotPassword,
-		conversations: make(map[string]*conversation),
-		mcpServerURL:  cfg.MCPServerURL,
-		mcpHeaders:    cfg.MCPHeaders,
-		connector:     cfg.Connector,
-		analytics:     cfg.Analytics,
-		maxSteps:      cfg.MaxSteps,
+		orgID:            cfg.OrgID,
+		orgName:          cfg.OrgName,
+		botAppID:         cfg.BotAppID,
+		botPassword:      cfg.BotPassword,
+		conversations:    make(map[string]*conversation),
+		mcpServerURL:     cfg.MCPServerURL,
+		mcpHeaders:       cfg.MCPHeaders,
+		connector:        cfg.Connector,
+		messageConnector: cfg.MessageConnector,
+		analytics:        cfg.Analytics,
+		maxSteps:         cfg.MaxSteps,
 	}
 	b.orgs[cfg.OrgID] = oh
 	if b.appID == "" {
@@ -246,6 +253,20 @@ func (b *Bot) handleMessage(ctx context.Context, activity *Activity) error {
 	ctx, cancel := context.WithTimeout(ctx, agentTimeout)
 	defer cancel()
 
+	var override *aiconnectors.Connector
+	if oh.messageConnector != nil {
+		c, err := oh.messageConnector(ctx)
+		if err != nil {
+			log.Printf("[TeamsBot] Org %d: no AI connector for this message: %s", oh.orgID, err)
+			text := "Sorry, I encountered an error processing your request."
+			if errors.Is(err, aiselection.ErrChatNeedsOwnKey) {
+				text = aiselection.ChatNeedsOwnKeyReply
+			}
+			return b.postReply(ctx, activity, b.buildReply(text, activity, nil), oh)
+		}
+		override = c
+	}
+
 	if err := oh.ensureAgent(ctx); err != nil {
 		log.Printf("[TeamsBot] Org %d: failed to initialize agent: %s", oh.orgID, err)
 		reply := b.buildReply("Sorry, I'm having trouble connecting. Please try again later.", activity, nil)
@@ -253,7 +274,11 @@ func (b *Bot) handleMessage(ctx context.Context, activity *Activity) error {
 	}
 
 	tStart := time.Now()
-	response, history, err := oh.agent.RunTurn(ctx, conv.history, text, convID, "teams")
+	agent := oh.agent
+	if override != nil {
+		agent = agent.ForConnector(override)
+	}
+	response, history, err := agent.RunTurn(ctx, conv.history, text, convID, "teams")
 	elapsed := time.Since(tStart)
 	if err != nil {
 		log.Printf("[TeamsBot] Org %d: agent error after %s: %s", oh.orgID, elapsed, err)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/livereview/internal/aiconnectors"
+	"github.com/livereview/internal/aiselection"
 	"github.com/livereview/internal/orgname"
 	storageanalytics "github.com/livereview/storage/analytics"
 )
@@ -157,16 +158,17 @@ func BuildOrgConfig(db *sql.DB, cfg TeamsConfig) (*BotConfig, error) {
 	}
 
 	return &BotConfig{
-		OrgID:        cfg.OrgID,
-		OrgName:      orgName,
-		BotAppID:     cfg.BotAppID,
-		BotPassword:  cfg.BotPassword,
-		TenantID:     cfg.TenantID,
-		MCPServerURL: resolveMCPBaseURL(db),
-		MCPHeaders:   map[string]string{"X-API-Key": cfg.APIKey},
-		Connector:    connector,
-		Analytics:    storageanalytics.NewAdHocStore(db),
-		MaxSteps:     20,
+		OrgID:            cfg.OrgID,
+		OrgName:          orgName,
+		BotAppID:         cfg.BotAppID,
+		BotPassword:      cfg.BotPassword,
+		TenantID:         cfg.TenantID,
+		MCPServerURL:     resolveMCPBaseURL(db),
+		MCPHeaders:       map[string]string{"X-API-Key": cfg.APIKey},
+		Connector:        connector,
+		MessageConnector: aiselection.MessageConnector(db, cfg.OrgID),
+		Analytics:        storageanalytics.NewAdHocStore(db),
+		MaxSteps:         20,
 	}, nil
 }
 
