@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
+
+	"github.com/livereview/internal/lrcfetch"
 )
 
 type ghLRCEntry struct {
@@ -35,6 +38,7 @@ func (p *GitHubProvider) GetRepoConfigFiles(ctx context.Context, repoFullName, r
 
 	files := make(map[string][]byte)
 	hasRulesDir := false
+	hasPolicyDir := false
 
 	for _, entry := range rootEntries {
 		switch {
@@ -44,8 +48,35 @@ func (p *GitHubProvider) GetRepoConfigFiles(ctx context.Context, repoFullName, r
 				return nil, false, err
 			}
 			files["ignore"] = data
+		case entry.Type == "file" && entry.Name == "tools.toml":
+			data, err := ghLRCFetchRaw(ctx, client, apiBase, repoFullName, entry.Path, ref, p.PAT)
+			if err != nil {
+				return nil, false, err
+			}
+			files["tools.toml"] = data
+		case entry.Type == "dir" && entry.Name == "policy":
+			hasPolicyDir = true
 		case entry.Type == "dir" && entry.Name == "rules":
 			hasRulesDir = true
+		}
+	}
+
+	if hasPolicyDir {
+		policyEntries, found, err := ghLRCListDir(ctx, client, apiBase, repoFullName, ".lrc/policy", ref, p.PAT)
+		if err != nil {
+			return nil, false, err
+		}
+		if found {
+			for _, entry := range policyEntries {
+				if entry.Type != "file" || entry.Name != "tools.toml" {
+					continue
+				}
+				data, err := ghLRCFetchRaw(ctx, client, apiBase, repoFullName, entry.Path, ref, p.PAT)
+				if err != nil {
+					return nil, false, err
+				}
+				files["policy/tools.toml"] = data
+			}
 		}
 	}
 
@@ -123,4 +154,66 @@ func ghLRCFetchRaw(ctx context.Context, client *http.Client, apiBase, repoFullNa
 		return nil, fmt.Errorf("github lrc: fetch %s status %d: %s", filePath, resp.StatusCode, string(body))
 	}
 	return io.ReadAll(resp.Body)
+}
+
+// GetRepoFileLastModified fetches the latest commit timestamp for filePath at ref.
+// Implements lrcfetch.PolicyTimestampProvider.
+func (p *GitHubProvider) GetRepoFileLastModified(ctx context.Context, repoFullName, ref, filePath string) (time.Time, bool, error) {
+	if p.PAT == "" || repoFullName == "" || filePath == "" {
+		return time.Time{}, false, nil
+	}
+	client := &http.Client{Timeout: 10 * time.Second}
+	q := url.Values{}
+	q.Set("path", filePath)
+	q.Set("per_page", "1")
+	if strings.TrimSpace(ref) != "" {
+		q.Set("sha", ref)
+	}
+	reqURL := fmt.Sprintf("https://api.github.com/repos/%s/commits?%s", repoFullName, q.Encode())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("github lrc: create commits request: %w", err)
+	}
+	req.Header.Set("Authorization", "token "+p.PAT)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "LiveReview-Bot")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("github lrc: fetch file commits for %s: %w", filePath, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return time.Time{}, false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return time.Time{}, false, fmt.Errorf("github lrc: commits status %d for %s: %s", resp.StatusCode, filePath, string(body))
+	}
+
+	var commits []struct {
+		Commit struct {
+			Committer struct {
+				Date string `json:"date"`
+			} `json:"committer"`
+			Author struct {
+				Date string `json:"date"`
+			} `json:"author"`
+		} `json:"commit"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&commits); err != nil {
+		return time.Time{}, false, fmt.Errorf("github lrc: decode commits for %s: %w", filePath, err)
+	}
+	if len(commits) == 0 {
+		return time.Time{}, false, nil
+	}
+	ts := lrcfetch.ParseCommitTimestamp(commits[0].Commit.Committer.Date)
+	if ts.IsZero() {
+		ts = lrcfetch.ParseCommitTimestamp(commits[0].Commit.Author.Date)
+	}
+	if ts.IsZero() {
+		return time.Time{}, false, nil
+	}
+	return ts, true, nil
 }

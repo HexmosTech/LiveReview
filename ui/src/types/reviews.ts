@@ -46,7 +46,7 @@ export interface ReviewEvent {
   data: ReviewEventData;
 }
 
-export type ReviewEventType = 'status' | 'log' | 'batch' | 'artifact' | 'completion';
+export type ReviewEventType = 'status' | 'log' | 'batch' | 'artifact' | 'completion' | 'tool_dispatch' | 'tool_result';
 export type ReviewEventLevel = 'info' | 'warn' | 'error' | 'debug';
 
 export interface ReviewEventData {
@@ -87,12 +87,41 @@ export interface ReviewEventsResponse {
   };
 }
 
+export interface SeverityCounts {
+  high: number;
+  medium: number;
+  low: number;
+}
+
+export interface ToolsConfigSource {
+  sources?: string[];
+  conflict_winner?: 'repo_ui' | 'lrc_policy' | string;
+  repo_updated_at?: string;
+  lrc_updated_at?: string;
+  repo_matched?: boolean;
+  repository_id?: number;
+}
+
+export interface ToolSummary {
+  toolsExecuted: number;
+  totalCommentsGenerated: number;
+  totalCostUsd?: number;
+  toolBreakdown: {
+    toolName: string;
+    creditsUsed: number;
+    commentsGenerated: number;
+    status: 'pending' | 'running' | 'clean' | 'completed' | 'failed' | string;
+  }[];
+}
+
 export interface ReviewSummary {
   reviewId: number;
   currentStatus: string;
   lastActivity: string;
   eventCounts: Record<string, number>;
   batchCount: number;
+  severityCounts?: SeverityCounts;
+  toolSummary?: ToolSummary;
 }
 
 export interface ReviewAccountingOperation {
@@ -130,6 +159,7 @@ export interface ReviewAccounting {
   totalInputTokens?: number;
   totalOutputTokens?: number;
   totalCostUsd?: number;
+  toolCreditsDeducted?: number;
   helperEnabled?: boolean;
   helperMode?: string;
   stageBreakdown?: ReviewAccountingStage[];
@@ -216,6 +246,9 @@ export interface DiffReviewComment {
   type?: string;
   category?: string;
   subcategory?: string;
+  source?: string;
+  tool_name?: string;
+  tool_category?: string;
 }
 
 export interface DiffReviewFile {
