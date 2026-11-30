@@ -141,6 +141,16 @@ export interface People {
     contribution_calendar: CalendarDay[];
 }
 
+// Summary of Sentry production-signals activity, read by ProductionSignalsWidget on the
+// dashboard. Mirrors the backend plan's "add a SentrySignalsSummary field to DashboardData,
+// same batched-query pattern as collectStatistics" - the Go struct itself is the backend
+// agent's responsibility; this is just the frontend-side typed shape, matching field names.
+export interface SentrySignalsSummary {
+    issues_synced: number;
+    prs_with_outcome_30d: number;
+    category_multiplier: number;
+}
+
 export interface DashboardData {
     total_reviews: number;
     total_comments: number;
@@ -158,6 +168,7 @@ export interface DashboardData {
     system_overview?: SystemOverview;
     people?: People;
     issue_treemap?: IssueTreemapData;
+    sentry_signals_summary?: SentrySignalsSummary;
     last_updated: string;
 }
 

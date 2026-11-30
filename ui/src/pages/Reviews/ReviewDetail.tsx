@@ -3,6 +3,7 @@ import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { LuExternalLink, LuGitBranch } from 'react-icons/lu';
 import ProviderIcon from '../../components/ProviderIcon';
 import { riskAssessment, RiskAssessmentDetails, RiskScore } from '../../components/reviews/RiskAssessment';
+import { ProductionSignals } from '../../components/reviews/ProductionSignals';
 import { reviewStatusBadge } from '../../utils/reviewDisplay';
 import { Button, Icons, Tabs, Tooltip } from '../../components/UIPrimitives';
 import { ReviewEventsPage, DiffViewerPanel, PushNotificationBanner } from '../../components/reviews';
@@ -764,6 +765,10 @@ const ReviewDetail: React.FC = () => {
                             <div className="text-xs">
                                 <RiskAssessmentDetails risk={risk} connectorId={review.connectorId} />
                             </div>
+                        </div>
+
+                        <div className="text-xs">
+                            <ProductionSignals reviewId={reviewId} />
                         </div>
                     </div>
                 )}
