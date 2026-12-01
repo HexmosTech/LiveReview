@@ -9,9 +9,11 @@ import (
 	"log"
 	"strings"
 
+	"github.com/livereview/internal/blastradius"
 	"github.com/livereview/internal/blobstore"
 	"github.com/livereview/internal/canonicaldoc"
 	"github.com/livereview/internal/riskscore"
+	storageblastradius "github.com/livereview/storage/blastradius"
 )
 
 // ErrPolicyDisabled is returned when no auto-approve policy is configured for
@@ -337,6 +339,7 @@ func (e *Engine) riskStage(ctx context.Context, orgID, reviewID int64, p *Policy
 			_ = e.store.SaveFeatureSnapshot(ctx, reviewID, orgID, info.Version, features, score)
 		}
 		e.writeSentrySignalsArtifact(ctx, orgID, reviewID, repoID, br.Files)
+		e.enrichBlastRadiusWithSentry(ctx, orgID, reviewID, repoID, br.Files)
 	}
 
 	detail := map[string]interface{}{
@@ -414,6 +417,88 @@ func (e *Engine) writeSentrySignalsArtifact(ctx context.Context, orgID, reviewID
 
 	if err := blobstore.SaveArtifactWithBucket(ctx, bucket, orgID, reviewID, blobstore.ArtifactSentrySignals, payload); err != nil {
 		log.Printf("[WARN] policyengine: failed to write sentry-signals artifact for review %d: %v", reviewID, err)
+	}
+}
+
+// enrichBlastRadiusWithSentry folds each touched file's Sentry
+// production-error history into the review's already-uploaded blast-radius
+// report as a capped, log-scaled Signal per function (blastradius.
+// RecordSentrySignal), then renormalizes the whole report so it's a real
+// factor in BlastRadiusRaw/Norm/Combined/Tier - not just a separate,
+// cosmetic panel. Fire-and-forget and purely additive, matching
+// writeSentrySignalsArtifact's own convention: no blast-radius report yet (a
+// CLI diff review, or one git-lrc hasn't uploaded for), no Sentry data for
+// these files, or a storage error all leave the existing report untouched
+// rather than failing the funnel. One Signal per sentry_file_signals row
+// (not aggregated per file): a file with two distinct error-producing
+// functions usually AST-maps to two distinct hunks/symbols, so recording
+// each row separately attaches the right Detail text to the right hunk
+// instead of a same-file "top function" bleeding into a sibling hunk that
+// has nothing to do with it.
+func (e *Engine) enrichBlastRadiusWithSentry(ctx context.Context, orgID, reviewID, repositoryID int64, files []string) {
+	if repositoryID == 0 || len(files) == 0 {
+		return
+	}
+
+	rows, err := e.db.QueryContext(ctx, `
+		SELECT file_path, function_name, error_count, blast_radius, sentry_issue_url
+		FROM sentry_file_signals
+		WHERE org_id = $1 AND repository_id = $2 AND file_path = ANY($3)`, orgID, repositoryID, files)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	type sentryRow struct {
+		FilePath     string
+		FunctionName sql.NullString
+		ErrorCount   int
+		BlastRadius  float64
+		IssueURL     sql.NullString
+	}
+	var sentryRows []sentryRow
+	for rows.Next() {
+		var r sentryRow
+		if scanErr := rows.Scan(&r.FilePath, &r.FunctionName, &r.ErrorCount, &r.BlastRadius, &r.IssueURL); scanErr != nil {
+			continue
+		}
+		sentryRows = append(sentryRows, r)
+	}
+	if err := rows.Err(); err != nil || len(sentryRows) == 0 {
+		return
+	}
+
+	payload, err := blobstore.ReadArtifact(ctx, e.db, orgID, reviewID, blobstore.ArtifactBlastRadius)
+	if err != nil || len(payload) == 0 {
+		return // no blast-radius report uploaded for this review - nothing to enrich
+	}
+	var report blastradius.Report
+	if err := json.Unmarshal(payload, &report); err != nil || report.Project == "" {
+		return // not a scored report
+	}
+
+	changed := false
+	for _, r := range sentryRows {
+		if blastradius.RecordSentrySignal(&report, r.FilePath, r.FunctionName.String, r.ErrorCount, r.BlastRadius, r.IssueURL.String) {
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	blastradius.Renormalize(&report)
+
+	enriched, err := json.Marshal(&report)
+	if err != nil {
+		log.Printf("[WARN] policyengine: encoding sentry-enriched blast-radius report failed for review %d: %v", reviewID, err)
+		return
+	}
+	if err := blobstore.SaveArtifact(ctx, e.db, orgID, reviewID, blobstore.ArtifactBlastRadius, enriched); err != nil {
+		log.Printf("[WARN] policyengine: saving sentry-enriched blast-radius report failed for review %d: %v", reviewID, err)
+		return
+	}
+	if err := storageblastradius.NewStore(e.db).ReplaceFromReport(ctx, orgID, reviewID, enriched); err != nil {
+		log.Printf("[WARN] policyengine: Postgres replication of sentry-enriched blast-radius report failed for review %d: %v", reviewID, err)
 	}
 }
 
