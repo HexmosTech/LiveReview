@@ -111,7 +111,10 @@ normal size as soon as it has data.
 ## Onboarding and banners
 
 - **`OnboardingSteps` / `FloatingOnboardingNudge`** — the setup checklist:
-  install the CLI, connect an AI provider, run a first review. The floating
+  install the CLI, connect an AI provider, run a first review. Orgs on the
+  LiveReview AI Model (AppSumo, and plans that include it) skip the AI provider
+  step; an AppSumo org that has used up its free LOC on our model sees "Add your
+  AI key" instead until it adds one. The floating
   nudge stays available until dismissed. **This is where per-person setup
   progress lives** — not in the Onboarding *Report*, which is an org-wide
   analytics report despite the similar name.

@@ -23,7 +23,10 @@ the setup steps opens AI Providers; a Free org adds its own AI key there.
 - Copy the CLI install command (pre-filled with the org's onboarding API key
   when available).
 - See live onboarding status: CLI installed?, AI provider connected?, first
-  review run yet?
+  review run yet? Orgs that run on the LiveReview AI Model (AppSumo, and plans that include it) don't see the
+  "Configure AI" step at all — there is nothing to set up — so the steps are Install CLI, then
+  Preview Review Comments. An AppSumo org whose free LOC on our model is used up (and has no
+  AI key of its own) sees an "Add your AI key" step first.
 
 ## Prerequisites
 

@@ -1,6 +1,10 @@
 import React, { useState } from 'react';
 import classNames from 'classnames';
+import { useQuery } from '@tanstack/react-query';
 import { Button, Icons } from '../UIPrimitives';
+import { getAIConnectors } from '../../api/connectors';
+import { isAppSumoPlanCode, useAppSumoOrgLicenseQuery } from '../../api/appsumo';
+import { useOrgContext } from '../../hooks/useOrgContext';
 import { SafetyBanner } from '../SafetyBanner/SafetyBanner';
 import ProductionUrlWarning from '../ProductionUrlWarning';
 
@@ -77,31 +81,54 @@ export const OnboardingSteps: React.FC<OnboardingStepsProps> = ({
   installCommandWindows,
   onConfigureAI,
 }) => {
-  const allSet = hasCLI && hasAIProvider;
+  // Orgs that run on the LiveReview AI Model (AppSumo, and plans that include it) have nothing to configure, so the
+  // AI step is left out. It comes back for an AppSumo org whose one-time free LOC on our model is used up and that
+  // has no AI key of its own, since reviews stop until one is added.
+  const { data: aiConnectors = [] } = useQuery({ queryKey: ['ai-connectors'], queryFn: getAIConnectors, enabled: hasAIProvider });
+  const { currentOrg, currentOrgId } = useOrgContext();
+  const isAppSumo = isAppSumoPlanCode(currentOrg?.plan_type);
+  const { data: appSumoLicense } = useAppSumoOrgLicenseQuery(isAppSumo && hasAIProvider, currentOrgId);
+  const isManaged = (c: any) => c?.provider_name === 'livereview-default-ai';
+  const usesLiveReviewModel = aiConnectors.some((c: any) => isManaged(c) && (c?.role || 'leader') === 'leader');
+  const hasOwnKey = aiConnectors.some((c: any) => !isManaged(c));
+  const appSumoAllowanceUsedUp =
+    isAppSumo && Boolean(appSumoLicense?.managed_allowance_granted) && (appSumoLicense?.appsumo_managed_loc_remaining ?? 0) <= 0;
+  const needsOwnKey = usesLiveReviewModel && appSumoAllowanceUsedUp && !hasOwnKey;
+  const showAIStep = !usesLiveReviewModel || needsOwnKey;
+  const aiReady = hasAIProvider && !needsOwnKey;
+  const allSet = hasCLI && aiReady;
+
+  const n = showAIStep ? 1 : 0; // shifts the later step numbers
 
     return (
         <div className="space-y-2">
             <ProductionUrlWarning />
             <SafetyBanner variant="detailed" className="mb-4" />
+      {showAIStep && (
+        <Step
+          title={needsOwnKey ? 'Step 1: Add your AI key' : 'Step 1: Configure AI'}
+          description={
+            needsOwnKey
+              ? 'Your free LOC on our model is used up. Add your own AI key (e.g., OpenAI, Gemini, or Ollama) to keep reviewing.'
+              : 'Add at least one AI provider (e.g., OpenAI, Gemini, or Ollama) to generate code review comments.'
+          }
+          done={aiReady}
+          action={
+            !aiReady && (
+              <Button
+                size="sm"
+                variant="outline"
+                icon={<Icons.AI />}
+                onClick={onConfigureAI}
+              >
+                Configure
+              </Button>
+            )
+          }
+        />
+      )}
       <Step
-        title="Step 1: Configure AI"
-        description="Add at least one AI provider (e.g., OpenAI, Gemini, or Ollama) to generate code review comments."
-        done={hasAIProvider}
-        action={
-          !hasAIProvider && (
-            <Button
-              size="sm"
-              variant="outline"
-              icon={<Icons.AI />}
-              onClick={onConfigureAI}
-            >
-              Configure
-            </Button>
-          )
-        }
-      />
-      <Step
-        title="Step 2: Install CLI"
+        title={`Step ${n + 1}: Install CLI`}
         description={
           <>
             <p>Run this command to install the lrc CLI with pre-configured credentials:</p>
@@ -126,14 +153,14 @@ export const OnboardingSteps: React.FC<OnboardingStepsProps> = ({
         done={hasCLI}
       />
       <Step
-        title="Step 3: Preview Review Comments"
+        title={`Step ${n + 2}: Preview Review Comments`}
         description={
           <>
             <p>Navigate to any git repository with uncommitted changes and run:</p>
             <CodeBlock code="git add ." />
             <CodeBlock code="git lrc review" />
             {!allSet && (
-              <p className="mt-2 text-sm text-amber-400">Complete steps 1 and 2 first</p>
+              <p className="mt-2 text-sm text-amber-400">{showAIStep ? 'Complete steps 1 and 2 first' : 'Complete step 1 first'}</p>
             )}
           </>
         }
