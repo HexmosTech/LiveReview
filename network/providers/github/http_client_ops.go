@@ -6,13 +6,18 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/livereview/network/providers/ratelimit"
 )
 
+// NewHTTPClient returns a client that keeps to the provider's rate limits (see
+// network/providers/ratelimit). timeout bounds each attempt; zero means none.
 func NewHTTPClient(timeout time.Duration) *http.Client {
-	if timeout <= 0 {
-		return &http.Client{}
-	}
-	return &http.Client{Timeout: timeout}
+	return ratelimit.NewClient(clientOptions(timeout))
+}
+
+func clientOptions(timeout time.Duration) ratelimit.Options {
+	return ratelimit.Options{Provider: "github", AttemptTimeout: timeout, MinWriteInterval: time.Second, GitHubSemantics: true, DefaultWait: time.Minute}
 }
 
 func NewRequest(method, requestURL string, body io.Reader) (*http.Request, error) {

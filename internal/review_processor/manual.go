@@ -77,7 +77,13 @@ func ProcessManualReview(
 		if result.CommentsNotPosted != "" {
 			// The findings are stored below and shown in LiveReview; this tells the UI why nothing is on the PR.
 			if err := rm.MergeReviewMetadata(reviewID, map[string]interface{}{
-				"comments_not_posted": map[string]interface{}{"reason": result.CommentsNotPosted},
+				"comments_not_posted": map[string]interface{}{
+					"reason":       result.CommentsNotPosted,
+					"kind":         result.CommentsNotPostedKind,
+					"short_reason": result.CommentsNotPostedReason,
+					"posted":       result.CommentsPosted,
+					"total":        result.CommentsTotal,
+				},
 			}); err != nil {
 				log.Printf("[WARN] failed to persist comments_not_posted for review %d: %v", reviewID, err)
 			}

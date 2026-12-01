@@ -371,13 +371,11 @@ func (p *Provider) PostComment(ctx context.Context, mrID string, comment *models
 }
 
 // PostComments posts multiple comments sequentially.
+// A failed comment doesn't stop the rest.
 func (p *Provider) PostComments(ctx context.Context, mrID string, comments []*models.ReviewComment) error {
-	for _, c := range comments {
-		if err := p.PostComment(ctx, mrID, c); err != nil {
-			return err
-		}
-	}
-	return nil
+	return providers.PostEach(ctx, comments, func(c *models.ReviewComment) error {
+		return p.PostComment(ctx, mrID, c)
+	})
 }
 
 // parsePullRequestURL parses an Azure DevOps PR URL of the form

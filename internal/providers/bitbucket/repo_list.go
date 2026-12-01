@@ -15,6 +15,7 @@ import (
 	"github.com/livereview/internal/providers"
 	"github.com/livereview/internal/prsync"
 	networkbitbucket "github.com/livereview/network/providers/bitbucket"
+	"github.com/livereview/network/providers/ratelimit"
 )
 
 // bitbucketAPIHost is the only host the listing sends credentials to (bitbucketAPIBase is in pr_description.go).
@@ -175,7 +176,8 @@ func getJSON(ctx context.Context, requestURL, email, apiToken string, out interf
 		return nil, fmt.Errorf("refusing to call non-Bitbucket API URL %q", redactURL(requestURL))
 	}
 	client := networkbitbucket.NewHTTPClient(30 * time.Second)
-	resp, err := networkbitbucket.FetchAPIPage(ctx, client, requestURL, email, apiToken)
+	// Rate limits come back as RateLimitedError so the sync job reschedules instead of waiting here.
+	resp, err := networkbitbucket.FetchAPIPage(ratelimit.WithoutRetry(ctx), client, requestURL, email, apiToken)
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute request: %w", err)
 	}

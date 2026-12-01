@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -107,10 +108,17 @@ type ReviewResult struct {
 	Summary       string
 	CommentsCount int
 	Comments      []*models.ReviewComment // Added to track actual comment details
-	// CommentsNotPosted is set when the review itself succeeded but the provider refused the comments for lack of
-	// permission (e.g. the GitHub App is not installed on a public repo that was reviewed by URL). The findings are
-	// still returned and stored so they can be shown in LiveReview; it holds the provider's reason.
-	CommentsNotPosted  string
+	// CommentsNotPosted is set when the review itself succeeded but some or all of its comments could not be posted to
+	// the PR (no permission, a rate limit that outlasted the retries, a provider error). The findings are still
+	// returned and stored so they can be shown in LiveReview; it holds the reason. Posting never fails a review.
+	CommentsNotPosted string
+	// CommentsNotPostedKind is "permission", "partial" or "failed" (see PostingError.Kind).
+	CommentsNotPostedKind string
+	// CommentsNotPostedReason is a short, user-readable reason (see PostingReason).
+	CommentsNotPostedReason string
+	// CommentsPosted and CommentsTotal count inline comments when CommentsNotPosted is set.
+	CommentsPosted     int
+	CommentsTotal      int
 	Quiz               []models.QuizQuestion      // Optional comprehension quiz for this review, nil if none generated
 	DiffClassification *models.DiffClassification // Diff-level semantic classification (docs/risk-policy-engine.md §5)
 	BillableLOC        int64
@@ -328,30 +336,22 @@ func (s *Service) ProcessReview(ctx context.Context, request ReviewRequest) *Rev
 			result.Duration = time.Since(start)
 			return result
 		}
-		postCtx, postCancel := context.WithTimeout(ctx, 2*time.Minute)
+		// Five minutes leaves room for rate-limit waits (the review job itself has ten).
+		postCtx, postCancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer postCancel()
-		err = s.postReviewResults(postCtx, provider, postingID, reviewData.Result)
-		if err != nil && isPostingPermissionError(err) {
-			// The review is done; only delivery to the PR was refused. Keep the findings (shown in LiveReview) instead
-			// of throwing the whole review away as failed.
-			result.CommentsNotPosted = err.Error()
+		if perr := s.postReviewResults(postCtx, provider, postingID, reviewData.Result); perr != nil {
+			// The review is done; only delivery to the PR fell short. Keep the findings (shown in LiveReview) instead
+			// of throwing the whole review away as failed: a failed first review is the worst first impression.
+			result.CommentsNotPosted = perr.Error()
+			result.CommentsNotPostedKind = perr.Kind()
+			result.CommentsNotPostedReason = PostingReason(perr.First)
+			result.CommentsPosted = perr.Posted
+			result.CommentsTotal = perr.Total
 			if s.logger != nil {
-				s.logger.Log("⚠ Comments were not posted to the merge request: %v", err)
-				s.logger.EmitStageCompleted("Artifact Generation", "Comments not posted: no permission to comment on this repository. Findings are available in LiveReview.")
+				s.logger.Log("⚠ Not everything was posted to the merge request: %v", perr)
+				s.logger.EmitStageCompleted("Artifact Generation", perr.StageMessage())
 			}
-			err = nil
-		}
-		if err != nil {
-			if s.logger != nil {
-				s.logger.LogError("Failed to post results", err)
-				s.logger.EmitStageError("Artifact Generation", err)
-				s.logger.EmitReviewFailure(err)
-			}
-			result.Error = fmt.Errorf("failed to post results: %w", err)
-			result.Duration = time.Since(start)
-			return result
-		}
-		if s.logger != nil {
+		} else if s.logger != nil {
 			s.logger.Log("✓ Results posted successfully")
 			s.logger.EmitStageCompleted("Artifact Generation", fmt.Sprintf("Posted %d comments to merge request", len(reviewData.Result.Comments)))
 		}
@@ -765,13 +765,14 @@ func (s *Service) createBatchProcessor(provider ai.Provider) *batch.BatchProcess
 	return processor
 }
 
-// postReviewResults posts the review results back to the provider
+// postReviewResults posts the summary and then every inline comment to the PR. It never stops at the first failure:
+// it returns nil when everything was posted and a *PostingError describing what wasn't otherwise.
 func (s *Service) postReviewResults(
 	ctx context.Context,
 	provider providers.Provider,
 	mrID string,
 	result *models.ReviewResult,
-) error {
+) *PostingError {
 
 	if s.logger != nil {
 		s.logger.Log("Posting review results to MR ID: %s", mrID)
@@ -779,11 +780,12 @@ func (s *Service) postReviewResults(
 		s.logger.Log("  Individual comments: %d", len(result.Comments))
 	}
 
+	outcome := &PostingError{Total: len(result.Comments)}
+
 	// Post the summary as a general comment
 	if s.logger != nil {
 		s.logger.Log("Creating and posting summary comment...")
 	}
-	log.Printf("[DEBUG] Creating summary comment")
 	summaryComment := &models.ReviewComment{
 		FilePath: "",
 		Line:     0,
@@ -793,14 +795,14 @@ func (s *Service) postReviewResults(
 	}
 	summaryComment.Content = appendLearningAcknowledgment(summaryComment.Content)
 
-	log.Printf("[DEBUG] Posting summary comment to MR ID: %s", mrID)
 	if err := provider.PostComment(ctx, mrID, summaryComment); err != nil {
+		// Keep going: the inline comments may still get through.
+		outcome.SummaryFailed = true
+		outcome.First = fmt.Errorf("failed to post summary comment: %w", err)
 		if s.logger != nil {
 			s.logger.LogError("Failed to post summary comment", err)
 		}
-		return fmt.Errorf("failed to post summary comment: %w", err)
-	}
-	if s.logger != nil {
+	} else if s.logger != nil {
 		s.logger.Log("✓ Summary comment posted successfully")
 	}
 
@@ -811,39 +813,105 @@ func (s *Service) postReviewResults(
 		}
 		if s.logger != nil {
 			s.logger.Log("Posting %d individual comments...", len(result.Comments))
-			// Log details of each comment being posted
 			for i, comment := range result.Comments {
 				s.logger.Log("  Comment %d: %s:%d (%s) - %s",
 					i+1, comment.FilePath, comment.Line, comment.Severity,
 					comment.Content[:minInt(50, len(comment.Content))]+"...")
 			}
 		}
-		log.Printf("[DEBUG] Posting %d individual comments to merge request...", len(result.Comments))
 		err := provider.PostComments(ctx, mrID, result.Comments)
-		if err != nil {
-			if s.logger != nil {
-				s.logger.LogError("Failed to post individual comments", err)
-				// This is likely where the 422 error occurs - log detailed info
-				s.logger.Log("DETAILED ERROR CONTEXT:")
-				s.logger.Log("  MR ID: %s", mrID)
-				s.logger.Log("  Comments being posted: %d", len(result.Comments))
-				for i, comment := range result.Comments {
-					s.logger.Log("  FAILED Comment %d:", i+1)
-					s.logger.Log("    File: %s", comment.FilePath)
-					s.logger.Log("    Line: %d", comment.Line)
-					s.logger.Log("    IsDeletedLine: %v", comment.IsDeletedLine)
-					s.logger.Log("    Content: %s", comment.Content)
-				}
-			}
-			return fmt.Errorf("failed to post comments: %w", err)
+		var partial *providers.CommentPostError
+		switch {
+		case err == nil:
+			outcome.Posted = len(result.Comments)
+		case errors.As(err, &partial):
+			outcome.Posted = partial.Posted
+		default:
+			// A provider that doesn't report counts: assume none made it.
+			outcome.Posted = 0
 		}
-		if s.logger != nil {
+		if err != nil {
+			if outcome.First == nil {
+				outcome.First = err
+			}
+			if s.logger != nil {
+				s.logger.LogError("Failed to post some individual comments", err)
+			}
+		} else if s.logger != nil {
 			s.logger.Log("✓ All %d individual comments posted successfully", len(result.Comments))
 		}
-		log.Printf("[DEBUG] Successfully posted all %d comments", len(result.Comments))
 	}
 
-	return nil
+	if outcome.First == nil {
+		return nil
+	}
+	return outcome
+}
+
+// PostingError describes what part of a finished review could not be posted to the PR.
+type PostingError struct {
+	SummaryFailed bool
+	// Total and Posted count inline comments.
+	Total  int
+	Posted int
+	// First is the first failure, used for the reason.
+	First error
+}
+
+func (e *PostingError) Error() string {
+	switch {
+	case e.Total == 0 || e.Posted == e.Total:
+		return fmt.Sprintf("the summary comment could not be posted: %v", e.First)
+	case e.Posted == 0:
+		return fmt.Sprintf("none of the %d comments could be posted: %v", e.Total, e.First)
+	default:
+		return fmt.Sprintf("%d of %d comments could not be posted: %v", e.Total-e.Posted, e.Total, e.First)
+	}
+}
+
+func (e *PostingError) Unwrap() error { return e.First }
+
+// Kind classifies the failure for the message shown in LiveReview:
+//   - "partial": some of it reached the PR (some comments, or the comments but not the summary);
+//   - "permission": nothing reached the PR because the token may not comment there;
+//   - "failed": nothing reached the PR for another reason (rate limit, provider error, timeout).
+func (e *PostingError) Kind() string {
+	if e.Posted > 0 || (!e.SummaryFailed && e.Total > 0) {
+		return "partial"
+	}
+	if isPostingPermissionError(e.First) {
+		return "permission"
+	}
+	return "failed"
+}
+
+// StageMessage is the Artifact Generation stage text for this outcome.
+func (e *PostingError) StageMessage() string {
+	switch e.Kind() {
+	case "permission":
+		return "Comments not posted: no permission to comment on this repository. Findings are available in LiveReview."
+	case "partial":
+		return fmt.Sprintf("Posted %d of %d comments to merge request (%s). Findings are available in LiveReview.", e.Posted, e.Total, PostingReason(e.First))
+	default:
+		return fmt.Sprintf("Comments not posted (%s). Findings are available in LiveReview.", PostingReason(e.First))
+	}
+}
+
+// PostingReason turns a posting error into a short reason a user can read.
+func PostingReason(err error) string {
+	if err == nil {
+		return "unknown error"
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "rate limit") || strings.Contains(msg, "status 429") || strings.Contains(msg, "429 too many"):
+		return "the Git provider's rate limit"
+	case isPostingPermissionError(err):
+		return "no permission to comment on this repository"
+	case strings.Contains(msg, "timed out") || strings.Contains(msg, "deadline exceeded") || strings.Contains(msg, "timeout"):
+		return "the Git provider took too long to respond"
+	}
+	return "the Git provider returned an error"
 }
 
 // ProcessReviewAsync processes a review asynchronously in a goroutine
@@ -885,5 +953,9 @@ func isPostingPermissionError(err error) bool {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "rate limit") {
+		// GitHub answers 403 for rate limits too; those only need a slower retry, not new permissions.
+		return false
+	}
 	return strings.Contains(msg, "403 forbidden") || strings.Contains(msg, "resource not accessible by integration")
 }

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"log"
@@ -18,11 +19,35 @@ import (
 	"github.com/livereview/internal/aisanitize"
 	"github.com/livereview/internal/capture"
 	"github.com/livereview/internal/providers"
+	networkgithub "github.com/livereview/network/providers/github"
 	"github.com/livereview/pkg/models"
 )
 
 type GitHubProvider struct {
 	PAT string
+
+	clientOnce sync.Once
+	httpClient *http.Client
+
+	// postingHeadSHA caches the PR head commit during one PostComments run, so a review fetches the PR once instead
+	// of once per inline comment.
+	postingHeadSHA *headSHACache
+}
+
+type headSHACache struct {
+	prKey string
+	sha   string
+}
+
+// client returns the provider's HTTP client, which spaces out writes and retries rate-limited calls the way GitHub's
+// documentation asks (see network/providers/ratelimit).
+func (p *GitHubProvider) client() *http.Client {
+	p.clientOnce.Do(func() {
+		if p.httpClient == nil {
+			p.httpClient = networkgithub.NewHTTPClient(60 * time.Second)
+		}
+	})
+	return p.httpClient
 }
 
 func NewGitHubProvider(pat string) *GitHubProvider {
@@ -119,35 +144,51 @@ func (p *GitHubProvider) postGeneralComment(ctx context.Context, owner, repo, nu
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := networkgithub.Do(p.client(), req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != 201 {
-		return fmt.Errorf("GitHub general comment failed: %s", resp.Status)
+		return postingStatusError("GitHub general comment failed", resp)
 	}
 
 	log.Printf("[DEBUG] Successfully posted general comment")
 	return nil
 }
 
-func (p *GitHubProvider) postLineComment(ctx context.Context, owner, repo, number string, comment *models.ReviewComment) error {
-	// First get the PR details to get the head commit SHA
+// postingStatusError describes a failed comment post. GitHub answers 403 for both "no permission" and "rate limited",
+// so a 403 carrying rate-limit headers is reported as a rate limit: the review must not tell the user to fix
+// permissions when it only needs to slow down.
+func postingStatusError(prefix string, resp *http.Response) error {
+	if resp.StatusCode == http.StatusTooManyRequests ||
+		(resp.StatusCode == http.StatusForbidden && (resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0")) {
+		return fmt.Errorf("%s: GitHub rate limit exceeded (status %d)", prefix, resp.StatusCode)
+	}
+	return fmt.Errorf("%s: %s", prefix, resp.Status)
+}
+
+// headSHA returns the PR's head commit, reusing the one fetched earlier in the same PostComments run.
+func (p *GitHubProvider) headSHA(ctx context.Context, owner, repo, number string) (string, error) {
+	key := owner + "/" + repo + "/" + number
+	cache := p.postingHeadSHA
+	if cache != nil && cache.sha != "" && cache.prKey == key {
+		return cache.sha, nil
+	}
 	prDetailsURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/pulls/%s", owner, repo, number)
 	req, _ := http.NewRequestWithContext(ctx, "GET", prDetailsURL, nil)
 	req.Header.Set("Authorization", "token "+p.PAT)
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := networkgithub.Do(p.client(), req)
 	if err != nil {
-		return fmt.Errorf("failed to get PR details for line comment: %w", err)
+		return "", fmt.Errorf("failed to get PR details for line comment: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("GitHub PR details failed for line comment: %s", resp.Status)
+		return "", fmt.Errorf("GitHub PR details failed for line comment: %s", resp.Status)
 	}
 
 	var pr struct {
@@ -156,7 +197,18 @@ func (p *GitHubProvider) postLineComment(ctx context.Context, owner, repo, numbe
 		} `json:"head"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&pr); err != nil {
-		return fmt.Errorf("failed to decode PR details: %w", err)
+		return "", fmt.Errorf("failed to decode PR details: %w", err)
+	}
+	if cache != nil {
+		cache.prKey, cache.sha = key, pr.Head.SHA
+	}
+	return pr.Head.SHA, nil
+}
+
+func (p *GitHubProvider) postLineComment(ctx context.Context, owner, repo, number string, comment *models.ReviewComment) error {
+	headSHA, err := p.headSHA(ctx, owner, repo, number)
+	if err != nil {
+		return err
 	}
 
 	// Now create the line comment using the pull request comments API
@@ -164,7 +216,7 @@ func (p *GitHubProvider) postLineComment(ctx context.Context, owner, repo, numbe
 
 	payload := map[string]interface{}{
 		"body":      formatGitHubComment(comment),
-		"commit_id": pr.Head.SHA,
+		"commit_id": headSHA,
 		"path":      comment.FilePath,
 		"line":      comment.Line,
 	}
@@ -177,12 +229,12 @@ func (p *GitHubProvider) postLineComment(ctx context.Context, owner, repo, numbe
 	}
 
 	data, _ := json.Marshal(payload)
-	req, _ = http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(data))
+	req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(data))
 	req.Header.Set("Authorization", "token "+p.PAT)
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err = http.DefaultClient.Do(req)
+	resp, err := networkgithub.Do(p.client(), req)
 	if err != nil {
 		return fmt.Errorf("failed to post line comment: %w", err)
 	}
@@ -195,21 +247,21 @@ func (p *GitHubProvider) postLineComment(ctx context.Context, owner, repo, numbe
 			return nil
 		}
 		log.Printf("[DEBUG] Line comment failed. Status: %s, Response: %s", resp.Status, string(body))
-		return fmt.Errorf("GitHub line comment failed: %s", resp.Status)
+		return postingStatusError("GitHub line comment failed", resp)
 	}
 
 	log.Printf("[DEBUG] Successfully posted line comment on %s:%d", comment.FilePath, comment.Line)
 	return nil
 }
 
+// PostComments posts each comment on its own as soon as it is reached (no batch review: comments should appear on the
+// PR one by one). The PR head commit is fetched once for the run, and a failed comment doesn't stop the rest.
 func (p *GitHubProvider) PostComments(ctx context.Context, prID string, comments []*models.ReviewComment) error {
-	for _, comment := range comments {
-		err := p.PostComment(ctx, prID, comment)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	p.postingHeadSHA = &headSHACache{}
+	defer func() { p.postingHeadSHA = nil }()
+	return providers.PostEach(ctx, comments, func(c *models.ReviewComment) error {
+		return p.PostComment(ctx, prID, c)
+	})
 }
 
 func (p *GitHubProvider) GetMergeRequestDetails(ctx context.Context, mrURL string) (*providers.MergeRequestDetails, error) {
@@ -225,12 +277,10 @@ func (p *GitHubProvider) GetMergeRequestDetails(ctx context.Context, mrURL strin
 	repo := parts[2]
 	number := parts[4]
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/pulls/%s", owner, repo, number)
-	log.Printf("[DEBUG] GitHubProvider: Try this curl command to debug:")
-	log.Printf("curl -H 'Authorization: token %s' -H 'Accept: application/vnd.github.v3+json' '%s'", p.PAT, apiURL)
 	req, _ := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	req.Header.Set("Authorization", "token "+p.PAT)
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := networkgithub.Do(p.client(), req)
 	if err != nil {
 		return nil, err
 	}
@@ -328,7 +378,7 @@ func (p *GitHubProvider) fetchPullRequestCommits(ctx context.Context, owner, rep
 		}
 		req.Header.Set("Authorization", "token "+p.PAT)
 		req.Header.Set("Accept", "application/vnd.github.v3+json")
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := networkgithub.Do(p.client(), req)
 		if err != nil {
 			return nil, err
 		}
@@ -379,7 +429,7 @@ func (p *GitHubProvider) GetMergeRequestChanges(ctx context.Context, mrID string
 	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
 	req.Header.Set("Authorization", "token "+p.PAT)
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := networkgithub.Do(p.client(), req)
 	if err != nil {
 		return nil, err
 	}
@@ -457,7 +507,7 @@ func (p *GitHubProvider) GetCompareChanges(ctx context.Context, owner, repo, bas
 	}
 	req.Header.Set("Authorization", "token "+p.PAT)
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := networkgithub.Do(p.client(), req)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -533,7 +583,7 @@ func (p *GitHubProvider) GetDefaultBranch(ctx context.Context, owner, repo strin
 	}
 	req.Header.Set("Authorization", "token "+p.PAT)
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := networkgithub.Do(p.client(), req)
 	if err != nil {
 		return "", err
 	}
@@ -571,7 +621,7 @@ func (p *GitHubProvider) GetBranchHeadSHA(ctx context.Context, owner, repo, bran
 	}
 	req.Header.Set("Authorization", "token "+p.PAT)
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := networkgithub.Do(p.client(), req)
 	if err != nil {
 		return "", err
 	}
@@ -612,7 +662,7 @@ func (p *GitHubProvider) GetCommitBefore(ctx context.Context, owner, repo, branc
 	}
 	req.Header.Set("Authorization", "token "+p.PAT)
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := networkgithub.Do(p.client(), req)
 	if err != nil {
 		return "", err
 	}

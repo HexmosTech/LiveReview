@@ -1,9 +1,13 @@
 package review
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
+
+	"github.com/livereview/internal/providers"
+	"github.com/livereview/pkg/models"
 )
 
 func TestIsPostingPermissionError(t *testing.T) {
@@ -24,5 +28,86 @@ func TestIsPostingPermissionError(t *testing.T) {
 				t.Errorf("isPostingPermissionError(%v) = %v, want %v", tc.err, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestIsPostingPermissionErrorIgnoresRateLimits(t *testing.T) {
+	err := errors.New("GitHub line comment failed: GitHub rate limit exceeded (status 403)")
+	if isPostingPermissionError(err) {
+		t.Fatal("a GitHub rate-limit 403 is not a permission problem")
+	}
+}
+
+// fakePoster records posts and fails the ones listed in failAt (by inline-comment index) or the summary.
+type fakePoster struct {
+	providers.Provider
+	summaryErr error
+	failAt     map[int]error
+	posted     int
+}
+
+func (f *fakePoster) PostComment(ctx context.Context, mrID string, c *models.ReviewComment) error {
+	return f.summaryErr
+}
+
+func (f *fakePoster) PostComments(ctx context.Context, mrID string, comments []*models.ReviewComment) error {
+	i := -1
+	return providers.PostEach(ctx, comments, func(c *models.ReviewComment) error {
+		i++
+		if err := f.failAt[i]; err != nil {
+			return err
+		}
+		f.posted++
+		return nil
+	})
+}
+
+func reviewWith(n int) *models.ReviewResult {
+	r := &models.ReviewResult{Summary: "summary"}
+	for i := 0; i < n; i++ {
+		r.Comments = append(r.Comments, &models.ReviewComment{FilePath: "a.go", Line: i + 1, Content: "finding"})
+	}
+	return r
+}
+
+func TestPostReviewResultsKeepsGoingAndReports(t *testing.T) {
+	rateLimited := errors.New("API request failed with status 429: Rate limit exceeded")
+	s := &Service{}
+
+	// Everything posted.
+	if perr := s.postReviewResults(context.Background(), &fakePoster{}, "1", reviewWith(3)); perr != nil {
+		t.Fatalf("all posted: %v", perr)
+	}
+
+	// Comments 22-25 rate limited (Lince's review): the other 21 still post, kind partial.
+	p := &fakePoster{failAt: map[int]error{21: rateLimited, 22: rateLimited, 23: rateLimited, 24: rateLimited}}
+	perr := s.postReviewResults(context.Background(), p, "1", reviewWith(25))
+	if perr == nil || p.posted != 21 || perr.Posted != 21 || perr.Total != 25 || perr.Kind() != "partial" {
+		t.Fatalf("partial: posted=%d perr=%+v", p.posted, perr)
+	}
+	if PostingReason(perr.First) != "the Git provider's rate limit" {
+		t.Fatalf("reason %q", PostingReason(perr.First))
+	}
+
+	// Summary refused, comments still posted.
+	p = &fakePoster{summaryErr: rateLimited}
+	perr = s.postReviewResults(context.Background(), p, "1", reviewWith(2))
+	if perr == nil || p.posted != 2 || !perr.SummaryFailed || perr.Kind() != "partial" {
+		t.Fatalf("summary failed: posted=%d perr=%+v", p.posted, perr)
+	}
+
+	// Nothing allowed: no permission.
+	forbidden := errors.New("GitHub general comment failed: 403 Forbidden")
+	p = &fakePoster{summaryErr: forbidden, failAt: map[int]error{0: forbidden}}
+	perr = s.postReviewResults(context.Background(), p, "1", reviewWith(1))
+	if perr == nil || perr.Kind() != "permission" {
+		t.Fatalf("permission: %+v", perr)
+	}
+
+	// Nothing posted for another reason.
+	p = &fakePoster{summaryErr: rateLimited, failAt: map[int]error{0: rateLimited}}
+	perr = s.postReviewResults(context.Background(), p, "1", reviewWith(1))
+	if perr == nil || perr.Kind() != "failed" {
+		t.Fatalf("failed: %+v", perr)
 	}
 }

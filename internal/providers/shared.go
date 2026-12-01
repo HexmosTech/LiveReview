@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -322,4 +323,48 @@ func RetryAfter(resp *http.Response, def time.Duration) time.Duration {
 		return time.Duration(secs) * time.Second
 	}
 	return def
+}
+
+// CommentPostError reports that some (or all) of a review's comments could not be posted, after the others were.
+// PostComments returns it instead of stopping at the first failure, so one bad comment or a rate limit that outlasts
+// the retries never throws away the rest of a review.
+type CommentPostError struct {
+	Posted int
+	Failed int
+	// First is the first failure's error, kept for the reason shown to the user.
+	First error
+}
+
+func (e *CommentPostError) Error() string {
+	return fmt.Sprintf("%d of %d comments could not be posted: %v", e.Failed, e.Posted+e.Failed, e.First)
+}
+
+func (e *CommentPostError) Unwrap() error { return e.First }
+
+// PostEach posts every comment with post, in order, continuing past failures. It returns nil when all were posted and
+// a *CommentPostError otherwise. It stops early only when ctx is done, counting the rest as failed.
+func PostEach(ctx context.Context, comments []*models.ReviewComment, post func(*models.ReviewComment) error) error {
+	var result CommentPostError
+	for i, c := range comments {
+		if err := ctx.Err(); err != nil {
+			result.Failed += len(comments) - i
+			if result.First == nil {
+				result.First = err
+			}
+			break
+		}
+		if err := post(c); err != nil {
+			result.Failed++
+			if result.First == nil {
+				result.First = err
+			}
+			log.Printf("[WARN] comment %d of %d (%s:%d) not posted: %v", i+1, len(comments), c.FilePath, c.Line, err)
+			continue
+		}
+		result.Posted++
+	}
+	if result.Failed == 0 {
+		return nil
+	}
+	return &result
 }
