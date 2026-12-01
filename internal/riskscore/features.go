@@ -53,6 +53,17 @@ var FeatureSpecs = []FeatureSpec{
 	{"architecture_count", "architecture"},
 	{"developer_experience_count", "developer_experience"},
 	{"cost_count", "cost"},
+	// Sentry production-signals features (docs/sentry-signals plan): derived
+	// from sentry_file_signals rows matched against this review's touched
+	// files (see LoadSentrySignals in sentry_features.go). An org with no
+	// Sentry integration configured, or a review touching no file Sentry has
+	// signals for, reads all-zero here - never risk, matching BlastStats'
+	// "no data means no signal" convention.
+	{"sentry_error_density", "sentry_signals"},
+	{"sentry_blast_radius", "sentry_signals"},
+	{"sentry_regression_flag", "sentry_signals"},
+	{"sentry_seer_fixability", "sentry_signals"},
+	{"sentry_breadcrumb_depth", "sentry_signals"},
 }
 
 // OverrideCategories returns every distinct non-empty category string used by
@@ -86,6 +97,13 @@ type BlastStats struct {
 	HighCount   int
 	FileCount   int
 	LinesAdded  int
+	// Files is the distinct set of file paths touched by this review's
+	// blast-radius hunks, added for the Sentry-signals lookup
+	// (riskStage loads this and matches it against sentry_file_signals -
+	// see LoadSentrySignals in sentry_features.go). Populated by a
+	// follow-up query rather than widening LoadBlastStats' existing
+	// single-row aggregate SELECT.
+	Files []string
 }
 
 // LoadBlastStats reads the blast-radius aggregates for a review from
@@ -105,6 +123,21 @@ func LoadBlastStats(ctx context.Context, db *sql.DB, orgID, reviewID int64) (Bla
 		Scan(&br.Sum, &br.Max, &br.WeightedAvg, &br.HighCount, &br.FileCount, &br.LinesAdded)
 	if err != nil {
 		return br, err
+	}
+
+	rows, err := db.QueryContext(ctx, `
+		SELECT DISTINCT file_path FROM blast_radius_hunks WHERE review_id = $1 AND org_id = $2`, reviewID, orgID)
+	if err != nil {
+		// Files is purely additive context for the Sentry-signals lookup;
+		// never fail the whole (already-successful) blast-stats load over it.
+		return br, nil
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var f string
+		if scanErr := rows.Scan(&f); scanErr == nil {
+			br.Files = append(br.Files, f)
+		}
 	}
 	return br, nil
 }
@@ -126,7 +159,7 @@ func LoadBlastStats(ctx context.Context, db *sql.DB, orgID, reviewID int64) (Bla
 // stay raw because they're genuinely bounded (a MAX or a weighted AVERAGE of a
 // per-hunk score can't runaway the way a SUM or a COUNT can); llm_class_risk
 // stays raw because it's already a bounded ordinal (0/0.5/1).
-func ExtractFeatures(br BlastStats, doc *canonicaldoc.ReviewDoc) []float64 {
+func ExtractFeatures(br BlastStats, doc *canonicaldoc.ReviewDoc, sentry SentryAggregate) []float64 {
 	f := make([]float64, FeatureCount())
 	f[0] = math.Log1p(br.Sum)
 	f[1] = br.Max
@@ -154,6 +187,13 @@ func ExtractFeatures(br BlastStats, doc *canonicaldoc.ReviewDoc) []float64 {
 		f[17] = math.Log1p(float64(doc.Counts.ByCategory["developer experience"]))
 		f[18] = math.Log1p(float64(doc.Counts.ByCategory["cost"]))
 	}
+	f[19] = math.Log1p(sentry.ErrorDensity)
+	f[20] = math.Log1p(sentry.BlastRadius)
+	if sentry.RegressionFlag {
+		f[21] = 1
+	}
+	f[22] = sentry.SeerFixability
+	f[23] = math.Log1p(sentry.AvgBreadcrumbDepth)
 	return f
 }
 

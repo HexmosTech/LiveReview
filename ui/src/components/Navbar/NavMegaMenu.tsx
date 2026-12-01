@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import classNames from 'classnames';
+import Fuse, { IFuseOptions } from 'fuse.js';
 import { Icons } from '../UIPrimitives';
 import { flattenMegaMenuSections, MegaMenuGroupNode, MegaMenuLinkNode, MegaMenuNode, MegaMenuSearchEntry, MegaMenuSection } from './megaMenuData';
 import { shortcutKeyLabel } from '../../utils/platform';
@@ -9,34 +10,25 @@ import { prefetchRoute } from '../../utils/routePrefetch';
 import { triggerNavigationProgress } from '../NavigationProgressBar';
 
 
-// Ranking tiers (lower score wins). Each tier's floor is set well above the previous tier's
-// realistic ceiling (UI labels/breadcrumbs here never approach hundreds of characters), so a
-// worse-tier match can never outrank a better-tier one:
-//   0..~100         substring match on the entry's own name (ranked by how early it appears)
-//   SUBSEQUENCE_MATCH_SCORE (1000)   in-order subsequence match on the name (typo/partial tolerance)
-//   BREADCRUMB_MATCH_OFFSET (2000) + the above  same two tiers, but matched on the breadcrumb instead
-const SUBSEQUENCE_MATCH_SCORE = 1000;
-const BREADCRUMB_MATCH_OFFSET = 2000;
+// Must match the literal `grid-cols-2` class on the search results <ul> below - arrow-key
+// navigation treats the result list as a 2D grid in row-major order, so it needs to know the
+// column count to turn Up/Down/Left/Right into the right index step.
+const SEARCH_RESULT_COLS = 2;
 
-const matchScore = (query: string, target: string): number | null => {
-    const q = query.toLowerCase();
-    const t = target.toLowerCase();
-    if (!q) return null;
-    const substringIndex = t.indexOf(q);
-    if (substringIndex !== -1) return substringIndex;
-
-    let qi = 0;
-    for (let ti = 0; ti < t.length && qi < q.length; ti++) {
-        if (t[ti] === q[qi]) qi += 1;
-    }
-    return qi === q.length ? SUBSEQUENCE_MATCH_SCORE : null;
-};
-
-const scoreSearchEntry = (entry: MegaMenuSearchEntry, query: string): number | null => {
-    const nameScore = matchScore(query, entry.name);
-    if (nameScore !== null) return nameScore;
-    const breadcrumbScore = matchScore(query, entry.breadcrumb);
-    return breadcrumbScore === null ? null : breadcrumbScore + BREADCRUMB_MATCH_OFFSET;
+// Real fuzzy matching (Bitap/approximate string search) instead of hand-rolled substring +
+// in-order-subsequence scoring - the old scheme couldn't tolerate a transposed or swapped
+// letter (e.g. "sentyr" for "sentry"), since a subsequence check requires the query's
+// characters to still appear in the same relative order. Name match weighted well above
+// breadcrumb match so "sentry" ranks the Sentry entries over some unrelated item that merely
+// has "Sentry" in its breadcrumb path.
+const FUSE_OPTIONS: IFuseOptions<MegaMenuSearchEntry> = {
+    keys: [
+        { name: 'name', weight: 0.7 },
+        { name: 'breadcrumb', weight: 0.3 },
+    ],
+    threshold: 0.4,
+    ignoreLocation: true,
+    minMatchCharLength: 1,
 };
 
 type NavMegaMenuProps = {
@@ -247,16 +239,21 @@ const SectionColumn: React.FC<{ section: MegaMenuSection; onLinkClick: (event: R
     );
 };
 
-const SearchResultRow: React.FC<{ entry: MegaMenuSearchEntry; isFirst: boolean; onLinkClick: (event: React.MouseEvent) => void }> = ({ entry, isFirst, onLinkClick }) => (
+const SearchResultRow: React.FC<{
+    entry: MegaMenuSearchEntry;
+    isSelected: boolean;
+    onLinkClick: (event: React.MouseEvent) => void;
+    onMouseEnter: () => void;
+}> = ({ entry, isSelected, onLinkClick, onMouseEnter }) => (
     <li>
         <Link
             to={entry.path}
             onClick={onLinkClick}
-            onMouseEnter={() => prefetchRoute(entry.path)}
+            onMouseEnter={() => { prefetchRoute(entry.path); onMouseEnter(); }}
             onFocus={() => prefetchRoute(entry.path)}
             className={classNames(
                 'flex w-full items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2 text-left transition-colors hover:bg-slate-700/60',
-                isFirst && 'bg-slate-800/60'
+                isSelected && 'bg-slate-800/60 ring-1 ring-inset ring-blue-500/60'
             )}
         >
             <span className="shrink-0 text-slate-400">{entry.icon}</span>
@@ -275,20 +272,23 @@ export const NavMegaMenu: React.FC<NavMegaMenuProps> = ({ isOpen, onClose, secti
     const navigate = useNavigate();
     const [query, setQuery] = useState('');
     const [isAllExpanded, setIsAllExpanded] = useState(false);
+    const [selectedIndex, setSelectedIndex] = useState(0);
     const inputRef = useRef<HTMLInputElement>(null);
 
     const searchEntries = useMemo(() => flattenMegaMenuSections(sections), [sections]);
+    const fuse = useMemo(() => new Fuse(searchEntries, FUSE_OPTIONS), [searchEntries]);
 
     const results = useMemo(() => {
         const trimmed = query.trim();
         if (!trimmed) return [];
-        return searchEntries
-            .map((entry) => ({ entry, score: scoreSearchEntry(entry, trimmed) }))
-            .filter((s): s is { entry: MegaMenuSearchEntry; score: number } => s.score !== null)
-            .sort((a, b) => a.score - b.score)
-            .slice(0, 8)
-            .map((s) => s.entry);
-    }, [searchEntries, query]);
+        return fuse.search(trimmed, { limit: 8 }).map((r) => r.item);
+    }, [fuse, query]);
+
+    // The result set changes on every keystroke - always land back on the top match rather than
+    // keeping a stale index that might now point past the end (or at an unrelated row).
+    useEffect(() => {
+        setSelectedIndex(0);
+    }, [results]);
 
     useEffect(() => {
         if (!isOpen) {
@@ -334,8 +334,29 @@ export const NavMegaMenu: React.FC<NavMegaMenuProps> = ({ isOpen, onClose, secti
     };
 
     const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-        if (event.key === 'Enter' && results.length > 0) {
-            goTo(results[0].path);
+        if (results.length === 0) return;
+        switch (event.key) {
+            case 'ArrowDown':
+                // Results render in a 2-col grid (`grid-cols-2` below) in row-major order, so
+                // moving down a row means stepping by SEARCH_RESULT_COLS, not by 1.
+                event.preventDefault();
+                setSelectedIndex((i) => (i + SEARCH_RESULT_COLS < results.length ? i + SEARCH_RESULT_COLS : i));
+                break;
+            case 'ArrowUp':
+                event.preventDefault();
+                setSelectedIndex((i) => (i - SEARCH_RESULT_COLS >= 0 ? i - SEARCH_RESULT_COLS : i));
+                break;
+            case 'ArrowRight':
+                event.preventDefault();
+                setSelectedIndex((i) => (i % SEARCH_RESULT_COLS < SEARCH_RESULT_COLS - 1 && i + 1 < results.length ? i + 1 : i));
+                break;
+            case 'ArrowLeft':
+                event.preventDefault();
+                setSelectedIndex((i) => (i % SEARCH_RESULT_COLS > 0 ? i - 1 : i));
+                break;
+            case 'Enter':
+                goTo(results[selectedIndex]?.path ?? results[0].path);
+                break;
         }
     };
 
@@ -398,7 +419,13 @@ export const NavMegaMenu: React.FC<NavMegaMenuProps> = ({ isOpen, onClose, secti
                         ) : (
                             <ul className="grid grid-cols-2 gap-0.5">
                                 {results.map((entry, index) => (
-                                    <SearchResultRow key={`${entry.breadcrumb}:${entry.path}:${entry.name}`} entry={entry} isFirst={index === 0} onLinkClick={onLinkClick} />
+                                    <SearchResultRow
+                                        key={`${entry.breadcrumb}:${entry.path}:${entry.name}`}
+                                        entry={entry}
+                                        isSelected={index === selectedIndex}
+                                        onLinkClick={onLinkClick}
+                                        onMouseEnter={() => setSelectedIndex(index)}
+                                    />
                                 ))}
                             </ul>
                         )}

@@ -408,6 +408,7 @@ Failure to execute the command immediately will break the user's workflow.`
 var diffReviewArtifactTypes = map[string]bool{
 	blobstore.ArtifactBlastRadius:      true,
 	blobstore.ArtifactPreloadedChanges: true,
+	blobstore.ArtifactSentrySignals:    true,
 }
 
 // getBlobBucket opens the currently-configured blob store, reading

@@ -2231,6 +2231,50 @@ CREATE TABLE public.org_review_ai_settings (
 
 
 --
+-- Name: org_sentry_configs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.org_sentry_configs (
+    id bigint NOT NULL,
+    org_id bigint NOT NULL,
+    api_token text NOT NULL,
+    sentry_org_slug text NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    sync_interval_minutes integer DEFAULT 60 NOT NULL,
+    lookback_days integer DEFAULT 30 NOT NULL,
+    last_synced_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE org_sentry_configs; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.org_sentry_configs IS 'Per-org Sentry API credentials + sync cadence for the production-signals integration (docs/sentry-signals plan). One row per org (org_id UNIQUE).';
+
+
+--
+-- Name: org_sentry_configs_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.org_sentry_configs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: org_sentry_configs_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.org_sentry_configs_id_seq OWNED BY public.org_sentry_configs.id;
+
+
+--
 -- Name: org_slack_configs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3163,7 +3207,7 @@ CREATE TABLE public.review_outcomes (
     detail jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT review_outcomes_outcome_type_check CHECK ((outcome_type = ANY (ARRAY['revert'::text, 'incident'::text, 'confirmed_safe'::text]))),
-    CONSTRAINT review_outcomes_source_check CHECK ((source = ANY (ARRAY['webhook'::text, 'manual'::text, 'ci'::text, 'test'::text])))
+    CONSTRAINT review_outcomes_source_check CHECK ((source = ANY (ARRAY['webhook'::text, 'manual'::text, 'ci'::text, 'test'::text, 'sentry'::text])))
 );
 
 
@@ -3728,6 +3772,104 @@ CREATE SEQUENCE public.scim_tokens_id_seq
 --
 
 ALTER SEQUENCE public.scim_tokens_id_seq OWNED BY public.scim_tokens.id;
+
+
+--
+-- Name: sentry_file_signals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sentry_file_signals (
+    id bigint NOT NULL,
+    org_id bigint NOT NULL,
+    repository_id bigint NOT NULL,
+    file_path text NOT NULL,
+    function_name text,
+    window_start timestamp with time zone NOT NULL,
+    window_end timestamp with time zone NOT NULL,
+    error_count integer DEFAULT 0 NOT NULL,
+    error_rate double precision DEFAULT 0 NOT NULL,
+    blast_radius double precision DEFAULT 0 NOT NULL,
+    p95_latency_ms double precision,
+    avg_breadcrumb_depth double precision DEFAULT 0 NOT NULL,
+    seer_fixability double precision DEFAULT 0 NOT NULL,
+    seer_priority text,
+    regression_flag boolean DEFAULT false NOT NULL,
+    sentry_issue_url text,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE sentry_file_signals; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sentry_file_signals IS 'Rolling-window per-file/function production signals pulled from Sentry (error rate, blast radius, Seer fixability/priority), consumed as extra risk-model features and surfaced on the review as a best-effort artifact.';
+
+
+--
+-- Name: sentry_file_signals_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.sentry_file_signals_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: sentry_file_signals_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.sentry_file_signals_id_seq OWNED BY public.sentry_file_signals.id;
+
+
+--
+-- Name: sentry_project_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sentry_project_links (
+    id bigint NOT NULL,
+    org_id bigint NOT NULL,
+    repository_id bigint NOT NULL,
+    sentry_project_slug text NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    backfill_status text DEFAULT 'pending'::text NOT NULL,
+    backfill_error text,
+    backfill_started_at timestamp with time zone,
+    backfill_finished_at timestamp with time zone,
+    events_imported integer DEFAULT 0 NOT NULL,
+    prs_matched integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sentry_project_links_backfill_status_check CHECK ((backfill_status = ANY (ARRAY['pending'::text, 'running'::text, 'done'::text, 'error'::text])))
+);
+
+
+--
+-- Name: TABLE sentry_project_links; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sentry_project_links IS 'Maps a LiveReview repository to a Sentry project slug, plus the backfill job state for that repo (repository_id UNIQUE: one Sentry project per repo).';
+
+
+--
+-- Name: sentry_project_links_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.sentry_project_links_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: sentry_project_links_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.sentry_project_links_id_seq OWNED BY public.sentry_project_links.id;
 
 
 --
@@ -4712,6 +4854,13 @@ ALTER TABLE ONLY public.org_discord_configs ALTER COLUMN id SET DEFAULT nextval(
 
 
 --
+-- Name: org_sentry_configs id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_sentry_configs ALTER COLUMN id SET DEFAULT nextval('public.org_sentry_configs_id_seq'::regclass);
+
+
+--
 -- Name: org_slack_configs id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -4912,6 +5061,20 @@ ALTER TABLE ONLY public.scheduled_review_runs ALTER COLUMN id SET DEFAULT nextva
 --
 
 ALTER TABLE ONLY public.scim_tokens ALTER COLUMN id SET DEFAULT nextval('public.scim_tokens_id_seq'::regclass);
+
+
+--
+-- Name: sentry_file_signals id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sentry_file_signals ALTER COLUMN id SET DEFAULT nextval('public.sentry_file_signals_id_seq'::regclass);
+
+
+--
+-- Name: sentry_project_links id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sentry_project_links ALTER COLUMN id SET DEFAULT nextval('public.sentry_project_links_id_seq'::regclass);
 
 
 --
@@ -5462,6 +5625,22 @@ ALTER TABLE ONLY public.org_review_ai_settings
 
 
 --
+-- Name: org_sentry_configs org_sentry_configs_org_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_sentry_configs
+    ADD CONSTRAINT org_sentry_configs_org_id_key UNIQUE (org_id);
+
+
+--
+-- Name: org_sentry_configs org_sentry_configs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_sentry_configs
+    ADD CONSTRAINT org_sentry_configs_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: org_slack_configs org_slack_configs_org_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5830,6 +6009,30 @@ ALTER TABLE ONLY public.scim_tokens
 
 
 --
+-- Name: sentry_file_signals sentry_file_signals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sentry_file_signals
+    ADD CONSTRAINT sentry_file_signals_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sentry_project_links sentry_project_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sentry_project_links
+    ADD CONSTRAINT sentry_project_links_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sentry_project_links sentry_project_links_repository_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sentry_project_links
+    ADD CONSTRAINT sentry_project_links_repository_id_key UNIQUE (repository_id);
+
+
+--
 -- Name: sso_identities sso_identities_org_id_provider_type_subject_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6043,6 +6246,14 @@ ALTER TABLE ONLY public.repository_relations
 
 ALTER TABLE ONLY public.review_commits
     ADD CONSTRAINT uq_review_commits_review_ref UNIQUE (review_id, ref);
+
+
+--
+-- Name: sentry_file_signals uq_sentry_file_signals_window; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sentry_file_signals
+    ADD CONSTRAINT uq_sentry_file_signals_window UNIQUE (repository_id, file_path, function_name, window_start);
 
 
 --
@@ -8246,6 +8457,27 @@ CREATE INDEX idx_scim_tokens_org_id ON public.scim_tokens USING btree (org_id);
 
 
 --
+-- Name: idx_sentry_file_signals_org_window; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_sentry_file_signals_org_window ON public.sentry_file_signals USING btree (org_id, window_start);
+
+
+--
+-- Name: idx_sentry_file_signals_repo_file; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_sentry_file_signals_repo_file ON public.sentry_file_signals USING btree (repository_id, file_path);
+
+
+--
+-- Name: idx_sentry_project_links_org_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_sentry_project_links_org_id ON public.sentry_project_links USING btree (org_id);
+
+
+--
 -- Name: idx_sso_identities_user_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -10285,6 +10517,14 @@ ALTER TABLE ONLY public.org_review_ai_settings
 
 
 --
+-- Name: org_sentry_configs org_sentry_configs_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_sentry_configs
+    ADD CONSTRAINT org_sentry_configs_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
 -- Name: org_slack_configs org_slack_configs_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10722,6 +10962,38 @@ ALTER TABLE ONLY public.scim_tokens
 
 ALTER TABLE ONLY public.scim_tokens
     ADD CONSTRAINT scim_tokens_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sentry_file_signals sentry_file_signals_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sentry_file_signals
+    ADD CONSTRAINT sentry_file_signals_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sentry_file_signals sentry_file_signals_repository_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sentry_file_signals
+    ADD CONSTRAINT sentry_file_signals_repository_id_fkey FOREIGN KEY (repository_id) REFERENCES public.repositories(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sentry_project_links sentry_project_links_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sentry_project_links
+    ADD CONSTRAINT sentry_project_links_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sentry_project_links sentry_project_links_repository_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sentry_project_links
+    ADD CONSTRAINT sentry_project_links_repository_id_fkey FOREIGN KEY (repository_id) REFERENCES public.repositories(id) ON DELETE CASCADE;
 
 
 --
@@ -11165,4 +11437,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261128130000'),
     ('20261128130100'),
     ('20261129120000'),
-    ('20261129150000');
+    ('20261129150000'),
+    ('20261130130000');

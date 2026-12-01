@@ -73,6 +73,17 @@ func Prior() Weights {
 	w[17] = 0.18 // architecture_count
 	w[18] = 0.18 // developer_experience_count
 	w[19] = 0.18 // cost_count
+	// Sentry production-signals features (docs/sentry-signals plan),
+	// appended strictly after w[19] - never touching the 19 weights above.
+	// Deliberately conservative seeds: this is a brand-new, mostly-empty
+	// signal for most orgs (no Sentry integration configured yet), so each
+	// weight stays well below the established findings-based weights above
+	// until real labeled outcomes correct them via refit/online learning.
+	w[20] = 0.30 // sentry_error_density, log1p'd (reference ~15 errors across touched files)
+	w[21] = 0.20 // sentry_blast_radius, log1p'd (reference ~15 affected users)
+	w[22] = 0.40 // sentry_regression_flag (bounded 0/1 - a known post-release regression on a touched file is a meaningful signal)
+	w[23] = 0.20 // sentry_seer_fixability (already a bounded 0-1 Seer score, unchanged)
+	w[24] = 0.10 // sentry_breadcrumb_depth, log1p'd (reference ~20 breadcrumbs; weakest signal of the five, kept modest)
 	return w
 }
 

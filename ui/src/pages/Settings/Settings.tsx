@@ -293,17 +293,130 @@ const Settings = () => {
 
     // Tabs are defined below; we derive default tab after tabs array creation
 
-    // Available tabs based on permissions
-    const tabs = [
+    // Available tabs based on permissions. Each tab carries a `group` so the
+    // sidebar can render related settings together instead of in permission-
+    // check order, which was effectively random from a user's point of view.
+    // `subTabs` mirrors a tab's own internal ?section= sub-navigation (e.g.
+    // IntegrationsTab's Slack/Teams/Discord/Sentry tabs, StorageSettingsTab's
+    // Blob/Compaction/Archival/Cache/AI-perf tabs) so those are visible and
+    // directly linkable from the sidebar instead of hidden inside the page.
+    // Most tabs with internal sub-navigation use ?section=, but
+    // AutoApprovePolicyTab predates that convention and uses ?subtab=
+    // instead - subTabParam lets the sidebar build the right deep link
+    // for each without forcing a rename of its existing query param.
+    type SettingsTab = { id: string; name: string; icon: React.ReactNode; group: string; subTabs?: { id: string; label: string }[]; subTabParam?: string };
+    const tabs: SettingsTab[] = [
         // Self-service: every authenticated user can manage their own profile and password, regardless of org role
-        { id: 'account', name: 'Account', icon: <Icons.User /> },
+        { id: 'account', name: 'Account', icon: <Icons.User />, group: 'personal' },
         // Self-service: browser push notifications for the user's own reviews, regardless of org role
-        { id: 'notifications', name: 'Notifications', icon: <Icons.Bell /> },
+        { id: 'notifications', name: 'Notifications', icon: <Icons.Bell />, group: 'personal' },
+
+        // Auto Approve: risk-based approval policy (owner-managed)
+        ...(canManageCurrentOrg ? [{
+            id: 'auto-approve',
+            name: 'Auto Approve Policies',
+            group: 'review',
+            icon: (
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+            ),
+            // Mirrors AutoApprovePolicyTab.tsx's `subtabs`
+            subTabParam: 'subtab',
+            subTabs: [
+                { id: 'general', label: 'General' },
+                { id: 'risk-model', label: 'Risk Model' },
+                { id: 'static-rules', label: 'Static Rules' },
+                { id: 'eligibility', label: 'Eligibility' },
+                { id: 'feedback', label: 'Production Feedback' },
+            ],
+        }] : []),
+        // Learnings tab visible to all org members
+        ...((isSuperAdmin || currentOrg) ? [{ id: 'learnings', name: 'Learnings', icon: <Icons.List />, group: 'review' }] : []),
+        ...(canAccessPrompts ? [{ id: 'prompts', name: 'Prompts', icon: <Icons.AI />, group: 'review' }] : []),
+
+        // Integrations tab: visible in both modes; cloud mode shows an Enterprise "not available" notice instead of the connect options
+        ...((isSuperAdmin || currentOrg) ? [{
+            id: 'integrations',
+            name: 'Integrations',
+            group: 'integrations',
+            icon: (
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z" />
+                </svg>
+            ),
+            // Mirrors IntegrationsTab.tsx's INTEGRATION_TABS
+            subTabs: [
+                { id: 'slack', label: 'Slack' },
+                { id: 'teams', label: 'Microsoft Teams' },
+                { id: 'discord', label: 'Discord' },
+                { id: 'sentry', label: 'Sentry' },
+            ],
+        }] : []),
+        // MCP integration tab visible to all org members
+        ...((isSuperAdmin || currentOrg) ? [{
+            id: 'mcp',
+            name: 'MCP Integration',
+            group: 'integrations',
+            icon: (
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z" />
+                </svg>
+            )
+        }] : []),
+        // API Keys tab visible to all org members
+        ...((isSuperAdmin || currentOrg) ? [{
+            id: 'api-keys',
+            name: 'API Keys',
+            group: 'integrations',
+            icon: (
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+                </svg>
+            )
+        }] : []),
+
+        // User Management tab visible to all org members (read-only for non-owners)
+        ...((isSuperAdmin || currentOrg) ? [{
+            id: 'users',
+            name: 'User Management',
+            group: 'organization',
+            icon: (
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197m13.5-9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z" />
+                </svg>
+            )
+        }] : []),
+        // Plan and Usage tab visible only in cloud mode
+        ...(isCloudMode() && (isSuperAdmin || currentOrg) ? [{
+            id: 'subscriptions',
+            name: 'Plan & Usage',
+            group: 'organization',
+            icon: (
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
+                </svg>
+            )
+        }] : []),
+        // License tab: self-hosted only (super_admin or owner)
+        ...(!isCloudMode() && (isSuperAdmin || currentOrg?.role === 'owner') ? [{ id: 'license', name: 'License', group: 'organization', icon: (
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 7a4 4 0 10-4 4v1a1 1 0 001 1h1v1a1 1 0 001 1h1l3 3 3-3-3-3v-2a4 4 0 00-4-4z" />
+            </svg>
+        ) }] : []),
+        // SSO tab: self-hosted enterprise only (super_admin or owner) - same gating as License
+        ...(!isCloudMode() && (isSuperAdmin || currentOrg?.role === 'owner') ? [{ id: 'sso', name: 'SSO', group: 'organization', icon: (
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+            </svg>
+        ) }] : []),
+
         // Instance-wide config: self-hosted owners may manage it, but in cloud it's shared across every tenant, so it stays super-admin-only there
-        ...(canManageInstanceConfig ? [{ id: 'instance', name: 'Instance', icon: <Icons.Settings /> }] : []),
+        ...(canManageInstanceConfig ? [{ id: 'instance', name: 'Instance', icon: <Icons.Settings />, group: 'instance' }] : []),
         ...(canManageCurrentOrg && !isCloudMode() ? [{
             id: 'smtp',
             name: 'SMTP',
+            group: 'instance',
             icon: (
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
@@ -314,98 +427,111 @@ const Settings = () => {
         ...(canManageInstanceConfig ? [{
             id: 'storage',
             name: 'Storage',
+            group: 'instance',
             icon: (
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0H4m8-9v9" />
                 </svg>
-            )
+            ),
+            // Mirrors StorageSettingsTab.tsx's `sections` (Blob Storage is always
+            // available; the rest are gated the same canManageInstanceConfig way
+            // the parent "storage" tab already is, so no extra gating needed here)
+            subTabs: [
+                { id: 'blob', label: 'Blob Storage' },
+                { id: 'log-compaction', label: 'Log Compaction' },
+                { id: 'archival', label: 'Raw Diff Archival' },
+                { id: 'repo-cache', label: 'Repo Cache' },
+                { id: 'ai-review-performance', label: 'AI Review Performance' },
+            ],
         }] : []),
         // The LiveReview-managed model (provider/model/key) is shared by every Cloud org, so super admins only
-        ...(isSuperAdmin && isCloudMode() ? [{ id: 'managed-ai', name: 'Managed AI', icon: <Icons.AI /> }] : []),
+        ...(isSuperAdmin && isCloudMode() ? [{ id: 'managed-ai', name: 'Managed AI', icon: <Icons.AI />, group: 'instance' }] : []),
         ...(canManageCurrentOrg ? [{
             id: 'deployment',
-            name: 'Deployment', 
+            name: 'Deployment',
+            group: 'instance',
             icon: (
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" />
                 </svg>
             )
         }] : []),
-        // License tab: self-hosted only (super_admin or owner)
-        ...(!isCloudMode() && (isSuperAdmin || currentOrg?.role === 'owner') ? [{ id: 'license', name: 'License', icon: (
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 7a4 4 0 10-4 4v1a1 1 0 001 1h1v1a1 1 0 001 1h1l3 3 3-3-3-3v-2a4 4 0 00-4-4z" />
-            </svg>
-        ) }] : []),
-        // SSO tab: self-hosted enterprise only (super_admin or owner) - same gating as License
-        ...(!isCloudMode() && (isSuperAdmin || currentOrg?.role === 'owner') ? [{ id: 'sso', name: 'SSO', icon: (
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-            </svg>
-        ) }] : []),
-        ...(canAccessPrompts ? [{ id: 'prompts', name: 'Prompts', icon: <Icons.AI /> }] : []),
-        // Auto Approve: risk-based approval policy (owner-managed)
-        ...(canManageCurrentOrg ? [{ id: 'auto-approve', name: 'Auto Approve Policies', icon: (
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-        ) }] : []),
-        // Learnings tab visible to all org members
-        ...((isSuperAdmin || currentOrg) ? [{ id: 'learnings', name: 'Learnings', icon: <Icons.List /> }] : []),
-        // API Keys tab visible to all org members
-        ...((isSuperAdmin || currentOrg) ? [{ 
-            id: 'api-keys', 
-            name: 'API Keys', 
-            icon: (
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
-                </svg>
-            )
-        }] : []),
-        // MCP integration tab visible to all org members
-        ...((isSuperAdmin || currentOrg) ? [{
-            id: 'mcp',
-            name: 'MCP Integration',
-            icon: (
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z" />
-                </svg>
-            )
-        }] : []),
-        // User Management tab visible to all org members (read-only for non-owners)
-        ...((isSuperAdmin || currentOrg) ? [{ 
-            id: 'users', 
-            name: 'User Management', 
-            icon: (
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197m13.5-9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z" />
-                </svg>
-            )
-        }] : []),
-        // Integrations tab: visible in both modes; cloud mode shows an Enterprise "not available" notice instead of the connect options
-        ...((isSuperAdmin || currentOrg) ? [{
-            id: 'integrations', 
-            name: 'Integrations', 
-            icon: (
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z" />
-                </svg>
-            )
-        }] : []),
-        // Plan and Usage tab visible only in cloud mode
-        ...(isCloudMode() && (isSuperAdmin || currentOrg) ? [{ 
-            id: 'subscriptions', 
-            name: 'Plan & Usage', 
-            icon: (
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
-                </svg>
-            )
-        }] : []),
+    ];
+
+    // Group metadata (order + label) for the collapsible sidebar sections.
+    const GROUPS: { id: string; label: string }[] = [
+        { id: 'personal', label: 'Personal' },
+        { id: 'review', label: 'Review & AI' },
+        { id: 'integrations', label: 'Integrations & API' },
+        { id: 'organization', label: 'Organization' },
+        { id: 'instance', label: 'Instance (Admin)' },
     ];
 
     const tabIds = tabs.map(t => t.id);
     const firstTab = tabIds[0];
+
+    // Collapsed/expanded state per sidebar group, persisted so a user's
+    // preference survives navigating away and coming back. A group is
+    // auto-expanded the first time it contains the active tab even if the
+    // user previously collapsed it, so navigating to a tab never hides it.
+    const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => {
+        try {
+            const raw = localStorage.getItem('settingsSidebarCollapsedGroups');
+            return raw ? JSON.parse(raw) : {};
+        } catch {
+            return {};
+        }
+    });
+
+    const toggleGroup = (groupId: string) => {
+        setCollapsedGroups((prev) => {
+            const next = { ...prev, [groupId]: !prev[groupId] };
+            try {
+                localStorage.setItem('settingsSidebarCollapsedGroups', JSON.stringify(next));
+            } catch {
+                // best-effort persistence only
+            }
+            return next;
+        });
+    };
+
+    // Collapsed/expanded state for a tab's own internal sub-tabs (see
+    // `subTabs` above), independent of and nested one level deeper than the
+    // group collapse state.
+    const [collapsedSubTabs, setCollapsedSubTabs] = useState<Record<string, boolean>>(() => {
+        try {
+            const raw = localStorage.getItem('settingsSidebarCollapsedSubTabs');
+            return raw ? JSON.parse(raw) : {};
+        } catch {
+            return {};
+        }
+    });
+
+    const toggleSubTabs = (tabId: string) => {
+        setCollapsedSubTabs((prev) => {
+            // Defaults to collapsed (true) when absent, so toggling must invert
+            // that effective state, not the raw (possibly-undefined) stored value.
+            const currentlyCollapsed = prev[tabId] !== false;
+            const next = { ...prev, [tabId]: !currentlyCollapsed };
+            try {
+                localStorage.setItem('settingsSidebarCollapsedSubTabs', JSON.stringify(next));
+            } catch {
+                // best-effort persistence only
+            }
+            return next;
+        });
+    };
+
+    const searchParams = new URLSearchParams(location.search);
+
+    // Switching tabs/sub-tabs swaps in an entirely different panel, but the
+    // scroll position from the previous (possibly long) panel stays put -
+    // which reads as "nothing happened" when the new panel is short and the
+    // viewport is left showing blank space below it. Reset to the top of the
+    // content on every tab/sub-tab change.
+    useEffect(() => {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    }, [activeTab, location.search]);
 
     // Ensure a valid default tab if hash missing or removed (but not for subscription sub-routes)
     useEffect(() => {
@@ -630,19 +756,82 @@ const Settings = () => {
             <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
                 <div className="md:col-span-1">
                     <Card>
-                        <div className="space-y-2">
-                            {tabs.map((tab) => (
-                                <Button 
-                                    key={tab.id}
-                                    variant={activeTab === tab.id ? "primary" : "ghost"} 
-                                    fullWidth 
-                                    className="!justify-start"
-                                    icon={tab.icon}
-                                    onClick={() => navigate(`/settings#${tab.id}`)}
-                                >
-                                    {tab.name}
-                                </Button>
-                            ))}
+                        <div className="space-y-4">
+                            {GROUPS.map((group) => {
+                                const groupTabs = tabs.filter((tab) => tab.group === group.id);
+                                if (groupTabs.length === 0) return null;
+                                const isCollapsed = !!collapsedGroups[group.id];
+                                return (
+                                    <div key={group.id}>
+                                        <button
+                                            type="button"
+                                            onClick={() => toggleGroup(group.id)}
+                                            className="flex w-full items-center justify-between px-2 py-1 text-xs font-semibold uppercase tracking-wide text-slate-400 hover:text-slate-200"
+                                        >
+                                            <span>{group.label}</span>
+                                            {isCollapsed ? <Icons.ChevronRight /> : <Icons.ChevronDown />}
+                                        </button>
+                                        {!isCollapsed && (
+                                            <div className="mt-1 space-y-1">
+                                                {groupTabs.map((tab) => {
+                                                    const hasSubTabs = !!tab.subTabs?.length;
+                                                    const isActiveParent = activeTab === tab.id;
+                                                    // Collapsed by default; only an explicit expand (false) or the
+                                                    // tab itself being active keeps the sub-list open.
+                                                    const subTabsCollapsed = hasSubTabs && !isActiveParent && collapsedSubTabs[tab.id] !== false;
+                                                    const paramName = tab.subTabParam || 'section';
+                                                    const effectiveSection = searchParams.get(paramName) || tab.subTabs?.[0]?.id;
+                                                    return (
+                                                        <div key={tab.id}>
+                                                            <div className="flex items-center gap-1">
+                                                                <div className="flex-1 min-w-0">
+                                                                    <Button
+                                                                        variant={isActiveParent ? "primary" : "ghost"}
+                                                                        fullWidth
+                                                                        className="!justify-start"
+                                                                        icon={tab.icon}
+                                                                        onClick={() => navigate(`/settings#${tab.id}`)}
+                                                                    >
+                                                                        {tab.name}
+                                                                    </Button>
+                                                                </div>
+                                                                {hasSubTabs && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => toggleSubTabs(tab.id)}
+                                                                        className="shrink-0 p-1 text-slate-400 hover:text-slate-200"
+                                                                        aria-label={subTabsCollapsed ? `Expand ${tab.name}` : `Collapse ${tab.name}`}
+                                                                    >
+                                                                        {subTabsCollapsed ? <Icons.ChevronRight /> : <Icons.ChevronDown />}
+                                                                    </button>
+                                                                )}
+                                                            </div>
+                                                            {hasSubTabs && !subTabsCollapsed && (
+                                                                <div className="ml-6 mt-1 space-y-0.5 border-l border-slate-700 pl-2">
+                                                                    {tab.subTabs!.map((sub) => (
+                                                                        <button
+                                                                            key={sub.id}
+                                                                            type="button"
+                                                                            onClick={() => navigate(`/settings?${paramName}=${sub.id}#${tab.id}`)}
+                                                                            className={`block w-full truncate text-left px-2 py-1 rounded text-sm ${
+                                                                                isActiveParent && effectiveSection === sub.id
+                                                                                    ? 'text-blue-400 font-medium'
+                                                                                    : 'text-slate-400 hover:text-slate-200'
+                                                                            }`}
+                                                                        >
+                                                                            {sub.label}
+                                                                        </button>
+                                                                    ))}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })}
                         </div>
                     </Card>
                 </div>

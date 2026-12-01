@@ -50,6 +50,7 @@ const (
 const (
 	ArtifactPreloadedChanges = "preloaded_changes"
 	ArtifactBlastRadius      = "blast-radius"
+	ArtifactSentrySignals    = "sentry-signals"
 )
 
 // DefaultLocalDir is used when Backend is filesystem and LocalDir is unset.
@@ -299,4 +300,3 @@ func ReadArtifact(ctx context.Context, db *sql.DB, orgID, reviewID int64, artifa
 
 	return ReadArtifactWithBucket(ctx, bucket, orgID, reviewID, artifactType)
 }
-

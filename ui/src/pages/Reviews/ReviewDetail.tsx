@@ -3,6 +3,8 @@ import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { LuExternalLink, LuGitBranch } from 'react-icons/lu';
 import ProviderIcon from '../../components/ProviderIcon';
 import { riskAssessment, RiskAssessmentDetails, RiskScore } from '../../components/reviews/RiskAssessment';
+import { ProductionSignals } from '../../components/reviews/ProductionSignals';
+import apiClient from '../../api/apiClient';
 import { reviewStatusBadge } from '../../utils/reviewDisplay';
 import { Button, Icons, Tabs, Tooltip } from '../../components/UIPrimitives';
 import { ReviewEventsPage, DiffViewerPanel, PushNotificationBanner } from '../../components/reviews';
@@ -77,6 +79,7 @@ const ReviewDetail: React.FC = () => {
     const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     useEffect(() => () => clearTimeout(hoverTimerRef.current), []);
     const [commitsLoaded, setCommitsLoaded] = useState(false);
+    const [sentrySignalsCount, setSentrySignalsCount] = useState<number | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [pollingEnabled, setPollingEnabled] = useState(true);
@@ -429,7 +432,31 @@ const ReviewDetail: React.FC = () => {
             }
         };
     }, [id, pollingEnabled, accountingRouteUnavailable, review?.status, accounting, fetchAccountingDetails]);
-    
+
+    // Drives the always-visible "Production signals" header badge - a
+    // separate, tiny fetch from the detail panel inside the collapsible
+    // "More" section, so a Sentry match is visible without expanding
+    // anything (see PRODUCT-FEEDBACK: the detail panel alone was too easy
+    // to miss on this exact page).
+    useEffect(() => {
+        let cancelled = false;
+        if (!reviewId) {
+            setSentrySignalsCount(null);
+            return;
+        }
+        apiClient
+            .get<{ matches?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/sentry-signals`)
+            .then((artifact) => {
+                if (!cancelled) setSentrySignalsCount(artifact?.matches?.length || 0);
+            })
+            .catch(() => {
+                if (!cancelled) setSentrySignalsCount(0);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [reviewId]);
+
     if (loading) {
         return (
             <div className="container mx-auto px-4 py-8">
@@ -638,6 +665,13 @@ const ReviewDetail: React.FC = () => {
                     {elapsed && <HeaderStat label="Elapsed" value={elapsed} />}
                     <HeaderStat label="Events" value={eventCount !== undefined && eventCount > 0 ? String(eventCount) : String(Object.values(summary?.eventCounts || {}).reduce((a: number, b: number) => a + b, 0))} />
                     <HeaderStat label="Risk assessment" value={risk.value} className={risk.tone} />
+                    {!!sentrySignalsCount && (
+                        <HeaderStat
+                            label="Production signals"
+                            value={`${sentrySignalsCount} file${sentrySignalsCount === 1 ? '' : 's'} w/ Sentry errors`}
+                            className="!text-orange-400"
+                        />
+                    )}
                     {commentCount !== undefined && <HeaderStat label="Comments" value={String(commentCount)} />}
                     {review.metadata?.pr_link_policy && (
                         <HeaderStat
@@ -764,6 +798,10 @@ const ReviewDetail: React.FC = () => {
                             <div className="text-xs">
                                 <RiskAssessmentDetails risk={risk} connectorId={review.connectorId} />
                             </div>
+                        </div>
+
+                        <div className="text-xs">
+                            <ProductionSignals reviewId={reviewId} />
                         </div>
                     </div>
                 )}

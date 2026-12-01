@@ -215,6 +215,7 @@ export const buildMegaMenuSections = (): MegaMenuSection[] => [
             link('Custom Reports', React.createElement(Icons.Dashboard), '/reports?mode=custom'),
             link('Auto Approve', React.createElement(Icons.List), '/reports/auto-approve'),
             link('Audit Log', React.createElement(Icons.List), '/reports/audit', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
+            link('Sentry Signals', React.createElement(Icons.Sentry), '/reports/sentry-signals', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
         ],
     },
     {
@@ -244,9 +245,10 @@ export const buildMegaMenuSections = (): MegaMenuSection[] => [
                 link('Connect MCP', React.createElement(Icons.AI), '/settings#mcp', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
             ], React.createElement(Icons.Add)),
             group('Connect Integrations', [
-                link('Slack', React.createElement(Icons.Slack), '/settings#integrations', (ctx) => ctx.isSuperAdmin || ctx.hasOrg, true),
-                link('Microsoft Teams', React.createElement(Icons.Teams), '/settings#integrations', (ctx) => ctx.isSuperAdmin || ctx.hasOrg, true),
-                link('Discord', React.createElement(Icons.Discord), '/settings#integrations', (ctx) => ctx.isSuperAdmin || ctx.hasOrg, true),
+                link('Slack', React.createElement(Icons.Slack), '/settings?section=slack#integrations', (ctx) => ctx.isSuperAdmin || ctx.hasOrg, true),
+                link('Microsoft Teams', React.createElement(Icons.Teams), '/settings?section=teams#integrations', (ctx) => ctx.isSuperAdmin || ctx.hasOrg, true),
+                link('Discord', React.createElement(Icons.Discord), '/settings?section=discord#integrations', (ctx) => ctx.isSuperAdmin || ctx.hasOrg, true),
+                link('Sentry', React.createElement(Icons.Sentry), '/settings?section=sentry#integrations', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
                 link('SMTP', React.createElement(Icons.Email), '/settings#smtp', (ctx) => (ctx.isSuperAdmin || ctx.orgRole === 'owner') && !isCloudMode()),
             ], React.createElement(Icons.Grid)),
             group('Manage Billing', [

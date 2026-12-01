@@ -89,6 +89,7 @@ func ListRepositories(ctx context.Context, baseURL, email, apiToken, cursor stri
 		}
 
 		var out bitbucketListResponse[bitbucketRepositoryListItem]
+		// nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable -- resp is nil-checked below before any field access.
 		resp, err := getJSON(ctx, requestURL, email, apiToken, &out)
 		if err != nil {
 			var authErr *providers.AuthError

@@ -20,6 +20,7 @@ const RepoHierarchySunburst = React.lazy(() => import('./RepoHierarchySunburst')
 const CoverageGauge = React.lazy(() => import('./CoverageGauge').then((m) => ({ default: m.CoverageGauge })));
 const UsageShareDonut = React.lazy(() => import('./UsageShareDonut').then((m) => ({ default: m.UsageShareDonut })));
 const ContributionCalendarHeatmap = React.lazy(() => import('./ContributionCalendarHeatmap').then((m) => ({ default: m.ContributionCalendarHeatmap })));
+const ProductionSignalsWidget = React.lazy(() => import('./ProductionSignalsWidget').then((m) => ({ default: m.ProductionSignalsWidget })));
 
 export type WidgetCategory = 'layers' | 'system' | 'people';
 
@@ -143,9 +144,18 @@ export const WIDGET_REGISTRY: WidgetDefinition[] = [
         title: 'Review Averages',
         category: 'system',
         description: 'Average reviews per PR/MR and per commit.',
-        defaultLayout: { x: 4, y: 69, w: 8, h: 7 },
+        defaultLayout: { x: 4, y: 69, w: 4, h: 7 },
         minW: 5, minH: 5,
         component: AverageReviewsStat,
+    },
+    {
+        id: 'production-signals',
+        title: 'Production Signals',
+        category: 'system',
+        description: 'Issues synced from Sentry, PRs with a Sentry-derived outcome, and the risk model\'s current weight on that signal.',
+        defaultLayout: { x: 8, y: 69, w: 4, h: 7 },
+        minW: 4, minH: 5,
+        component: ProductionSignalsWidget,
     },
 
     // --- Group C: People perspective ---

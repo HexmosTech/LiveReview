@@ -228,6 +228,7 @@ func (h *appSumoHandlers) OAuthCallback(c echo.Context) error {
 	}
 	rec.Result = "token_issued"
 	h.svc.RecordDelivery(rec)
+	// nosemgrep: go.lang.security.audit.net.cookie-missing-secure.cookie-missing-secure -- Secure is set whenever the request is HTTPS (plain HTTP only happens in local development)
 	c.SetCookie(&http.Cookie{
 		Name: appSumoRedeemCookie, Value: appsumosvc.TokenHash(res.Token), Path: appSumoRedeemCookiePath,
 		MaxAge: int(appsumosvc.RedemptionTTL.Seconds()), HttpOnly: true, Secure: c.Scheme() == "https", SameSite: http.SameSiteLaxMode,

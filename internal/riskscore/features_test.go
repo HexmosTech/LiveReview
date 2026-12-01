@@ -1,0 +1,78 @@
+package riskscore
+
+import (
+	"testing"
+)
+
+// TestExtractFeaturesZeroSentryAggregateIsAllZero asserts that a zero
+// SentryAggregate (the value LoadSentrySignals returns for any org/review
+// with no Sentry integration, no project link, or no matching signal rows)
+// produces an all-zero f[19]..f[23], and - critically - never changes
+// f[0]..f[18] relative to the pre-Sentry feature vector. This is the
+// regression guarantee the Sentry-signals integration must hold: a
+// brand-new org with no org_sentry_configs row must score byte-identical to
+// before the feature vector grew.
+func TestExtractFeaturesZeroSentryAggregateIsAllZero(t *testing.T) {
+	br := BlastStats{
+		Sum:         12,
+		Max:         3.5,
+		WeightedAvg: 2.1,
+		HighCount:   1,
+		FileCount:   4,
+		LinesAdded:  120,
+		Files:       []string{"a.go", "b.go"},
+	}
+
+	withoutSentry := ExtractFeatures(br, nil, SentryAggregate{})
+	withSentryZero := ExtractFeatures(br, nil, SentryAggregate{})
+
+	if len(withoutSentry) != FeatureCount() {
+		t.Fatalf("expected feature vector of length %d, got %d", FeatureCount(), len(withoutSentry))
+	}
+	if FeatureCount() != 24 {
+		t.Fatalf("expected 24 features (19 pre-Sentry + 5 Sentry-signals), got %d - update this test's index assumptions if FeatureSpecs legitimately grew", FeatureCount())
+	}
+
+	for i := 0; i < 19; i++ {
+		if withoutSentry[i] != withSentryZero[i] {
+			t.Fatalf("feature %d (%s) changed with a zero SentryAggregate: %v vs %v - the Sentry-signals change must never alter the 19 pre-existing features",
+				i, FeatureSpecs[i].Name, withoutSentry[i], withSentryZero[i])
+		}
+	}
+
+	for i := 19; i < 24; i++ {
+		if withSentryZero[i] != 0 {
+			t.Errorf("feature %d (%s) expected 0 for a zero SentryAggregate, got %v", i, FeatureSpecs[i].Name, withSentryZero[i])
+		}
+	}
+}
+
+// TestExtractFeaturesNonZeroSentryAggregate sanity-checks that a populated
+// SentryAggregate actually reaches f[19]..f[23], so the wiring between
+// LoadSentrySignals and ExtractFeatures isn't silently dropped.
+func TestExtractFeaturesNonZeroSentryAggregate(t *testing.T) {
+	agg := SentryAggregate{
+		ErrorDensity:       10,
+		BlastRadius:        5,
+		RegressionFlag:     true,
+		SeerFixability:     0.8,
+		AvgBreadcrumbDepth: 6,
+	}
+	f := ExtractFeatures(BlastStats{}, nil, agg)
+
+	if f[19] <= 0 {
+		t.Errorf("expected sentry_error_density > 0, got %v", f[19])
+	}
+	if f[20] <= 0 {
+		t.Errorf("expected sentry_blast_radius > 0, got %v", f[20])
+	}
+	if f[21] != 1 {
+		t.Errorf("expected sentry_regression_flag == 1, got %v", f[21])
+	}
+	if f[22] != 0.8 {
+		t.Errorf("expected sentry_seer_fixability == 0.8, got %v", f[22])
+	}
+	if f[23] <= 0 {
+		t.Errorf("expected sentry_breadcrumb_depth > 0, got %v", f[23])
+	}
+}

@@ -350,14 +350,53 @@ const renderLinkedRepoText = (text: string, impacts?: BlastRadiusCrossRepoImpact
   });
 };
 
+// A signal's Detail string may carry a bare trailing URL (e.g. the Sentry
+// integration's issue link, produced by sentryDetail server-side) rather
+// than prose that happens to contain one. Render that as a short clickable
+// link instead of dumping the raw URL inline, same spirit as
+// renderLinkedRepoText turning a plain repo name into a navigable link.
+const URL_SPLIT = /(https?:\/\/\S+)/g;
+
+const linkLabelFor = (url: string): string => {
+  try {
+    const host = new URL(url).hostname;
+    if (host.endsWith('sentry.io')) return 'View in Sentry';
+    return 'Open link';
+  } catch {
+    return 'Open link';
+  }
+};
+
+const renderLinkedText = (text: string, impacts?: BlastRadiusCrossRepoImpact[]): React.ReactNode => {
+  const segments = text.split(URL_SPLIT);
+  return segments.map((seg, idx) => {
+    if (idx % 2 === 1) {
+      return (
+        <a
+          key={idx}
+          href={seg}
+          target="_blank"
+          rel="noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          className="ml-1 inline-flex items-center gap-0.5 whitespace-nowrap text-blue-300 underline decoration-blue-400/70 decoration-1 underline-offset-2 hover:text-blue-200"
+        >
+          {linkLabelFor(seg)}
+          <LuArrowUpRight className="h-3 w-3 shrink-0" />
+        </a>
+      );
+    }
+    return <React.Fragment key={idx}>{renderLinkedRepoText(seg, impacts)}</React.Fragment>;
+  });
+};
+
 const SignalDetailText: React.FC<{ detail: string; impacts?: BlastRadiusCrossRepoImpact[] }> = ({ detail, impacts }) => {
   const [showAll, setShowAll] = useState(false);
   const parts = detail.split(', ');
-  if (parts.length <= DETAIL_LIST_PREVIEW) return <>{renderLinkedRepoText(detail, impacts)}</>;
+  if (parts.length <= DETAIL_LIST_PREVIEW) return <>{renderLinkedText(detail, impacts)}</>;
   if (showAll) {
     return (
       <>
-        {renderLinkedRepoText(detail, impacts)}{' '}
+        {renderLinkedText(detail, impacts)}{' '}
         <button type="button" className="text-slate-400 underline decoration-dotted hover:text-slate-200" onClick={(e) => { e.stopPropagation(); setShowAll(false); }}>
           show less
         </button>
@@ -367,7 +406,7 @@ const SignalDetailText: React.FC<{ detail: string; impacts?: BlastRadiusCrossRep
   const hidden = parts.length - DETAIL_LIST_PREVIEW;
   return (
     <>
-      {renderLinkedRepoText(parts.slice(0, DETAIL_LIST_PREVIEW).join(', '), impacts)}{' '}
+      {renderLinkedText(parts.slice(0, DETAIL_LIST_PREVIEW).join(', '), impacts)}{' '}
       <button type="button" className="text-slate-400 underline decoration-dotted hover:text-slate-200" onClick={(e) => { e.stopPropagation(); setShowAll(true); }}>
         +{hidden} more
       </button>

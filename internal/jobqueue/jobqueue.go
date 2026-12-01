@@ -2457,6 +2457,8 @@ func NewJobQueue(databaseURL string, db *sql.DB) (*JobQueue, error) {
 	river.AddWorker(workers, blastRadiusWorker)
 	river.AddWorker(workers, &CrossRepoLinkWorker{db: db})
 	river.AddWorker(workers, &RiskModelRefitWorker{db: db})
+	river.AddWorker(workers, &SentrySyncDispatchWorker{db: db})
+	river.AddWorker(workers, &SentryBackfillWorker{db: db})
 	ssoJWTSecret := os.Getenv("JWT_SECRET")
 	if ssoJWTSecret == "" {
 		log.Printf("WARNING: JWT_SECRET not set - SSO reconciliation sweep will be a no-op for every org")
@@ -2580,6 +2582,19 @@ func NewJobQueue(databaseURL string, db *sql.DB) (*JobQueue, error) {
 					return RiskModelRefitJobArgs{}, &river.InsertOpts{Queue: "repo_sync", MaxAttempts: 3}
 				},
 				&river.PeriodicJobOpts{ID: "risk_model_refit", RunOnStart: false},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(5*time.Minute),
+				func() (river.JobArgs, *river.InsertOpts) {
+					return SentrySyncDispatchJobArgs{}, &river.InsertOpts{
+						Queue:       "repo_sync",
+						MaxAttempts: 3,
+						UniqueOpts: river.UniqueOpts{
+							ByPeriod: 4 * time.Minute,
+						},
+					}
+				},
+				&river.PeriodicJobOpts{ID: "sentry_sync_dispatch", RunOnStart: false},
 			),
 			river.NewPeriodicJob(
 				river.PeriodicInterval(15*time.Minute),

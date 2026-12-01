@@ -1586,6 +1586,20 @@ func (s *Server) setupRoutes() {
 		orgGroup.DELETE("/slack-config", slackConfigHandler.DeleteSlackConfig)
 	}
 
+	// Sentry production-signals integration within org context.
+	{
+		sentryConfigHandler := NewSentryConfigHandler(s.db, s.jobQueue)
+		orgGroup.GET("/sentry-config", sentryConfigHandler.GetSentryConfig)
+		orgGroup.PUT("/sentry-config", sentryConfigHandler.PutSentryConfig)
+		orgGroup.POST("/sentry-config/test", sentryConfigHandler.TestSentryConnection)
+		orgGroup.DELETE("/sentry-config", sentryConfigHandler.DeleteSentryConfig)
+		orgGroup.PUT("/sentry-config/project-links/:repository_id", sentryConfigHandler.PutProjectLink)
+		orgGroup.DELETE("/sentry-config/project-links/:repository_id", sentryConfigHandler.DeleteProjectLink)
+		orgGroup.POST("/sentry-config/project-links/:repository_id/backfill", sentryConfigHandler.TriggerBackfill)
+		orgGroup.GET("/sentry-config/project-links/:repository_id/signals", sentryConfigHandler.ListSignals)
+		orgGroup.GET("/sentry-signals/report", sentryConfigHandler.GetSentrySignalsReport)
+	}
+
 	// Teams bot configuration within org context (self-hosted only)
 	if !s.deploymentConfig.IsCloud {
 		teamsConfigHandler := NewTeamsConfigHandler(s.db, s.syncTeamsBotForOrg, s.removeTeamsBotForOrg)
