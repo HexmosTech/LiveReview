@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/livereview/internal/riskscore"
@@ -178,16 +179,31 @@ func pullAndUpsert(ctx context.Context, db *sql.DB, client *sentryclient.Client,
 		}
 		for _, issue := range issues {
 			file, function := sentryclient.CulpritFileFunction(issue.Culprit)
-			if file == "" {
-				continue
+			// Go's SDK-derived culprit is "package in function" with no
+			// directory or extension - for the common single-package-main
+			// layout that bare package name ("main") IS the file's base name
+			// ("main.go"). An instrumented "file" tag below is always
+			// preferred when present; this is just the best guess otherwise.
+			if issue.Platform == "go" && file != "" && !strings.Contains(file, "/") && !strings.Contains(file, ".") {
+				file += ".go"
 			}
+
 			avgBreadcrumbDepth := 0.0
 			if events, evErr := client.GetIssueEvents(ctx, issue.ID); evErr == nil && len(events) > 0 {
 				total := 0
 				for _, ev := range events {
 					total += len(ev.Breadcrumbs.Values)
+					// Go's SDK-derived culprit is a bare package.function with
+					// no directory info; prefer an instrumented "file" tag
+					// (a real repo-relative path) when the app sets one.
+					if tagFile := ev.Tag("file"); tagFile != "" {
+						file = tagFile
+					}
 				}
 				avgBreadcrumbDepth = float64(total) / float64(len(events))
+			}
+			if file == "" {
+				continue
 			}
 
 			hours := windowEnd.Sub(windowStart).Hours()

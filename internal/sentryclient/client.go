@@ -54,6 +54,7 @@ type Project struct {
 type Issue struct {
 	ID             string    `json:"id"`
 	Culprit        string    `json:"culprit"`
+	Platform       string    `json:"platform"`
 	Count          int64     `json:"count,string"`
 	UserCount      int       `json:"userCount"`
 	Permalink      string    `json:"permalink"`
@@ -82,6 +83,25 @@ type Event struct {
 	Breadcrumbs struct {
 		Values []Breadcrumb `json:"values"`
 	} `json:"breadcrumbs"`
+	Tags []struct {
+		Key   string `json:"key"`
+		Value string `json:"value"`
+	} `json:"tags"`
+}
+
+// Tag returns the value of this event's tag named key, or "" when absent.
+// Go's Sentry SDK derives "culprit" from the stack frame that raised the
+// error, which for Go is a bare package.function (e.g. "main.pushOne") with
+// no directory info - it never reflects a real repo-relative file path.
+// Instrumented call sites can set a "file" tag with the actual source path;
+// this is how callers recover it when present.
+func (e Event) Tag(key string) string {
+	for _, t := range e.Tags {
+		if t.Key == key {
+			return t.Value
+		}
+	}
+	return ""
 }
 
 // apiError is returned for any non-2xx Sentry response.

@@ -6,13 +6,14 @@ import apiClient from '../../api/apiClient';
 // listing; this is a point-in-time snapshot attached to one review/PR).
 interface ProductionSignalFile {
   file_path: string;
+  function_name?: string;
   error_count: number;
   blast_radius: number;
   sentry_issue_url?: string;
 }
 
 interface SentrySignalsArtifact {
-  files: ProductionSignalFile[];
+  matches: ProductionSignalFile[];
 }
 
 // Renders a compact "files with known production errors" panel for a review, next to
@@ -38,11 +39,11 @@ export const ProductionSignals: React.FC<{ reviewId: number }> = ({ reviewId }) 
     };
   }, [reviewId]);
 
-  if (!artifact || !artifact.files || artifact.files.length === 0) {
+  if (!artifact || !artifact.matches || artifact.matches.length === 0) {
     return null;
   }
 
-  const topFiles = [...artifact.files]
+  const topFiles = [...artifact.matches]
     .sort((a, b) => b.error_count - a.error_count)
     .slice(0, 3);
 
@@ -55,7 +56,10 @@ export const ProductionSignals: React.FC<{ reviewId: number }> = ({ reviewId }) 
         <dt className="text-slate-400">Blast radius</dt>
         {topFiles.map((f, i) => (
           <React.Fragment key={`${f.file_path}-${i}`}>
-            <dd className="text-white truncate font-mono" title={f.file_path}>
+            <dd
+              className="text-white truncate font-mono"
+              title={f.function_name ? `${f.file_path} (${f.function_name})` : f.file_path}
+            >
               {f.sentry_issue_url ? (
                 <a href={f.sentry_issue_url} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline">
                   {f.file_path}
@@ -63,6 +67,7 @@ export const ProductionSignals: React.FC<{ reviewId: number }> = ({ reviewId }) 
               ) : (
                 f.file_path
               )}
+              {f.function_name && <span className="text-slate-400"> · {f.function_name}</span>}
             </dd>
             <dd className="text-white">{f.error_count}</dd>
             <dd className="text-white">{Math.round(f.blast_radius)}</dd>

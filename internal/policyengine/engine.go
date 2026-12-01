@@ -369,7 +369,7 @@ func (e *Engine) writeSentrySignalsArtifact(ctx context.Context, orgID, reviewID
 	}
 
 	rows, err := e.db.QueryContext(ctx, `
-		SELECT file_path, error_count, blast_radius, sentry_issue_url
+		SELECT file_path, function_name, error_count, blast_radius, sentry_issue_url
 		FROM sentry_file_signals
 		WHERE org_id = $1 AND repository_id = $2 AND file_path = ANY($3)
 		ORDER BY error_count DESC
@@ -381,6 +381,7 @@ func (e *Engine) writeSentrySignalsArtifact(ctx context.Context, orgID, reviewID
 
 	type match struct {
 		FilePath       string  `json:"file_path"`
+		FunctionName   string  `json:"function_name,omitempty"`
 		ErrorCount     int     `json:"error_count"`
 		BlastRadius    float64 `json:"blast_radius"`
 		SentryIssueURL string  `json:"sentry_issue_url,omitempty"`
@@ -388,10 +389,11 @@ func (e *Engine) writeSentrySignalsArtifact(ctx context.Context, orgID, reviewID
 	var matches []match
 	for rows.Next() {
 		var m match
-		var issueURL sql.NullString
-		if scanErr := rows.Scan(&m.FilePath, &m.ErrorCount, &m.BlastRadius, &issueURL); scanErr != nil {
+		var functionName, issueURL sql.NullString
+		if scanErr := rows.Scan(&m.FilePath, &functionName, &m.ErrorCount, &m.BlastRadius, &issueURL); scanErr != nil {
 			continue
 		}
+		m.FunctionName = functionName.String
 		m.SentryIssueURL = issueURL.String
 		matches = append(matches, m)
 	}
