@@ -29,6 +29,40 @@ type GitLabHTTPClient struct {
 	baseURL string
 	token   string
 	client  *http.Client
+
+	// session caches MR data that every comment of one posting run needs; see
+	// StartPostingSession.
+	session *postingSession
+}
+
+// postingSession holds the MR changes and latest version for one MR while a
+// review's comments are posted. Each inline comment needs both; fetching them
+// once instead of per comment keeps a review well inside GitLab.com's rate
+// limits (100 API requests/min on Free accounts).
+type postingSession struct {
+	projectID string
+	mrIID     int
+	changes   *GitLabMergeRequestChanges
+	version   *MRVersion
+}
+
+// StartPostingSession makes GetMergeRequestChanges and GetLatestMRVersion
+// reuse their first successful result for this MR until EndPostingSession.
+// Not safe for concurrent use; one review posts from one goroutine.
+func (c *GitLabHTTPClient) StartPostingSession(projectID string, mrIID int) {
+	c.session = &postingSession{projectID: projectID, mrIID: mrIID}
+}
+
+// EndPostingSession drops the cached MR data.
+func (c *GitLabHTTPClient) EndPostingSession() {
+	c.session = nil
+}
+
+func (c *GitLabHTTPClient) sessionFor(projectID string, mrIID int) *postingSession {
+	if s := c.session; s != nil && s.projectID == projectID && s.mrIID == mrIID {
+		return s
+	}
+	return nil
 }
 
 func normalizeGitLabBaseURL(baseURL string) string {
@@ -232,6 +266,10 @@ func (c *GitLabHTTPClient) GetMergeRequest(projectID string, mrIID int) (*GitLab
 
 // GetMergeRequestChanges gets the changes for a merge request
 func (c *GitLabHTTPClient) GetMergeRequestChanges(projectID string, mrIID int) (*GitLabMergeRequestChanges, error) {
+	session := c.sessionFor(projectID, mrIID)
+	if session != nil && session.changes != nil {
+		return session.changes, nil
+	}
 	// Create the correct URL with plural 'merge_requests'
 	requestURL := fmt.Sprintf("%s/projects/%s/merge_requests/%d/changes",
 		c.baseURL, url.PathEscape(projectID), mrIID)
@@ -270,6 +308,9 @@ func (c *GitLabHTTPClient) GetMergeRequestChanges(projectID string, mrIID int) (
 	var changes GitLabMergeRequestChanges
 	if err := json.NewDecoder(resp.Body).Decode(&changes); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
+	}
+	if session != nil {
+		session.changes = &changes
 	}
 
 	return &changes, nil

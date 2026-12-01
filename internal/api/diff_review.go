@@ -253,8 +253,9 @@ func (s *Server) GetDiffReviewStatus(c echo.Context) error {
 	if liveFetch {
 		response["live_fetch"] = true
 	}
-	if _, ok := meta["comments_not_posted"]; ok {
-		response["comments_not_posted"] = s.commentsNotPostedNotice(reviewRecord.PrMrURL)
+	if info, ok := meta["comments_not_posted"]; ok {
+		infoMap, _ := info.(map[string]interface{})
+		response["comments_not_posted"] = s.commentsNotPostedNotice(reviewRecord.PrMrURL, infoMap)
 	}
 
 	if excluded, ok := meta["excluded_files"].([]interface{}); ok && len(excluded) > 0 {
@@ -945,10 +946,40 @@ func readBoolMeta(meta map[string]interface{}, key string) (bool, bool) {
 	return b, ok
 }
 
-// commentsNotPostedNotice explains, for the Findings tab, why a finished review put nothing on the PR/MR: the
-// provider refused the comments for lack of permission. For GitHub it also says whether the user can fix that by
-// installing the LiveReview GitHub App (shown as an "Install now" button).
-func (s *Server) commentsNotPostedNotice(prMrURL string) map[string]interface{} {
+// commentsNotPostedNotice explains, for the Findings tab, why a finished review didn't put everything on the PR/MR.
+// info is the review's saved comments_not_posted metadata: kind "partial" (some of it was posted), "failed" (nothing
+// was, e.g. a rate limit) or "permission" (the provider refused the comments; reviews saved before kinds existed are
+// all this kind). For a GitHub permission problem it also says whether the user can fix it by installing the
+// LiveReview GitHub App (shown as an "Install now" button).
+func (s *Server) commentsNotPostedNotice(prMrURL string, info map[string]interface{}) map[string]interface{} {
+	kind, _ := info["kind"].(string)
+	reason, _ := info["short_reason"].(string)
+	if reason == "" {
+		reason = "the Git provider returned an error"
+	}
+	switch kind {
+	case "partial":
+		posted, _ := info["posted"].(float64)
+		total, _ := info["total"].(float64)
+		if total > 0 && posted < total {
+			return map[string]interface{}{
+				"title":       "Some comments weren't posted to the pull request",
+				"message":     fmt.Sprintf("%d of %d comments were posted to the pull request; the rest couldn't be (%s). All findings are shown here.", int(posted), int(total), reason),
+				"can_install": false,
+			}
+		}
+		return map[string]interface{}{
+			"title":       "The summary wasn't posted to the pull request",
+			"message":     fmt.Sprintf("The review comments were posted, but the summary comment couldn't be (%s). The summary is shown here.", reason),
+			"can_install": false,
+		}
+	case "failed":
+		return map[string]interface{}{
+			"title":       "Comments weren't posted to the pull request",
+			"message":     fmt.Sprintf("Comments couldn't be posted to the pull request (%s). The findings are shown here.", reason),
+			"can_install": false,
+		}
+	}
 	repo := githubPullRepo(prMrURL)
 	if repo == "" {
 		return map[string]interface{}{

@@ -7,20 +7,25 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/livereview/network/providers/ratelimit"
 )
 
+// NewHTTPClient returns a client that keeps to the provider's rate limits (see
+// network/providers/ratelimit). timeout bounds each attempt; zero means none.
 func NewHTTPClient(timeout time.Duration) *http.Client {
-	if timeout <= 0 {
-		return &http.Client{}
-	}
-	return &http.Client{Timeout: timeout}
+	return ratelimit.NewClient(clientOptions(timeout))
 }
 
+func clientOptions(timeout time.Duration) ratelimit.Options {
+	return ratelimit.Options{Provider: "gitea", AttemptTimeout: timeout}
+}
+
+// NewHTTPClientWithJar is NewHTTPClient with a cookie jar (web-session posting).
 func NewHTTPClientWithJar(timeout time.Duration, jar http.CookieJar) *http.Client {
-	if timeout <= 0 {
-		return &http.Client{Jar: jar}
-	}
-	return &http.Client{Timeout: timeout, Jar: jar}
+	client := ratelimit.NewClient(clientOptions(timeout))
+	client.Jar = jar
+	return client
 }
 
 func NewRequest(method, requestURL string, body io.Reader) (*http.Request, error) {

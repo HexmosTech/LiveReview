@@ -7,15 +7,23 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/livereview/network/providers/ratelimit"
 )
 
 const defaultHTTPTimeout = 60 * time.Second
 
+// NewHTTPClient returns a client that keeps to GitLab.com's rate limits (see
+// network/providers/ratelimit). timeout bounds each attempt (default 60s).
 func NewHTTPClient(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
-		return &http.Client{Timeout: defaultHTTPTimeout}
+		timeout = defaultHTTPTimeout
 	}
-	return &http.Client{Timeout: timeout}
+	return ratelimit.NewClient(clientOptions(timeout))
+}
+
+func clientOptions(timeout time.Duration) ratelimit.Options {
+	return ratelimit.Options{Provider: "gitlab", AttemptTimeout: timeout, MinWriteInterval: time.Second}
 }
 
 func NewRequest(method, requestURL string, body io.Reader) (*http.Request, error) {

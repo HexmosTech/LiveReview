@@ -194,13 +194,16 @@ func (p *GitLabProvider) PostComment(ctx context.Context, mrID string, comment *
 }
 
 // PostComments posts multiple comments on a merge request
+// Every comment is posted on its own as soon as it is reached; the MR changes and version they all need are fetched
+// once for the whole run (see StartPostingSession). A failed comment doesn't stop the rest.
 func (p *GitLabProvider) PostComments(ctx context.Context, mrID string, comments []*models.ReviewComment) error {
-	for _, comment := range comments {
-		if err := p.PostComment(ctx, mrID, comment); err != nil {
-			return err
-		}
+	if mrIID, err := strconv.Atoi(mrID); err == nil && p.projectID != "" {
+		p.httpClient.StartPostingSession(p.projectID, mrIID)
+		defer p.httpClient.EndPostingSession()
 	}
-	return nil
+	return providers.PostEach(ctx, comments, func(c *models.ReviewComment) error {
+		return p.PostComment(ctx, mrID, c)
+	})
 }
 
 // Name returns the name of the provider

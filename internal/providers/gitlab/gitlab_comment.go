@@ -26,6 +26,10 @@ type MRVersion struct {
 // GetLatestMRVersion gets the latest version of a merge request
 // This is needed for properly positioning comments in the diff
 func (c *GitLabHTTPClient) GetLatestMRVersion(projectID string, mrIID int) (*MRVersion, error) {
+	session := c.sessionFor(projectID, mrIID)
+	if session != nil && session.version != nil {
+		return session.version, nil
+	}
 	requestURL := fmt.Sprintf("%s/projects/%s/merge_requests/%d/versions",
 		c.baseURL, url.PathEscape(projectID), mrIID)
 
@@ -57,6 +61,9 @@ func (c *GitLabHTTPClient) GetLatestMRVersion(projectID string, mrIID int) (*MRV
 	}
 
 	// Return the latest version (first in the list)
+	if session != nil {
+		session.version = &versions[0]
+	}
 	return &versions[0], nil
 }
 
@@ -342,6 +349,11 @@ func (c *GitLabHTTPClient) CreateMRLineComment(projectID string, mrIID int, file
 
 	// Check for errors
 	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode == http.StatusTooManyRequests {
+		// Still rate limited after the transport's retries; the fallbacks below
+		// would only send more requests into the same limit.
+		return fmt.Errorf("API request failed with status %d: %s", resp.StatusCode, string(body))
+	}
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		// If both line code styles failed, log the error and try the fallback method
 		fmt.Printf("LINE COMMENT GITLAB API [%s:%d]: API request failed with status %d: %s\n",

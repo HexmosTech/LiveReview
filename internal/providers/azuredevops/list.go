@@ -14,6 +14,7 @@ import (
 	"github.com/livereview/internal/providers"
 	"github.com/livereview/internal/prsync"
 	networkazuredevops "github.com/livereview/network/providers/azuredevops"
+	"github.com/livereview/network/providers/ratelimit"
 )
 
 // prPageSize is the $top used when paging pull requests.
@@ -225,7 +226,8 @@ func getJSON(ctx context.Context, requestURL, rawToken string, out interface{}) 
 		pat = pt.pat
 	}
 	client := networkazuredevops.NewHTTPClient(30 * time.Second)
-	resp, err := networkazuredevops.FetchAPIPage(ctx, client, requestURL, pat)
+	// Rate limits come back as RateLimitedError so the sync job reschedules instead of waiting here.
+	resp, err := networkazuredevops.FetchAPIPage(ratelimit.WithoutRetry(ctx), client, requestURL, pat)
 	if err != nil {
 		return fmt.Errorf("failed to execute request: %w", err)
 	}

@@ -1,10 +1,13 @@
 package gitea
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/cookiejar"
 	neturl "net/url"
@@ -33,6 +36,15 @@ type Provider struct {
 	password   string
 	httpClient *http.Client
 	session    *sessionClient
+
+	// postingPR caches the PR an inline comment needs (for its head commit) during one PostComments run, so a
+	// review fetches it once instead of once per comment.
+	postingPR *postingPRCache
+}
+
+type postingPRCache struct {
+	key string
+	pr  *pullRequest
 }
 
 // NewProvider creates a Provider with the supplied configuration.
@@ -320,19 +332,33 @@ func (p *Provider) PostComment(ctx context.Context, prID string, comment *models
 		return fmt.Errorf("base_url is required to post comments")
 	}
 
-	// Inline comment path: use session (browser-style) flow as primary mechanism.
+	// Inline comment: Gitea's pull request review API with the token. Gitea 1.25+ (28.x) dropped the login-page CSRF
+	// token the older browser-session flow depends on, so that flow is now only a fallback for older servers. If both
+	// fail (e.g. the line isn't in the diff), the finding is posted as a PR comment naming the file and line rather
+	// than lost.
 	if safeComment.FilePath != "" && safeComment.Line > 0 {
-		pr, err := p.fetchPullRequest(ctx, owner, repo, number)
+		pr, err := p.pullRequestForPosting(ctx, owner, repo, number)
 		if err != nil {
 			return fmt.Errorf("failed to fetch pull request for inline comment: %w", err)
 		}
-		if !p.hasSessionCreds() {
-			return fmt.Errorf("session credentials not provided for Gitea inline comments")
+		apiErr := p.postInlineViaAPI(ctx, apiBase, owner, repo, number, &safeComment, pr.Head.SHA)
+		if apiErr == nil {
+			return nil
 		}
-		if err := p.postInlineViaSession(ctx, apiBase, owner, repo, number, &safeComment, pr.Head.SHA); err != nil {
-			return err
+		if isRateLimitOrAuth(apiErr) || ctx.Err() != nil {
+			return apiErr
 		}
-		return nil
+		if p.hasSessionCreds() {
+			sessErr := p.postInlineViaSession(ctx, apiBase, owner, repo, number, &safeComment, pr.Head.SHA)
+			if sessErr == nil {
+				return nil
+			}
+			log.Printf("[WARN] gitea inline comment %s:%d: API failed (%v), session fallback failed (%v); posting as a PR comment",
+				safeComment.FilePath, safeComment.Line, apiErr, sessErr)
+		} else {
+			log.Printf("[WARN] gitea inline comment %s:%d: API failed (%v); posting as a PR comment", safeComment.FilePath, safeComment.Line, apiErr)
+		}
+		safeComment.Content = fmt.Sprintf("**%s:%d**\n\n%s", safeComment.FilePath, safeComment.Line, safeComment.Content)
 	}
 
 	// General (issue-level) comment
@@ -362,19 +388,91 @@ func (p *Provider) PostComment(ctx context.Context, prID string, comment *models
 }
 
 // PostComments posts multiple comments sequentially.
+// The PR is fetched once for the whole run, and a failed comment doesn't stop the rest.
 func (p *Provider) PostComments(ctx context.Context, prID string, comments []*models.ReviewComment) error {
-	for _, c := range comments {
-		if err := p.PostComment(ctx, prID, c); err != nil {
-			return err
-		}
+	p.postingPR = &postingPRCache{}
+	defer func() { p.postingPR = nil }()
+	return providers.PostEach(ctx, comments, func(c *models.ReviewComment) error {
+		return p.PostComment(ctx, prID, c)
+	})
+}
+
+// pullRequestForPosting returns the PR, reusing the copy fetched earlier in the same PostComments run.
+func (p *Provider) pullRequestForPosting(ctx context.Context, owner, repo, number string) (*pullRequest, error) {
+	cache := p.postingPR
+	key := owner + "/" + repo + "/" + number
+	if cache != nil && cache.pr != nil && cache.key == key {
+		return cache.pr, nil
 	}
-	return nil
+	pr, err := p.fetchPullRequest(ctx, owner, repo, number)
+	if err != nil {
+		return nil, err
+	}
+	if cache != nil {
+		cache.key, cache.pr = key, pr
+	}
+	return pr, nil
 }
 
 // applyAuthHeaders applies Authorization and Accept headers.
 func (p *Provider) applyAuthHeaders(req *http.Request) {
 	req.Header.Set("Authorization", fmt.Sprintf("token %s", p.token))
 	req.Header.Set("Accept", "application/json")
+}
+
+// giteaStatusError is returned for a failed Gitea API call; it keeps the status for isRateLimitOrAuth.
+type giteaStatusError struct {
+	status int
+	msg    string
+}
+
+func (e *giteaStatusError) Error() string { return e.msg }
+
+// isRateLimitOrAuth reports errors a fallback cannot fix: a rate limit (more requests make it worse) or a token
+// that may not comment.
+func isRateLimitOrAuth(err error) bool {
+	var se *giteaStatusError
+	if errors.As(err, &se) {
+		return se.status == http.StatusTooManyRequests || se.status == http.StatusUnauthorized || se.status == http.StatusForbidden
+	}
+	return false
+}
+
+// postInlineViaAPI posts one inline comment as its own single-comment review (event COMMENT), so each finding shows
+// on the PR as soon as it is posted. new_position/old_position are file line numbers on the new/old side.
+func (p *Provider) postInlineViaAPI(ctx context.Context, apiBase, owner, repo, number string, comment *models.ReviewComment, headSHA string) error {
+	c := map[string]interface{}{"path": comment.FilePath, "body": comment.Content}
+	if comment.IsDeletedLine {
+		c["old_position"] = comment.Line
+	} else {
+		c["new_position"] = comment.Line
+	}
+	payload, err := json.Marshal(map[string]interface{}{
+		"commit_id": headSHA,
+		"event":     "COMMENT",
+		"body":      "",
+		"comments":  []interface{}{c},
+	})
+	if err != nil {
+		return fmt.Errorf("failed to encode review: %w", err)
+	}
+	apiURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/pulls/%s/reviews", apiBase, owner, repo, number)
+	req, err := networkgitea.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(payload))
+	if err != nil {
+		return fmt.Errorf("failed to build review request: %w", err)
+	}
+	p.applyAuthHeaders(req)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := networkgitea.Do(p.httpClient, req)
+	if err != nil {
+		return fmt.Errorf("failed to post inline review comment: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		return &giteaStatusError{status: resp.StatusCode, msg: fmt.Sprintf("gitea inline review comment failed (%d): %s", resp.StatusCode, string(body))}
+	}
+	return nil
 }
 
 // Session-based inline posting (browser-style). Re-logins automatically on auth failures.

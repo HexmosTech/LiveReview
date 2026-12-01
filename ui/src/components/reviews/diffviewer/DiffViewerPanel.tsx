@@ -512,7 +512,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({ reviewId, blastReport
           </Alert>
         )}
         {data.comments_not_posted && (
-          <Alert variant="warning" title="Comments weren't posted to the pull request" icon={<Icons.Warning />}>
+          <Alert variant="warning" title={data.comments_not_posted.title || "Comments weren't posted to the pull request"} icon={<Icons.Warning />}>
             <p className="text-sm">{data.comments_not_posted.message}</p>
             {data.comments_not_posted.can_install && (
               <Button className="mt-3" size="sm" icon={<Icons.GitHub />} onClick={installNow} isLoading={installing}>

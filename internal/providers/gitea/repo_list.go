@@ -13,6 +13,7 @@ import (
 	"github.com/livereview/internal/providers"
 	"github.com/livereview/internal/prsync"
 	networkgitea "github.com/livereview/network/providers/gitea"
+	"github.com/livereview/network/providers/ratelimit"
 )
 
 // listPageLimit is the page size asked for. Gitea caps it at the server's MAX_RESPONSE_ITEMS (50 by default), so
@@ -81,7 +82,8 @@ func ListRepositories(ctx context.Context, baseURL, rawToken, cursor string) (*p
 // its body is already closed.
 func getJSON(ctx context.Context, requestURL, rawToken string, out interface{}) (*http.Response, error) {
 	client := networkgitea.NewHTTPClient(30 * time.Second)
-	resp, err := networkgitea.FetchAPIPage(ctx, client, requestURL, UnpackGiteaPAT(rawToken))
+	// Rate limits come back as RateLimitedError so the sync job reschedules instead of waiting here.
+	resp, err := networkgitea.FetchAPIPage(ratelimit.WithoutRetry(ctx), client, requestURL, UnpackGiteaPAT(rawToken))
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute request: %w", err)
 	}

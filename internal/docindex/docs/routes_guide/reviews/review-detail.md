@@ -59,17 +59,31 @@ tab, so you can see the overall finding count without opening the filter bar.
 
 ## When comments couldn't be posted to the PR
 
-A review can finish its analysis but be unable to put comments on the PR/MR
-because the connection has no permission on that repository (for example a
-public GitHub repo reviewed by URL while the LiveReview GitHub App is only
-installed on a different account). The review still completes: the Findings tab
-shows the diff, summary and every finding as usual, with a yellow notice at the
-top — "Comments weren't posted to GitHub because the LiveReview GitHub App isn't
-installed on `<owner/repo>`". For GitHub the notice has an **Install now**
-button, which opens GitHub's install page already on the
-repository's owner (no account list), then returns to this review. Other posting failures (network, server errors) still
-mark the review failed. A failed review's Findings tab says "This review
-failed" with the reason, instead of "still in progress".
+Posting to the PR/MR never fails a review. Once the analysis is done, the review
+is **completed** and the Findings tab shows the diff, summary and every finding,
+even if some or all of the comments didn't reach the PR. A yellow notice at the
+top says what happened:
+
+- **No permission** — the connection can't comment on that repository (for
+  example a public GitHub repo reviewed by URL while the LiveReview GitHub App
+  is only installed on a different account): "Comments weren't posted to GitHub
+  because the LiveReview GitHub App isn't installed on `<owner/repo>`". For
+  GitHub the notice has an **Install now** button, which opens GitHub's install
+  page already on the repository's owner (no account list), then returns to
+  this review.
+- **Some comments weren't posted** — for example "21 of 25 comments were posted
+  to the pull request; the rest couldn't be (the Git provider's rate limit)".
+- **The summary wasn't posted** — every review comment reached the PR but the
+  summary comment didn't.
+- **Comments weren't posted** — nothing reached the PR for another reason (a
+  rate limit, the provider timing out, or a provider error).
+
+LiveReview posts each comment as soon as it reaches it, keeps to each Git
+provider's documented rate limits (spacing out comments on GitHub and GitLab,
+waiting and retrying when a provider says to slow down), and keeps going when
+one comment fails, so a rate limit rarely leaves anything unposted. A review
+that fails for another reason (for example the AI step) says "This review
+failed" with the reason on its Findings tab, instead of "still in progress".
 
 ## Auto Approve tab
 

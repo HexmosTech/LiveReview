@@ -685,13 +685,11 @@ func (p *BitbucketProvider) postLineComment(ctx context.Context, workspace, repo
 	return nil
 }
 
+// PostComments posts each comment on its own; a failed comment doesn't stop the rest.
 func (p *BitbucketProvider) PostComments(ctx context.Context, mrID string, comments []*models.ReviewComment) error {
-	for _, comment := range comments {
-		if err := p.PostComment(ctx, mrID, comment); err != nil {
-			return err
-		}
-	}
-	return nil
+	return providers.PostEach(ctx, comments, func(c *models.ReviewComment) error {
+		return p.PostComment(ctx, mrID, c)
+	})
 }
 
 func (p *BitbucketProvider) Configure(config map[string]interface{}) error {

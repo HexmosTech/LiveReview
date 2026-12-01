@@ -26,15 +26,9 @@ func TestPostCommentInline(t *testing.T) {
 		case "GET /api/v1/repos/owner/repo/pulls/42":
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{"head":{"sha":"headsha"},"base":{"sha":"basesha"}}`)
-		case "POST /owner/repo/pulls/42/files/reviews/comments":
-			_ = r.ParseForm()
-			capturedInlinePayload = map[string]interface{}{
-				"path":      r.FormValue("path"),
-				"line":      r.FormValue("line"),
-				"side":      r.FormValue("side"),
-				"commit_id": r.FormValue("latest_commit_id"),
-			}
-			w.WriteHeader(http.StatusCreated)
+		case "POST /api/v1/repos/owner/repo/pulls/42/reviews":
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&capturedInlinePayload))
+			io.WriteString(w, `{"id":1}`)
 		default:
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
@@ -51,10 +45,15 @@ func TestPostCommentInline(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.Equal(t, "file.go", capturedInlinePayload["path"])
-	require.Equal(t, "10", capturedInlinePayload["line"])
-	require.Equal(t, "proposed", capturedInlinePayload["side"])
+	// Gitea's review API: one single-comment COMMENT review per finding, new-side line number.
 	require.Equal(t, "headsha", capturedInlinePayload["commit_id"])
+	require.Equal(t, "COMMENT", capturedInlinePayload["event"])
+	comments := capturedInlinePayload["comments"].([]interface{})
+	require.Len(t, comments, 1)
+	c := comments[0].(map[string]interface{})
+	require.Equal(t, "file.go", c["path"])
+	require.Equal(t, float64(10), c["new_position"])
+	require.NotContains(t, c, "old_position")
 }
 
 func TestPostCommentInlineDeletedLineUsesLeftSide(t *testing.T) {
@@ -70,15 +69,9 @@ func TestPostCommentInlineDeletedLineUsesLeftSide(t *testing.T) {
 		case "GET /api/v1/repos/owner/repo/pulls/42":
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{"head":{"sha":"headsha"},"base":{"sha":"basesha"}}`)
-		case "POST /owner/repo/pulls/42/files/reviews/comments":
-			_ = r.ParseForm()
-			capturedInlinePayload = map[string]interface{}{
-				"path":      r.FormValue("path"),
-				"line":      r.FormValue("line"),
-				"side":      r.FormValue("side"),
-				"commit_id": r.FormValue("latest_commit_id"),
-			}
-			w.WriteHeader(http.StatusCreated)
+		case "POST /api/v1/repos/owner/repo/pulls/42/reviews":
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&capturedInlinePayload))
+			io.WriteString(w, `{"id":1}`)
 		default:
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
@@ -96,7 +89,9 @@ func TestPostCommentInlineDeletedLineUsesLeftSide(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.Equal(t, "previous", capturedInlinePayload["side"])
+	c := capturedInlinePayload["comments"].([]interface{})[0].(map[string]interface{})
+	require.Equal(t, float64(5), c["old_position"])
+	require.NotContains(t, c, "new_position")
 }
 
 func TestPostCommentGeneral(t *testing.T) {
@@ -157,7 +152,7 @@ func TestPostCommentGeneral_SanitizesBody(t *testing.T) {
 	require.Contains(t, body, "[x](#)")
 }
 
-// Fallback path: API returns 404, provider uses session login to post inline.
+// Fallback path: the review API fails, so the provider uses the session login (older Gitea) to post inline.
 func TestPostCommentInlineSessionFallback(t *testing.T) {
 	loginServed := false
 	var capturedSide string
@@ -174,8 +169,8 @@ func TestPostCommentInlineSessionFallback(t *testing.T) {
 		case "GET /api/v1/repos/owner/repo/pulls/42":
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{"head":{"sha":"headsha"}}`)
-		case "POST /api/v1/repos/owner/repo/pulls/42/comments":
-			w.WriteHeader(http.StatusNotFound) // force fallback
+		case "POST /api/v1/repos/owner/repo/pulls/42/reviews":
+			w.WriteHeader(http.StatusNotFound) // force the session fallback (older Gitea)
 		case "POST /owner/repo/pulls/42/files/reviews/comments":
 			_ = r.ParseForm()
 			capturedSide = r.FormValue("side")
