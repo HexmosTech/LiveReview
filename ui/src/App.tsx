@@ -27,6 +27,8 @@ const PullRequestReviewTrigger = React.lazy(() => import('./pages/Reviews/PullRe
 const Login = React.lazy(() => import('./pages/Auth/Login'));
 const SelfHosted = React.lazy(() => import('./pages/Auth/SelfHosted'));
 const GhLogin = React.lazy(() => import('./pages/Auth/GhLogin'));
+const AppSumoRedeem = React.lazy(() => import('./pages/AppSumo/AppSumoRedeem'));
+const AppSumoWelcome = React.lazy(() => import('./pages/AppSumo/AppSumoRedeem').then((m) => ({ default: m.AppSumoWelcome })));
 const SSOCallback = React.lazy(() => import('./pages/Auth/SSOCallback'));
 const GetStartedGitHub = React.lazy(() => import('./pages/GetStarted/GetStartedGitHub'));
 const Setup = React.lazy(() => import('./pages/Setup/Setup'));
@@ -300,6 +302,9 @@ const AppContent: React.FC = () => {
         if (location.pathname.startsWith('/gh-login')) {
             // "Continue with GitHub" landing page; shows the normal login itself when the feature is off.
             body = <GhLogin />;
+        } else if (isCloudMode() && location.pathname.startsWith('/appsumo/redeem')) {
+            // AppSumo buyers arriving from the OAuth redirect: sign in, then come back to claim.
+            body = <AppSumoWelcome />;
         } else if (location.pathname.startsWith('/sso/callback')) {
             // Lands here right after a successful OIDC/SAML login; tokens are in the URL fragment.
             body = <SSOCallback />;
@@ -328,6 +333,7 @@ const AppContent: React.FC = () => {
                             <Route path="/dashboard" element={<Dashboard />} />
                             <Route path="/gh-login" element={<Navigate to={{ pathname: '/get-started/github', search: location.search }} replace />} />
                             <Route path="/get-started/github" element={<GetStartedGitHub />} />
+                            {isCloudMode() && <Route path="/appsumo/redeem" element={<AppSumoRedeem />} />}
                             <Route path="/subscribe" element={<Subscribe />} />
                             <Route path="/subscribe/manage" element={<LicenseManagement />} />
                             <Route path="/subscribe/subscriptions/:id/assign" element={<LicenseAssignment />} />

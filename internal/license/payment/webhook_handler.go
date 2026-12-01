@@ -199,7 +199,7 @@ func (h *RazorpayWebhookHandler) consumeTrialEligibilityTx(ctx context.Context, 
 		periodEnd = time.Unix(sub.CurrentEnd, 0).UTC()
 	}
 
-	_, err = tx.ExecContext(ctx, `
+	res, err := tx.ExecContext(ctx, `
 		INSERT INTO org_billing_state (
 			org_id,
 			current_plan_code,
@@ -224,7 +224,8 @@ func (h *RazorpayWebhookHandler) consumeTrialEligibilityTx(ctx context.Context, 
 				ELSE org_billing_state.trial_ends_at
 			END,
 			trial_readonly = FALSE,
-			updated_at = NOW()`,
+			updated_at = NOW()
+		WHERE `+storagepayment.OrgBillingStateNotAppSumoSQL,
 		orgID,
 		resolvedPlanCode,
 		periodStart,
@@ -234,6 +235,9 @@ func (h *RazorpayWebhookHandler) consumeTrialEligibilityTx(ctx context.Context, 
 	)
 	if err != nil {
 		return fmt.Errorf("upsert org trial window for subscription %s: %w", sub.ID, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return storagepayment.RecordRazorpayWriteSkippedAppSumoTx(ctx, tx, int64(orgID), subscriptionID, "trial_window_upsert", sub.ID)
 	}
 
 	return nil
@@ -621,7 +625,7 @@ func (h *RazorpayWebhookHandler) handleSubscriptionCharged(event *RazorpayWebhoo
 				periodEnd = time.Unix(sub.CurrentEnd, 0).UTC()
 			}
 
-			_, err = tx.Exec(`
+			res, err := tx.Exec(`
 				INSERT INTO org_billing_state (
 					org_id,
 					current_plan_code,
@@ -643,11 +647,17 @@ func (h *RazorpayWebhookHandler) handleSubscriptionCharged(event *RazorpayWebhoo
 					upgrade_loc_grant_expires_at = NULL,
 					trial_readonly = FALSE,
 					loc_blocked = FALSE,
-					updated_at = NOW()`,
+					updated_at = NOW()
+				WHERE `+storagepayment.OrgBillingStateNotAppSumoSQL,
 				orgID, resolvedPlanCode.String(), periodStart, periodEnd,
 			)
 			if err != nil {
 				return fmt.Errorf("failed to update org billing state after captured charge: %w", err)
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				if err := storagepayment.RecordRazorpayWriteSkippedAppSumoTx(context.Background(), tx, int64(orgID), subscriptionID, "captured_charge_upsert", sub.ID); err != nil {
+					return err
+				}
 			}
 		}
 	}

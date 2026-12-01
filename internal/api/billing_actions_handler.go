@@ -276,6 +276,8 @@ func getSortedLOCPlansWithResolvedPricing(mode string, supportedCurrencies []str
 			"monthly_loc_limit": limits.MonthlyLOCLimit,
 			"monthly_price_usd": limits.MonthlyPriceUSD,
 			"trial_days":        limits.TrialDays,
+			"purchasable":       code.IsPurchasable(),
+			"source":            planSource(code),
 		}
 		if limits.MonthlyPriceUSD > 0 {
 			prices := make(map[string]interface{}, len(basePrices))
@@ -293,11 +295,7 @@ func getSortedLOCPlansWithResolvedPricing(mode string, supportedCurrencies []str
 		}
 		items = append(items, item)
 	}
-	sort.Slice(items, func(i, j int) bool {
-		li, _ := items[i]["monthly_loc_limit"].(int)
-		lj, _ := items[j]["monthly_loc_limit"].(int)
-		return li < lj
-	})
+	sortPlanItems(items)
 	return items
 }
 
@@ -473,7 +471,7 @@ func (h *BillingActionsHandler) PreviewUpgrade(c echo.Context) error {
 	}
 
 	targetPlan := license.PlanType(strings.TrimSpace(req.TargetPlanCode))
-	if !targetPlan.IsValid() {
+	if !targetPlan.IsRazorpayTarget() {
 		return JSONErrorWithEnvelope(c, http.StatusBadRequest, "invalid target_plan_code")
 	}
 
@@ -824,7 +822,7 @@ func (h *BillingActionsHandler) ExecuteUpgrade(c echo.Context) error {
 
 	currentPlan := license.PlanType(state.CurrentPlanCode)
 	targetPlan := license.PlanType(payload.ToPlanCode)
-	if !targetPlan.IsValid() {
+	if !targetPlan.IsRazorpayTarget() {
 		return JSONErrorWithEnvelope(c, http.StatusBadRequest, "invalid target plan in preview token")
 	}
 	skipPaymentVerification := state.ScheduledPlanCode.Valid &&
@@ -1175,7 +1173,13 @@ func (h *BillingActionsHandler) applyResolvedUpgradeRequest(ctx context.Context,
 			}(),
 		}
 		if err := h.store.ApplyImmediatePlanUpgrade(ctx, request.OrgID, request.ToPlanCode, request.ActorUserID, payload); err != nil {
-			return fmt.Errorf("apply resolved upgrade to org billing state: %w", err)
+			if !errors.Is(err, storagelicense.ErrAppSumoPlanOwned) {
+				return fmt.Errorf("apply resolved upgrade to org billing state: %w", err)
+			}
+			// The org claimed an AppSumo license after starting this Razorpay upgrade: keep the AppSumo plan.
+			// Money may have been captured, so this needs a person to look at it (refund).
+			log.Printf("[ERROR] [AppSumo] resolved Razorpay upgrade %s not applied: org %d is on AppSumo plan %s; manual follow-up needed",
+				request.UpgradeRequestID, request.OrgID, state.CurrentPlanCode)
 		}
 	}
 
@@ -1594,7 +1598,7 @@ func (h *BillingActionsHandler) ScheduleDowngrade(c echo.Context) error {
 		return JSONErrorWithEnvelope(c, http.StatusBadRequest, "invalid request body")
 	}
 	targetPlan := license.PlanType(strings.TrimSpace(req.TargetPlanCode))
-	if !targetPlan.IsValid() {
+	if !targetPlan.IsRazorpayTarget() {
 		return JSONErrorWithEnvelope(c, http.StatusBadRequest, "invalid target_plan_code")
 	}
 
@@ -1685,7 +1689,54 @@ func (h *BillingActionsHandler) requirePlanManager(c echo.Context) (int64, int64
 		return 0, 0, echo.NewHTTPError(http.StatusForbidden, "authenticated user required")
 	}
 
+	// An AppSumo org's plan is owned by its AppSumo license: Razorpay must never change it.
+	if state, err := h.store.GetOrgBillingState(c.Request().Context(), orgID); err == nil {
+		if license.PlanType(state.CurrentPlanCode).IsAppSumo() {
+			return 0, 0, echo.NewHTTPError(http.StatusConflict, ErrMsgAppSumoPlan)
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, echo.NewHTTPError(http.StatusInternalServerError, "failed to fetch billing state")
+	}
+
 	return orgID, permCtx.User.ID, nil
+}
+
+// ErrMsgAppSumoPlan is returned (409) when self-serve billing is asked to change an AppSumo org's plan.
+const ErrMsgAppSumoPlan = "This organization's plan is managed by AppSumo. Upgrade your tier on AppSumo."
+
+// sortPlanItems orders plan list items by LOC limit, then listed before unlisted, then plan code.
+// The items come from a map, so without the tie-breakers plans with equal LOC limits (for example an
+// AppSumo tier and its matching slab) would come out in random order.
+func sortPlanItems(items []map[string]interface{}) {
+	sort.SliceStable(items, func(i, j int) bool {
+		li, _ := items[i]["monthly_loc_limit"].(int)
+		lj, _ := items[j]["monthly_loc_limit"].(int)
+		if li != lj {
+			return li < lj
+		}
+		ci, _ := items[i]["plan_code"].(string)
+		cj, _ := items[j]["plan_code"].(string)
+		ui := license.PlanType(ci).GetLimits().Unlisted
+		uj := license.PlanType(cj).GetLimits().Unlisted
+		if ui != uj {
+			return !ui
+		}
+		return ci < cj
+	})
+}
+
+// planSource says who sells a plan: "appsumo", "razorpay" (paid self-serve), "free" or "enterprise".
+func planSource(code license.PlanType) string {
+	switch {
+	case code.IsAppSumo():
+		return "appsumo"
+	case code == license.PlanEnterpriseSelfhosted:
+		return "enterprise"
+	case code.GetLimits().MonthlyPriceUSD > 0:
+		return "razorpay"
+	default:
+		return "free"
+	}
 }
 
 func getSortedLOCPlans() []map[string]interface{} {
@@ -1696,13 +1747,11 @@ func getSortedLOCPlans() []map[string]interface{} {
 			"monthly_loc_limit": limits.MonthlyLOCLimit,
 			"monthly_price_usd": limits.MonthlyPriceUSD,
 			"trial_days":        limits.TrialDays,
+			"purchasable":       code.IsPurchasable(),
+			"source":            planSource(code),
 		})
 	}
-	sort.Slice(items, func(i, j int) bool {
-		li, _ := items[i]["monthly_loc_limit"].(int)
-		lj, _ := items[j]["monthly_loc_limit"].(int)
-		return li < lj
-	})
+	sortPlanItems(items)
 	return items
 }
 
@@ -1794,7 +1843,7 @@ func applyDueScheduledPlanChangeWithRazorpay(ctx context.Context, db *sql.DB, st
 	}
 
 	targetPlan := license.PlanType(strings.TrimSpace(tr.TargetPlanCode))
-	if !targetPlan.IsValid() {
+	if !targetPlan.IsRazorpayTarget() {
 		return fmt.Errorf("invalid target plan code: %s", tr.TargetPlanCode)
 	}
 

@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -92,12 +94,26 @@ func (s *PlanChangeStore) GetOrgBillingState(ctx context.Context, orgID int64) (
 	return row, nil
 }
 
+// ErrAppSumoPlanOwned is returned when a Razorpay plan change targets an org whose plan belongs to its
+// AppSumo license; nothing is written.
+var ErrAppSumoPlanOwned = errors.New("organization is on an AppSumo plan")
+
 func (s *PlanChangeStore) ApplyImmediatePlanUpgrade(ctx context.Context, orgID int64, targetPlanCode string, actorUserID int64, payload map[string]interface{}) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin upgrade tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	// A Razorpay upgrade resolved after the org claimed an AppSumo license must not replace that plan.
+	var currentPlan string
+	err = tx.QueryRowContext(ctx, `SELECT current_plan_code FROM org_billing_state WHERE org_id = $1 FOR UPDATE`, orgID).Scan(&currentPlan)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read plan before immediate upgrade: %w", err)
+	}
+	if strings.HasPrefix(currentPlan, "appsumo_") {
+		return ErrAppSumoPlanOwned
+	}
 
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE org_billing_state
@@ -329,4 +345,91 @@ func insertLifecycleEventTx(ctx context.Context, tx *sql.Tx, orgID int64, eventT
 		return fmt.Errorf("insert lifecycle event: %w", err)
 	}
 	return nil
+}
+
+// ImmediatePlanChange describes a plan switch applied inside the caller's transaction (AppSumo claim,
+// tier change, deactivation).
+type ImmediatePlanChange struct {
+	OrgID           int64
+	PlanCode        string
+	MonthlyLOCLimit int64 // the new plan's limit, used to recompute loc_blocked (-1 = unlimited)
+	EventType       string
+	EventKey        string // idempotency key for loc_lifecycle_log
+	ActorUserID     int64
+	Payload         map[string]interface{}
+	// ClearTrial also clears the trial window, so an expired trial cannot re-lock the org on the next
+	// quota preflight.
+	ClearTrial bool
+}
+
+// ApplyImmediatePlanChangeTx switches an org's plan within tx. Unlike ApplyImmediatePlanUpgrade (left
+// unchanged for existing callers), it creates the billing row when missing, locks it, and fails unless
+// exactly one row was updated.
+func ApplyImmediatePlanChangeTx(ctx context.Context, tx *sql.Tx, ch ImmediatePlanChange) error {
+	if tx == nil {
+		return fmt.Errorf("apply plan change: transaction is required")
+	}
+	if ch.OrgID <= 0 || ch.PlanCode == "" || ch.EventType == "" || ch.EventKey == "" {
+		return fmt.Errorf("apply plan change: org, plan, event type and event key are required")
+	}
+	now := time.Now().UTC()
+	periodStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	periodEnd := periodStart.AddDate(0, 1, 0)
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO org_billing_state (
+			org_id, current_plan_code, billing_period_start, billing_period_end,
+			loc_used_month, loc_blocked, trial_readonly, last_reset_at
+		) VALUES ($1, 'free_30k', $2, $3, 0, FALSE, FALSE, NOW())
+		ON CONFLICT (org_id) DO NOTHING
+	`, ch.OrgID, periodStart, periodEnd); err != nil {
+		return fmt.Errorf("apply plan change: ensure billing state: %w", err)
+	}
+	var used int64
+	if err := tx.QueryRowContext(ctx, `SELECT loc_used_month FROM org_billing_state WHERE org_id = $1 FOR UPDATE`, ch.OrgID).Scan(&used); err != nil {
+		return fmt.Errorf("apply plan change: lock billing state: %w", err)
+	}
+	blocked := ch.MonthlyLOCLimit >= 0 && used >= ch.MonthlyLOCLimit
+	res, err := tx.ExecContext(ctx, `
+		UPDATE org_billing_state
+		SET current_plan_code = $2,
+			scheduled_plan_code = NULL,
+			scheduled_plan_effective_at = NULL,
+			upgrade_loc_grant_current_cycle = 0,
+			upgrade_loc_grant_expires_at = NULL,
+			trial_readonly = FALSE,
+			trial_started_at = CASE WHEN $3 THEN NULL ELSE trial_started_at END,
+			trial_ends_at = CASE WHEN $3 THEN NULL ELSE trial_ends_at END,
+			loc_blocked = $4,
+			updated_at = NOW()
+		WHERE org_id = $1
+	`, ch.OrgID, ch.PlanCode, ch.ClearTrial, blocked)
+	if err != nil {
+		return fmt.Errorf("apply plan change: update: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return fmt.Errorf("apply plan change: expected 1 billing row for org %d, updated %d", ch.OrgID, n)
+	}
+	return insertLifecycleEventTx(ctx, tx, ch.OrgID, ch.EventType, ch.PlanCode, ch.ActorUserID, ch.Payload, ch.EventKey)
+}
+
+// EnsureAndLockOrgBillingStateTx creates the org's billing row on free_30k when missing, locks it
+// FOR UPDATE, and returns its current plan code. Claim takes this lock before any check, and the
+// Razorpay writers' upserts take the same row lock, so a claim and a Razorpay write cannot interleave.
+func EnsureAndLockOrgBillingStateTx(ctx context.Context, tx *sql.Tx, orgID int64) (string, error) {
+	now := time.Now().UTC()
+	periodStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO org_billing_state (
+			org_id, current_plan_code, billing_period_start, billing_period_end,
+			loc_used_month, loc_blocked, trial_readonly, last_reset_at
+		) VALUES ($1, 'free_30k', $2, $3, 0, FALSE, FALSE, NOW())
+		ON CONFLICT (org_id) DO NOTHING
+	`, orgID, periodStart, periodStart.AddDate(0, 1, 0)); err != nil {
+		return "", fmt.Errorf("ensure billing state: %w", err)
+	}
+	var plan string
+	if err := tx.QueryRowContext(ctx, `SELECT current_plan_code FROM org_billing_state WHERE org_id = $1 FOR UPDATE`, orgID).Scan(&plan); err != nil {
+		return "", fmt.Errorf("lock billing state: %w", err)
+	}
+	return plan, nil
 }

@@ -32,3 +32,13 @@ reason = "echo v4 rate-limiter bypass via spoofed X-Forwarded-For in default con
 id = "GO-2026-6875"
 ignoreUntil = 2027-02-15
 reason = "echo v4 reverse proxy forwards attacker-supplied X-Real-IP to the upstream by default (GHSA-99jh-6h7p-pp36). Fixed only in echo v5 (5.4.0+), a breaking major-version migration from the v4 line used throughout internal/api - not undertaken as a dependency-bump fix. Same mitigation as GO-2026-6872: internal/api/server.go's IPExtractor override means we don't rely on echo's unconditional-trust default. Re-check when planning an echo v5 migration."
+
+[[ignoredVulns]]
+id = "GHSA-ghv9-86vm-4v8m"
+ignoreUntil = 2026-12-15
+reason = "cross-spawn command injection that only happens on Windows when spawning .bat/.cmd files. Fixed in 6.0.7 / 7.1.0, but those were published on 2026-11-28 and are deliberately not adopted while that fresh release ages. Occurrences: ui (@posthog/core inside posthog-js, a browser bundle that never spawns processes) and extension/livereview (eslint, foreground-child, npm-run-all; dev-only). Nothing here runs on Windows in production. Upgrade to cross-spawn 7.1.x / 6.0.10 (overrides) when this expires."
+
+[[ignoredVulns]]
+id = "GHSA-qxr8-q827-836c"
+ignoreUntil = 2027-01-31
+reason = "glob `ignore` patterns lack the braceExpandMax limit (DoS from a crafted pattern). Only fixed in glob 14.0.6+. The only 13.x copy is in extension/livereview, pulled in by @vscode/test-cli and test-exclude (dev-only test tooling, `npm ls glob --omit=dev` is empty) with patterns written by us, never from user input. Same reasoning as GHSA-3g3m-2fjr-6pw4 above."

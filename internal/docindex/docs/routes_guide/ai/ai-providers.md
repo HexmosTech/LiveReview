@@ -21,6 +21,11 @@ typically an owner/admin action (enforced server-side).
 ## Key actions
 
 - Browse supported providers and their connection requirements.
+- On an AppSumo plan, the **LiveReview AI Model** card shows how much of the
+  one-time 30K free LOC on our model is left; once it is used up, add your own
+  key here (an own key is always used first). The helper model (Adaptive
+  Review) always needs your own key on AppSumo plans. See
+  [AppSumo Redemption](../licenses/appsumo-redeem.md).
 - Add/edit/delete an AI connector, including provider-specific forms (e.g.
   Ollama, Bedrock have dedicated forms for their unique config).
 - Set org-wide review AI settings / adaptive review behavior

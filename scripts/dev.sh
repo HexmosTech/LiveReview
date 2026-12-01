@@ -132,17 +132,20 @@ cmd_up() {
 
   echo "Starting tmux session '$SESSION' with 5 windows ..."
 
+  # Each window keeps a shell after its service exits (Ctrl-C or a crash), so the error stays visible
+  # and `restart` can send the start command back into the same window. `trap : INT` stops the Ctrl-C that
+  # `restart` sends from also killing the window's outer shell.
   tmux new-session -d -s "$SESSION" -n api \
-    "bash '$WIN_API'"
+    "trap : INT; bash '$WIN_API'; exec bash"
 
   tmux new-window -t "$SESSION" -n ui \
-    "bash '$WIN_UI'"
+    "trap : INT; bash '$WIN_UI'; exec bash"
 
   tmux new-window -t "$SESSION" -n worker \
-    "bash '$WIN_WORKER'"
+    "trap : INT; bash '$WIN_WORKER'; exec bash"
 
   tmux new-window -t "$SESSION" -n niceurl \
-    "NICEURL=${NICEURL:-niceurl2} bash '$WIN_NICEURL'"
+    "trap : INT; NICEURL=${NICEURL:-niceurl2} bash '$WIN_NICEURL'; exec bash"
 
   tmux new-window -t "$SESSION" -n e2e \
     "NICEURL=${NICEURL:-niceurl2} bash '$WIN_E2E'"

@@ -1,7 +1,7 @@
 // Command backfill-existing-connector-repositories is a one-time maintenance
 // script that populates the repositories (and queues pull_requests) tables
-// for every GitHub/GitLab connector that already existed before that feature
-// shipped.
+// for every connector that already existed before Explore supported its
+// provider (GitHub/GitLab first; Gitea, Bitbucket and Azure DevOps later).
 //
 // Root cause this fixes: repositories/pull_requests are only ever populated
 // by AutoWebhookInstaller.syncRepositoriesAndQueueBackfill, which is only
@@ -11,14 +11,14 @@
 // never discovers new ones for a connector. This script runs that same
 // discovery+backfill logic for every existing connector.
 //
-// This makes real outbound GitHub/GitLab API calls using each connector's
+// This makes real outbound Git provider API calls using each connector's
 // stored PAT (rate-limit usage; some old PATs may be stale/revoked - those
 // connectors are logged and skipped, not fatal). Safe to re-run: repository
 // upserts are idempotent.
 //
 // Usage:
 //
-//	go run ./cmd/backfill-existing-connector-repositories               # every github/gitlab connector
+//	go run ./cmd/backfill-existing-connector-repositories               # every supported connector
 //	go run ./cmd/backfill-existing-connector-repositories -connector-id=25  # just one connector
 package main
 
@@ -34,7 +34,7 @@ import (
 )
 
 func main() {
-	connectorID := flag.Int("connector-id", 0, "Only backfill this connector (integration_tokens.id). Omit to backfill every github/gitlab connector.")
+	connectorID := flag.Int("connector-id", 0, "Only backfill this connector (integration_tokens.id). Omit to backfill every connector of a provider Explore supports (GitHub, GitLab, Gitea, Bitbucket, Azure DevOps).")
 	flag.Parse()
 
 	db, err := database.NewDB()

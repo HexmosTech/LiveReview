@@ -20,6 +20,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
 	"github.com/livereview/internal/aiconnectors"
+	"github.com/livereview/internal/aiselection"
 	"github.com/livereview/internal/api/auth"
 	apimiddleware "github.com/livereview/internal/api/middleware"
 	"github.com/livereview/internal/api/organizations"
@@ -55,6 +56,7 @@ import (
 	"github.com/livereview/internal/sso"
 	"github.com/livereview/internal/teamsbot"
 	storageanalytics "github.com/livereview/storage/analytics"
+	storageappsumo "github.com/livereview/storage/appsumo"
 	"github.com/livereview/storage/core"
 	"github.com/livereview/storage/dashboard"
 	// Import FetchGitLabProfile
@@ -300,6 +302,16 @@ func appContext(port int, versionInfo *VersionInfo) (*Server, error) {
 
 	if err := ensureRequiredBillingSchema(context.Background(), db); err != nil {
 		return nil, err
+	}
+	// AppSumo lifetime plans exist only in Cloud. A tier missing from the catalog file would silently
+	// become Free, and a missing quota policy would break usage settlement, so fail fast instead.
+	if deploymentConfig.IsCloud {
+		if err := license.ValidateAppSumoPlansLoaded(); err != nil {
+			return nil, fmt.Errorf("appsumo plan catalog check failed (%s): %w", planCatalogPath, err)
+		}
+		if err := storageappsumo.CheckSchemaReady(context.Background(), db, appSumoPlanCodeStrings()); err != nil {
+			return nil, err
+		}
 	}
 
 	// Initialize job queue
@@ -764,15 +776,16 @@ func buildOrgSlackConfig(db *sql.DB, cfg slackbot.SlackConfig) (*slackbot.OrgCon
 	}
 
 	return &slackbot.OrgConfig{
-		OrgID:         cfg.OrgID,
-		OrgName:       orgName,
-		SlackBotToken: cfg.BotToken,
-		SlackAppToken: cfg.AppToken,
-		MCPServerURL:  resolveMCPBaseURL(db),
-		MCPHeaders:    map[string]string{"X-API-Key": cfg.APIKey},
-		Connector:     connector,
-		Analytics:     storageanalytics.NewAdHocStore(db),
-		MaxAgentSteps: defaultSlackMaxAgentSteps,
+		OrgID:            cfg.OrgID,
+		OrgName:          orgName,
+		SlackBotToken:    cfg.BotToken,
+		SlackAppToken:    cfg.AppToken,
+		MCPServerURL:     resolveMCPBaseURL(db),
+		MCPHeaders:       map[string]string{"X-API-Key": cfg.APIKey},
+		Connector:        connector,
+		MessageConnector: aiselection.MessageConnector(db, cfg.OrgID),
+		Analytics:        storageanalytics.NewAdHocStore(db),
+		MaxAgentSteps:    defaultSlackMaxAgentSteps,
 	}, nil
 }
 
@@ -1023,14 +1036,15 @@ func startOrgDiscordBots(db *sql.DB) (*discordbot.Bot, error) {
 		}
 
 		orgCfgs = append(orgCfgs, discordbot.OrgConfig{
-			OrgID:         cfg.OrgID,
-			OrgName:       orgName,
-			BotToken:      cfg.BotToken,
-			MCPServerURL:  mcpServerURL,
-			MCPHeaders:    mcpHeaders,
-			Connector:     connector,
-			Analytics:     analyticsEngine,
-			MaxAgentSteps: maxSteps,
+			OrgID:            cfg.OrgID,
+			OrgName:          orgName,
+			BotToken:         cfg.BotToken,
+			MCPServerURL:     mcpServerURL,
+			MCPHeaders:       mcpHeaders,
+			Connector:        connector,
+			MessageConnector: aiselection.MessageConnector(db, cfg.OrgID),
+			Analytics:        analyticsEngine,
+			MaxAgentSteps:    maxSteps,
 		})
 	}
 
@@ -1091,14 +1105,15 @@ func startOrgDiscordBots(db *sql.DB) (*discordbot.Bot, error) {
 								log.Printf("Discord bot env org %d: resolved org name is empty", envOrgID)
 							}
 							orgCfgs = append(orgCfgs, discordbot.OrgConfig{
-								OrgID:         envOrgID,
-								OrgName:       envOrgName,
-								BotToken:      envToken,
-								MCPServerURL:  mcpServerURL,
-								MCPHeaders:    map[string]string{"X-API-Key": envAPIKey},
-								Connector:     connector,
-								Analytics:     analyticsEngine,
-								MaxAgentSteps: maxSteps,
+								OrgID:            envOrgID,
+								OrgName:          envOrgName,
+								BotToken:         envToken,
+								MCPServerURL:     mcpServerURL,
+								MCPHeaders:       map[string]string{"X-API-Key": envAPIKey},
+								Connector:        connector,
+								MessageConnector: aiselection.MessageConnector(db, envOrgID),
+								Analytics:        analyticsEngine,
+								MaxAgentSteps:    maxSteps,
 							})
 							log.Printf("Discord bot: env-var bot configured for org %d (%s)", envOrgID, envOrgName)
 						}
@@ -2114,6 +2129,9 @@ func (s *Server) setupRoutes() {
 	// Razorpay webhook endpoint (public - signature verified in handler)
 	webhookHandler := payment.NewRazorpayWebhookHandler(s.db, os.Getenv("RAZORPAY_WEBHOOK_SECRET"))
 	v1.POST("/webhooks/razorpay", webhookHandler.HandleWebhook)
+
+	// AppSumo licensing (Cloud only; not registered at all on self-hosted).
+	s.registerAppSumoRoutes(v1, authMiddleware)
 }
 
 // Handler for creating PAT integration token, delegates to pat_token.go

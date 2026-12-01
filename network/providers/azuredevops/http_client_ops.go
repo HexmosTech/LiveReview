@@ -48,3 +48,15 @@ func ApplyPATAuth(req *http.Request, pat string) {
 	req.Header.Set("Authorization", BasicAuthHeader(pat))
 	req.Header.Set("Accept", "application/json")
 }
+
+// FetchAPIPage GETs one page of an Azure DevOps API listing with a personal access token. Callers must close
+// resp.Body when err is nil.
+func FetchAPIPage(ctx context.Context, client *http.Client, requestURL, pat string) (*http.Response, error) {
+	req, err := NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	ApplyPATAuth(req, pat)
+	req.Header.Set("User-Agent", "LiveReview/1.0")
+	return Do(client, req)
+}

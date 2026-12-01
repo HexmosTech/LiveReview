@@ -3,10 +3,10 @@ package azuredevops
 import (
 	"encoding/json"
 	"fmt"
-	neturl "net/url"
 	"strings"
 	"time"
 
+	azuredevopsutils "github.com/livereview/internal/providers/azuredevops"
 	"github.com/livereview/internal/prsync"
 )
 
@@ -25,7 +25,7 @@ func (p *AzureDevOpsV2Provider) ConvertPullRequestStateEvent(headers map[string]
 	if err := json.Unmarshal(payload.Resource, &pr); err != nil {
 		return nil, true, fmt.Errorf("failed to parse Azure DevOps pull request resource: %w", err)
 	}
-	repoWebURL := azureRepoWebURL(pr.Repository.RemoteURL)
+	repoWebURL := azuredevopsutils.RepoWebURL(pr.Repository.RemoteURL)
 
 	return &prsync.PullRequestStateEvent{
 		RepositoryProviderID: pr.Repository.ID,
@@ -36,7 +36,7 @@ func (p *AzureDevOpsV2Provider) ConvertPullRequestStateEvent(headers map[string]
 		ProviderPRID:      fmt.Sprintf("%d", pr.PullRequestID),
 		Title:             pr.Title,
 		Description:       pr.Description,
-		State:             normalizeAzureState(pr.Status),
+		State:             prsync.NormalizeAzureDevOpsState(pr.Status),
 		AuthorID:          pr.CreatedBy.ID,
 		AuthorUsername:    pr.CreatedBy.UniqueName,
 		AuthorName:        pr.CreatedBy.DisplayName,
@@ -48,27 +48,6 @@ func (p *AzureDevOpsV2Provider) ConvertPullRequestStateEvent(headers map[string]
 		ProviderUpdatedAt: parseAzureTime(payload.CreatedDate),
 		Metadata:          map[string]interface{}{"action": action},
 	}, true, nil
-}
-
-// azureRepoWebURL drops the "user@" part Azure puts in remoteUrl, giving the repo's browser URL.
-func azureRepoWebURL(remoteURL string) string {
-	u, err := neturl.Parse(remoteURL)
-	if err != nil {
-		return remoteURL
-	}
-	u.User = nil
-	return strings.TrimSuffix(u.String(), "/")
-}
-
-func normalizeAzureState(status string) string {
-	switch status {
-	case "completed":
-		return "merged"
-	case "abandoned":
-		return "closed"
-	default:
-		return "open"
-	}
 }
 
 func parseAzureTime(s string) time.Time {

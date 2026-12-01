@@ -15,6 +15,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/livereview/internal/aiconnectors"
+	"github.com/livereview/internal/aiselection"
 	"github.com/livereview/internal/api/auth"
 	"github.com/livereview/internal/chatstats"
 	"github.com/livereview/internal/livisql"
@@ -180,7 +181,9 @@ func (s *Server) HandleWebChat(c echo.Context) error {
 	connector, err := s.resolveOrgConnector(ctx, orgID)
 	if err != nil {
 		userFriendlyErr := "No active AI Connector configured for your organization. Please add or enable an AI Model Connector in Settings → AI Settings."
-		if !strings.Contains(err.Error(), "no AI connectors") {
+		if errors.Is(err, aiselection.ErrChatNeedsOwnKey) {
+			userFriendlyErr = aiselection.ChatNeedsOwnKeyReply
+		} else if !strings.Contains(err.Error(), "no AI connectors") {
 			userFriendlyErr = fmt.Sprintf("AI Connector error: %s. Please check your AI model settings.", err.Error())
 		}
 		persistReply(userFriendlyErr, nil, nil, nil, "", nil)
@@ -754,6 +757,10 @@ func (s *Server) resolveOrgConnector(ctx context.Context, orgID int64) (*aiconne
 	if len(connectors) == 0 {
 		return nil, fmt.Errorf("no AI connectors configured in this organization")
 	}
+	connectors, err = s.appSumoConnectorOrder(ctx, orgID, connectors)
+	if err != nil {
+		return nil, err
+	}
 	for _, record := range connectors {
 		options := storage.GetConnectorOptions(ctx, record)
 		c, err := aiconnectors.NewConnector(ctx, options)
@@ -763,4 +770,10 @@ func (s *Server) resolveOrgConnector(ctx context.Context, orgID int64) (*aiconne
 		return c, nil
 	}
 	return nil, fmt.Errorf("all AI connectors failed to initialize")
+}
+
+// appSumoConnectorOrder applies the AppSumo AI rules (see aiselection.ChatConnectors) to a connector list.
+func (s *Server) appSumoConnectorOrder(ctx context.Context, orgID int64, connectors []*aiconnectors.ConnectorRecord) ([]*aiconnectors.ConnectorRecord, error) {
+	ordered, _, err := aiselection.ChatConnectors(ctx, s.db, orgID, connectors)
+	return ordered, err
 }

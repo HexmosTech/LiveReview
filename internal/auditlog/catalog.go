@@ -153,6 +153,15 @@ const (
 	ActionPlanChange          Action = "billing.plan.change"
 	ActionPaymentFailed       Action = "billing.payment.failed"
 
+	ActionAppSumoLicenseClaim      Action = "billing.appsumo_license.claim"
+	ActionAppSumoTierChange        Action = "billing.appsumo_license.tier_change"
+	ActionAppSumoLicenseDeactivate Action = "billing.appsumo_license.deactivate"
+	ActionAppSumoWebhookApply      Action = "billing.appsumo_webhook.apply"
+	ActionAppSumoRedemptionLookup  Action = "billing.appsumo_redemption.lookup"
+	ActionAppSumoAdminUnbind       Action = "billing.appsumo_license.admin_unbind"
+	ActionAppSumoAdminRebind       Action = "billing.appsumo_license.admin_rebind"
+	ActionAppSumoAdminSetTier      Action = "billing.appsumo_license.admin_set_tier"
+
 	ActionSettingsUpdate        Action = "settings.update"
 	ActionSettingsSMTPUpdate    Action = "settings.smtp.update"
 	ActionSettingsStorageUpdate Action = "settings.storage.update"
@@ -306,6 +315,14 @@ var actionCatalog = func() map[Action]ActionMeta {
 		sensitive(meta(ActionSubscriptionConfirm, CategoryBilling, "subscription", "Purchase confirmed", "A subscription purchase was confirmed.", SeverityWarning)),
 		sensitive(meta(ActionPlanChange, CategoryBilling, "subscription", "Plan changed", "The organization's plan changed.", SeverityCritical)),
 		meta(ActionPaymentFailed, CategoryBilling, "subscription", "Payment failed", "A billing payment failed.", SeverityWarning),
+		sensitive(meta(ActionAppSumoLicenseClaim, CategoryBilling, "appsumo_license", "AppSumo license claimed", "An AppSumo lifetime license was attached to the organization.", SeverityCritical)),
+		sensitive(meta(ActionAppSumoTierChange, CategoryBilling, "appsumo_license", "AppSumo tier changed", "The organization's AppSumo tier changed after an upgrade or downgrade on AppSumo.", SeverityCritical)),
+		sensitive(meta(ActionAppSumoLicenseDeactivate, CategoryBilling, "appsumo_license", "AppSumo license deactivated", "An AppSumo license was refunded or deactivated and the organization moved to the Free plan.", SeverityCritical)),
+		meta(ActionAppSumoRedemptionLookup, CategoryBilling, "appsumo_license", "AppSumo redemption viewed", "A signed-in user opened an AppSumo redemption to choose an organization.", SeverityInfo),
+		meta(ActionAppSumoWebhookApply, CategoryBilling, "appsumo_license", "AppSumo webhook applied", "A signed AppSumo licensing webhook was recorded.", SeverityInfo),
+		sensitive(meta(ActionAppSumoAdminUnbind, CategoryBilling, "appsumo_license", "AppSumo license unbound", "A super admin detached an AppSumo license from its organization.", SeverityCritical)),
+		sensitive(meta(ActionAppSumoAdminRebind, CategoryBilling, "appsumo_license", "AppSumo license moved", "A super admin attached an AppSumo license to another organization.", SeverityCritical)),
+		sensitive(meta(ActionAppSumoAdminSetTier, CategoryBilling, "appsumo_license", "AppSumo tier set by admin", "A super admin corrected an AppSumo license's tier.", SeverityCritical)),
 
 		sensitive(meta(ActionSettingsUpdate, CategorySettings, "setting", "Settings updated", "Platform or organization settings were changed.", SeverityWarning)),
 		sensitive(meta(ActionSettingsSMTPUpdate, CategorySettings, "setting", "SMTP settings updated", "Outbound email settings were changed.", SeverityCritical)),

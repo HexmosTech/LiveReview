@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { isAppSumoPlanCode } from '../../api/appsumo';
 import { Icons } from '../../components/UIPrimitives';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useOrgContext } from '../../hooks/useOrgContext';
@@ -586,6 +587,27 @@ const TeamCheckout: React.FC = () => {
     });
     rzp.open();
   };
+
+  // AppSumo lifetime orgs change tier on AppSumo; Razorpay checkout is never offered to them (the
+  // backend also rejects it with 409).
+  const checkoutOrg = (userOrganizations || []).find((o: any) => o.id === orgId) as any;
+  if (isAppSumoPlanCode(checkoutOrg?.plan_type)) {
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center px-4">
+        <div className="max-w-md w-full bg-slate-800 border border-slate-700 rounded-lg p-8 text-center">
+          <h2 className="text-lg font-semibold text-white">Your plan is managed by AppSumo</h2>
+          <p className="mt-2 text-sm text-slate-300">To get more reviewed LOC, upgrade your tier on AppSumo.</p>
+          <button
+            type="button"
+            onClick={() => navigate('/settings-subscriptions-overview')}
+            className="mt-6 inline-flex items-center justify-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+          >
+            View my plan
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // Show loader overlay while confirming payment
   if (isConfirming) {

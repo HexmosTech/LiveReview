@@ -1084,6 +1084,19 @@ func (w *WebhookInstallWorker) bitbucketWebhookExists(ctx context.Context, works
 	return nil, nil
 }
 
+// bitbucketWebhookEvents are the events subscribed on every Bitbucket repository webhook, and recorded in
+// webhook_registry. fulfilled (merged) and rejected (declined) keep Explore's PR state current between syncs.
+var bitbucketWebhookEvents = []string{
+	"pullrequest:created",
+	"pullrequest:updated",
+	"pullrequest:fulfilled",
+	"pullrequest:rejected",
+	"pullrequest:approved",
+	"pullrequest:unapproved",
+	"pullrequest:comment_created",
+	"pullrequest:comment_updated",
+}
+
 // installBitbucketWebhook installs a webhook in Bitbucket repository
 func (w *WebhookInstallWorker) installBitbucketWebhook(ctx context.Context, workspace, repo, email, apiToken string, connectorID int) (*BitbucketHook, error) {
 	currentEndpoint, err := w.store.GetWebhookPublicEndpoint(ctx)
@@ -1104,14 +1117,7 @@ func (w *WebhookInstallWorker) installBitbucketWebhook(ctx context.Context, work
 	}
 
 	// Define Bitbucket events we want to subscribe to
-	events := []string{
-		"pullrequest:created",
-		"pullrequest:updated",
-		"pullrequest:approved",
-		"pullrequest:unapproved",
-		"pullrequest:comment_created",
-		"pullrequest:comment_updated",
-	}
+	events := bitbucketWebhookEvents
 
 	payload := BitbucketWebhookPayload{
 		URL:         webhookURL,
@@ -1181,7 +1187,7 @@ func (w *WebhookInstallWorker) updateWebhookRegistryBitbucket(ctx context.Contex
 	webhookID := ""
 	webhookURL := "" // Will be populated from webhook object if available
 	webhookName := "LiveReview Webhook"
-	events := "pullrequest:created,pullrequest:updated,pullrequest:comment_created"
+	events := strings.Join(bitbucketWebhookEvents, ",")
 	status := "manual" // Bitbucket webhooks enable manual trigger
 
 	if webhook != nil {

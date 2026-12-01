@@ -76,7 +76,17 @@ func (awi *AutoWebhookInstaller) processAutoInstallation(ctx context.Context, co
 		return fmt.Errorf("failed to get connector details: %w", err)
 	}
 
-	// Step 2: Check if this connector should have auto-installation
+	// Step 2: Fill Explore (repositories + a PR/MR backfill per repository) for every provider that supports it.
+	// This is independent of webhooks: a self-hosted LiveReview with no public URL still gets its repositories
+	// and PRs through the periodic sync. Best-effort: a failure here is logged and never fails connector setup.
+	// GitHub App connectors are synced by SyncAppConnector instead.
+	if connector.TokenType != storagegithub.TokenTypeGitHubApp && connector.PATToken != "" && supportsRepositorySync(connector.Provider) {
+		if err := awi.syncRepositoriesAndQueueBackfill(ctx, connectorID, connector); err != nil {
+			log.Printf("Warning: repository/PR backfill setup failed for connector %d: %v", connectorID, err)
+		}
+	}
+
+	// Step 3: Check if this connector should have auto-installation
 	if !awi.shouldAutoInstall(connector) {
 		log.Printf("Skipping auto-installation for connector %d (provider: %s)", connectorID, connector.Provider)
 		return nil
@@ -94,17 +104,6 @@ func (awi *AutoWebhookInstaller) processAutoInstallation(ctx context.Context, co
 	}
 
 	log.Printf("Discovered %d projects for connector %d, starting webhook installation", len(projects), connectorID)
-
-	// Step 3.5: Populate the repositories table and queue an initial PR/MR
-	// backfill sync for each repo (GitHub/GitLab only - the unified repo/PR
-	// listing feature is not yet built out for other providers). Best-effort:
-	// failures here are logged but never fail the connector setup, since the
-	// pre-existing webhook installation flow (Step 4) must not regress.
-	if strings.HasPrefix(connector.Provider, "github") || strings.HasPrefix(connector.Provider, "gitlab") {
-		if err := awi.syncRepositoriesAndQueueBackfill(ctx, connectorID, connector); err != nil {
-			log.Printf("Warning: repository/PR backfill setup failed for connector %d: %v", connectorID, err)
-		}
-	}
 
 	// Step 4: Queue webhook installation jobs for all projects
 	return awi.queueWebhookInstallations(ctx, connectorID, projects, connector)
@@ -136,6 +135,13 @@ func (awi *AutoWebhookInstaller) syncRepositoriesAndQueueBackfill(ctx context.Co
 			page, err = github.ListRepositories(ctx, connector.ProviderURL, connector.PATToken, cursor)
 		case strings.HasPrefix(connector.Provider, "gitlab"):
 			page, err = gitlab.ListRepositories(ctx, connector.ProviderURL, connector.PATToken, cursor)
+		case strings.HasPrefix(connector.Provider, "gitea"):
+			page, err = gitea.ListRepositories(ctx, connector.ProviderURL, connector.PATToken, cursor)
+		case strings.HasPrefix(connector.Provider, "bitbucket"):
+			email, _ := connector.Metadata["email"].(string)
+			page, err = bitbucket.ListRepositories(ctx, connector.ProviderURL, email, connector.PATToken, cursor)
+		case strings.HasPrefix(connector.Provider, "azuredevops"):
+			page, err = azuredevops.ListRepositories(ctx, connector.ProviderURL, connector.PATToken, cursor)
 		default:
 			return fmt.Errorf("unsupported provider for repository sync: %s", connector.Provider)
 		}
@@ -245,7 +251,7 @@ func (awi *AutoWebhookInstaller) SyncAppConnector(ctx context.Context, connector
 
 // BackfillAllConnectors runs the same repository discovery + PR backfill
 // queueing that connector-creation triggers (syncRepositoriesAndQueueBackfill),
-// for every existing GitHub/GitLab connector in the database.
+// for every existing connector of a provider that supports it.
 //
 // This exists because TriggerAutoInstallation - the only other caller of
 // syncRepositoriesAndQueueBackfill - fires exclusively at connector-creation
@@ -262,7 +268,8 @@ func (awi *AutoWebhookInstaller) SyncAppConnector(ctx context.Context, connector
 func (awi *AutoWebhookInstaller) BackfillAllConnectors(ctx context.Context) error {
 	rows, err := awi.db.Query(`
 		SELECT id FROM integration_tokens
-		WHERE provider LIKE 'github%' OR provider LIKE 'gitlab%'
+		WHERE provider LIKE 'github%' OR provider LIKE 'gitlab%' OR provider LIKE 'gitea%'
+		   OR provider LIKE 'bitbucket%' OR provider LIKE 'azuredevops%'
 		ORDER BY id
 	`)
 	if err != nil {
@@ -283,7 +290,7 @@ func (awi *AutoWebhookInstaller) BackfillAllConnectors(ctx context.Context) erro
 	}
 	rows.Close()
 
-	log.Printf("BackfillAllConnectors: found %d github/gitlab connectors", len(connectorIDs))
+	log.Printf("BackfillAllConnectors: found %d connectors", len(connectorIDs))
 
 	for _, connectorID := range connectorIDs {
 		if err := awi.BackfillConnector(ctx, connectorID); err != nil {
@@ -375,7 +382,7 @@ func (awi *AutoWebhookInstaller) shouldAutoInstall(connector *ConnectorDetails) 
 	if connector.TokenType == storagegithub.TokenTypeGitHubApp {
 		return false
 	}
-	// Auto-install for GitLab, GitHub, and Gitea providers
+	// Auto-install for GitLab, GitHub, Gitea, Bitbucket and Azure DevOps providers
 	isGitLab := connector.Provider == "gitlab" ||
 		connector.Provider == "gitlab-com" ||
 		connector.Provider == "gitlab-self-hosted"
@@ -388,7 +395,9 @@ func (awi *AutoWebhookInstaller) shouldAutoInstall(connector *ConnectorDetails) 
 
 	isAzureDevOps := strings.HasPrefix(connector.Provider, "azuredevops")
 
-	if !isGitLab && !isGitHub && !isGitea && !isAzureDevOps {
+	isBitbucket := strings.HasPrefix(connector.Provider, "bitbucket")
+
+	if !isGitLab && !isGitHub && !isGitea && !isAzureDevOps && !isBitbucket {
 		return false
 	}
 
@@ -517,4 +526,14 @@ func (awi *AutoWebhookInstaller) recordAutoInstallationError(connectorID int, er
 	if updateErr != nil {
 		log.Printf("Failed to record auto-installation error in metadata for connector %d: %v", connectorID, updateErr)
 	}
+}
+
+// supportsRepositorySync reports whether Explore's repository and PR/MR listing is built for a connector's provider.
+func supportsRepositorySync(provider string) bool {
+	for _, p := range []string{"github", "gitlab", "gitea", "bitbucket", "azuredevops"} {
+		if strings.HasPrefix(provider, p) {
+			return true
+		}
+	}
+	return false
 }

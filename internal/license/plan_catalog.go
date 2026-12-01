@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	storagelicense "github.com/livereview/storage/license"
 )
@@ -31,6 +32,26 @@ type PlanCatalogEntry struct {
 	FeatureFlags       []string               `json:"feature_flags"`
 	TrialPolicy        PlanTrialPolicy        `json:"trial_policy"`
 	EnvelopeVisibility PlanEnvelopeVisibility `json:"envelope_visibility"`
+	// Listed defaults to true when omitted. Unlisted plans are never offered or accepted by
+	// self-serve billing.
+	Listed *bool `json:"listed,omitempty"`
+	// MeteringPriceUSD, when set, replaces monthly_price_usd in quota math only.
+	MeteringPriceUSD *int `json:"metering_price_usd,omitempty"`
+}
+
+// IsListed reports the effective listed value (true when omitted).
+func (e PlanCatalogEntry) IsListed() bool {
+	return e.Listed == nil || *e.Listed
+}
+
+// HasFlag reports whether the entry carries a feature flag.
+func (e PlanCatalogEntry) HasFlag(flag string) bool {
+	for _, f := range e.FeatureFlags {
+		if f == flag {
+			return true
+		}
+	}
+	return false
 }
 
 type PlanCatalog struct {
@@ -40,6 +61,12 @@ type PlanCatalog struct {
 
 // DefaultPlanCatalog returns the launch catalog with paid starter as default.
 func DefaultPlanCatalog() PlanCatalog {
+	catalog := defaultPlanCatalogBase()
+	catalog.Plans = append(catalog.Plans, appSumoCatalogEntries()...)
+	return catalog
+}
+
+func defaultPlanCatalogBase() PlanCatalog {
 	return PlanCatalog{
 		DefaultPlanCode: PlanFree30K,
 		Plans: []PlanCatalogEntry{
@@ -189,6 +216,22 @@ func ValidatePlanCatalog(catalog PlanCatalog) error {
 		if plan.Rank < 0 {
 			return fmt.Errorf("rank must be >= 0 for plan: %s", plan.Code)
 		}
+		if plan.MeteringPriceUSD != nil && *plan.MeteringPriceUSD < 0 {
+			return fmt.Errorf("metering price must be >= 0 for plan: %s", plan.Code)
+		}
+		// Storage-level guards (storage/payment.OrgBillingStateNotAppSumoSQL) identify AppSumo plans by
+		// this prefix, so the prefix and the flag must always go together.
+		if plan.HasFlag(FeatureAppSumoLTD) && !strings.HasPrefix(string(plan.Code), "appsumo_") {
+			return fmt.Errorf("plan with the %s flag must use the appsumo_ prefix: %s", FeatureAppSumoLTD, plan.Code)
+		}
+		if strings.HasPrefix(string(plan.Code), "appsumo_") {
+			if plan.IsListed() {
+				return fmt.Errorf("appsumo plan must set listed=false: %s", plan.Code)
+			}
+			if !plan.HasFlag(FeatureAppSumoLTD) {
+				return fmt.Errorf("appsumo plan must carry the %s flag: %s", FeatureAppSumoLTD, plan.Code)
+			}
+		}
 		if plan.TrialPolicy.Enabled && plan.TrialPolicy.Days <= 0 {
 			return fmt.Errorf("trial days must be > 0 for plan: %s", plan.Code)
 		}
@@ -251,6 +294,12 @@ func SyncPlanDefinitionsFromCatalog(path string) error {
 			MonthlyPriceUSD:  plan.MonthlyPriceUSD,
 			TrialDays:        plan.TrialPolicy.Days,
 			Features:         append([]string(nil), plan.FeatureFlags...),
+			Unlisted:         !plan.IsListed(),
+		}
+		if plan.MeteringPriceUSD != nil {
+			limits := updated[plan.Code]
+			limits.MeteringPriceUSD = *plan.MeteringPriceUSD
+			updated[plan.Code] = limits
 		}
 	}
 

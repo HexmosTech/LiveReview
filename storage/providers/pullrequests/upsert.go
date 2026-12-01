@@ -153,6 +153,10 @@ type PullRequestUpsert struct {
 	ProviderUpdatedAt time.Time
 	LastSyncedSource  string // "webhook" | "poll" | "backfill"
 	Metadata          map[string]interface{}
+	// Authoritative applies the write even when ProviderUpdatedAt isn't newer than the stored one. For listings
+	// from a provider with no "last updated" date on a PR (Azure DevOps), where ProviderUpdatedAt is only the
+	// created/closed date and can't order writes. The stored provider_updated_at never moves backwards.
+	Authoritative bool
 }
 
 // UpsertPullRequest inserts or updates a pull_requests row keyed by
@@ -202,13 +206,14 @@ func (s *Store) UpsertPullRequest(pr PullRequestUpsert) (int64, error) {
 			source_branch = EXCLUDED.source_branch,
 			target_branch = EXCLUDED.target_branch,
 			web_url = EXCLUDED.web_url,
-			provider_updated_at = EXCLUDED.provider_updated_at,
+			provider_updated_at = GREATEST(pull_requests.provider_updated_at, EXCLUDED.provider_updated_at),
 			last_synced_at = now(),
 			last_synced_source = EXCLUDED.last_synced_source,
 			metadata = EXCLUDED.metadata,
 			updated_at = now()
 		WHERE pull_requests.provider_updated_at IS NULL
 		   OR EXCLUDED.provider_updated_at >= pull_requests.provider_updated_at
+		   OR $20
 		RETURNING id
 	`
 	var id int64
@@ -216,7 +221,7 @@ func (s *Store) UpsertPullRequest(pr PullRequestUpsert) (int64, error) {
 		pr.RepositoryID, pr.OrgID, pr.Provider, pr.ProviderPRID, pr.Number, pr.Title, pr.Description, pr.State,
 		pr.AuthorID, pr.AuthorUsername, pr.AuthorName, pr.AuthorAvatarURL,
 		pr.SourceBranch, pr.TargetBranch, pr.WebURL,
-		providerCreatedAt, providerUpdatedAt, lastSyncedSource, metadataJSON,
+		providerCreatedAt, providerUpdatedAt, lastSyncedSource, metadataJSON, pr.Authoritative,
 	).Scan(&id)
 
 	if err == sql.ErrNoRows {

@@ -1564,7 +1564,7 @@ func (s *SubscriptionService) ConfirmPurchase(req *PurchaseConfirmationRequest, 
 			trialEndsAtValue = trialEndsAt
 		}
 
-		_, err = tx.Exec(`
+		res, err := tx.Exec(`
 			INSERT INTO org_billing_state (
 				org_id,
 				current_plan_code,
@@ -1596,18 +1596,27 @@ func (s *SubscriptionService) ConfirmPurchase(req *PurchaseConfirmationRequest, 
 				trial_readonly = FALSE,
 				loc_blocked = FALSE,
 				updated_at = NOW()
+			WHERE `+storagepayment.OrgBillingStateNotAppSumoSQL+`
 		`, orgID, resolvedPlanCode.String(), periodStart, periodEnd, trialStartedAtValue, trialEndsAtValue)
 		if err != nil {
 			return fmt.Errorf("failed to update org billing state for confirmed purchase: %w", err)
 		}
 
-		// Provision the default AI connectors ("LiveReview AI Model") for the
-		// organization, one per role. Each role's display_order is shifted
-		// and inserted independently, matching the per-role ordering model
-		// GetMaxDisplayOrderByRole already uses elsewhere in the connector API.
-		for _, role := range []string{"leader", "helper"} {
-			if err := storageaiconnectors.EnsureManagedConnector(tx, int64(orgID), aidefault.ProviderName, role); err != nil {
+		if n, _ := res.RowsAffected(); n == 0 {
+			// AppSumo org: its plan is owned by the AppSumo license. Leave billing state and AI
+			// connectors alone and flag the captured payment for manual follow-up.
+			if err := storagepayment.RecordRazorpayWriteSkippedAppSumoTx(context.Background(), tx, int64(orgID), int64(dbSubscriptionID), "confirm_purchase_upsert", req.RazorpaySubscriptionID); err != nil {
 				return err
+			}
+		} else {
+			// Provision the default AI connectors ("LiveReview AI Model") for the
+			// organization, one per role. Each role's display_order is shifted
+			// and inserted independently, matching the per-role ordering model
+			// GetMaxDisplayOrderByRole already uses elsewhere in the connector API.
+			for _, role := range []string{"leader", "helper"} {
+				if err := storageaiconnectors.EnsureManagedConnector(tx, int64(orgID), aidefault.ProviderName, role); err != nil {
+					return err
+				}
 			}
 		}
 	}

@@ -1119,6 +1119,11 @@ func (p *UnifiedProcessorV2Impl) generateLLMResponseV2(ctx context.Context, prom
 	if len(connectors) == 0 {
 		return "", nil, fmt.Errorf("no Leader AI connector configured for organization %d", orgID)
 	}
+	// AppSumo orgs: replies follow the same AI rules as their reviews (own key first, our model only while
+	// the free allowance lasts).
+	if connectors, err = p.server.appSumoConnectorOrder(ctx, orgID, connectors); err != nil {
+		return "", nil, err
+	}
 
 	// Use the first available leader connector (could be enhanced with priority logic)
 	connectorRecord := connectors[0]
