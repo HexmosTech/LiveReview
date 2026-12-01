@@ -64,11 +64,14 @@ func MessageConnector(db *sql.DB, orgID int64) func(context.Context) (*aiconnect
 		if err != nil || !isAppSumo {
 			return nil, err
 		}
+		var lastErr error
 		for _, record := range records {
-			if c, err := aiconnectors.NewConnector(ctx, storage.GetConnectorOptions(ctx, record)); err == nil {
+			c, err := aiconnectors.NewConnector(ctx, storage.GetConnectorOptions(ctx, record))
+			if err == nil {
 				return c, nil
 			}
+			lastErr = err
 		}
-		return nil, fmt.Errorf("all AI connectors failed to initialize")
+		return nil, fmt.Errorf("all AI connectors failed to initialize: %w", lastErr)
 	}
 }
