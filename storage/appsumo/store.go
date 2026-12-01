@@ -367,6 +367,9 @@ func (s *Store) ListLicenses(ctx context.Context, limit, offset int) ([]AdminLic
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
+	if offset < 0 {
+		offset = 0
+	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT l.license_key::text, l.tier, l.status, l.org_id, l.superseded_by::text, l.prev_license_key::text, l.change_plan_url,
 		       l.last_event_created_at, l.last_event_rank, l.claimed_by_user_id, l.claimed_at, l.source, l.test, l.created_at, l.updated_at,

@@ -409,7 +409,10 @@ func (h *appSumoHandlers) AdminRebind(c echo.Context) error {
 	var req struct {
 		OrgID int64 `json:"org_id"`
 	}
-	if err := c.Bind(&req); err != nil || req.OrgID <= 0 {
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	}
+	if req.OrgID <= 0 {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "org_id is required"})
 	}
 	res, err := h.svc.AdminRebind(c.Request().Context(), key, req.OrgID, adminActorID(c), h.adminAudit(c, auditlog.ActionAppSumoAdminRebind, key))
