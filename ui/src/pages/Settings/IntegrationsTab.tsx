@@ -1,14 +1,28 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { SiSentry } from 'react-icons/si';
+import { LuSearch } from 'react-icons/lu';
+import {
+    ColumnDef,
+    RowSelectionState,
+    SortingState,
+    getCoreRowModel,
+    getFilteredRowModel,
+    getPaginationRowModel,
+    getSortedRowModel,
+    useReactTable,
+} from '@tanstack/react-table';
 import { Button, Alert, Icons, Tabs, Select, Toggle, Spinner, Input } from '../../components/UIPrimitives';
+import { ClientTable } from '../../components/DataTable/ClientTable';
+import { SortIcon, SortableHeaderLabel, HeaderFilterPopover } from '../../components/DataTable/HeaderControls';
 import apiClient, { authFetch } from '../../api/apiClient';
 import { useOrgContext } from '../../hooks/useOrgContext';
 import { isCloudMode } from '../../utils/deploymentMode';
 import { notify } from '../../utils/notify';
 import {
     SentryOrgConfig,
+    SentrySignalsPage,
     getSentryConfig,
     putSentryConfig,
     testSentryConfig,
@@ -16,6 +30,7 @@ import {
     putSentryProjectLink,
     deleteSentryProjectLink,
     triggerSentryBackfill,
+    getSentryRepoSignals,
 } from '../../api/sentryIntegration';
 import { getRepositories } from '../../api/repositories';
 import { Repository } from '../../types/explore';
@@ -98,14 +113,7 @@ const IntegrationsTab: React.FC = () => {
             {activeTab === 'slack' && (isCloudMode() ? chatEnterpriseNotice('Slack') : <SlackIntegration currentOrg={currentOrg} />)}
             {activeTab === 'teams' && (isCloudMode() ? chatEnterpriseNotice('Microsoft Teams') : <TeamsIntegration currentOrg={currentOrg} />)}
             {activeTab === 'discord' && (isCloudMode() ? chatEnterpriseNotice('Discord') : <DiscordIntegration currentOrg={currentOrg} />)}
-            {activeTab === 'sentry' && (
-                <div className="space-y-4">
-                    <p className="text-sm text-slate-300">
-                        Connect Sentry to feed real production error outcomes into LiveReview's risk model.
-                    </p>
-                    <SentryIntegration currentOrg={currentOrg} />
-                </div>
-            )}
+            {activeTab === 'sentry' && <SentryIntegration currentOrg={currentOrg} />}
         </div>
     );
 };
@@ -1201,16 +1209,45 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
     // Bulk repo<->Sentry project mapping table, shown once connected - this is the primary flow
     // (not RepoSentrySection.tsx, which is single-repo detail/signals view only; doing hundreds
     // of repos one at a time there doesn't scale, so this card is the unified bulk place both to
-    // map and to correct mappings later).
-    const [repos, setRepos] = useState<Repository[]>([]);
-    const [reposTotal, setReposTotal] = useState(0);
+    // map and to correct mappings later). The full repo list is fetched once and then
+    // sorted/searched/paginated entirely client-side (ClientTable) - repo counts here are small
+    // enough that this is simpler and flicker-free compared to round-tripping the server on every
+    // page click or column sort (which was the previous, visibly janky, implementation).
+    const [allRepos, setAllRepos] = useState<Repository[]>([]);
     const [reposLoading, setReposLoading] = useState(false);
-    const [reposPage, setReposPage] = useState(1);
-    const [reposSearchInput, setReposSearchInput] = useState('');
-    const [reposSearch, setReposSearch] = useState('');
+    const [reposError, setReposError] = useState<string | null>(null);
     const [rowBusy, setRowBusy] = useState<Record<number, boolean>>({});
     const [bulkMapping, setBulkMapping] = useState(false);
-    const REPOS_PER_PAGE = 20;
+    const [detailRepo, setDetailRepo] = useState<Repository | null>(null);
+    // Default sort: mapped repos first (requirement: "whatever is matched should show up"),
+    // implemented as a real, user-toggleable column sort rather than a one-off special case -
+    // the accessor returns '' for unmapped repos, which naturally sorts before any real project
+    // name, so descending puts every mapped repo ahead of every unmapped one.
+    const [sorting, setSorting] = useState<SortingState>([{ id: 'sentry_project', desc: true }]);
+    const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+    const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 20 });
+    const REPOS_PAGE_SIZE = 200;
+
+    const loadAllRepos = useCallback(async () => {
+        if (!currentOrg) return;
+        setReposLoading(true);
+        setReposError(null);
+        try {
+            let page = 1;
+            let acc: Repository[] = [];
+            for (;;) {
+                const r = await getRepositories({ page, perPage: REPOS_PAGE_SIZE });
+                acc = acc.concat(r.repositories);
+                if (acc.length >= r.total || r.repositories.length === 0 || page > 25) break;
+                page += 1;
+            }
+            setAllRepos(acc);
+        } catch (e: any) {
+            setReposError(e?.message || 'Failed to load repositories');
+        } finally {
+            setReposLoading(false);
+        }
+    }, [currentOrg?.id]);
 
     const loadConfig = useCallback(async () => {
         if (!currentOrg) return;
@@ -1233,40 +1270,24 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
         loadConfig();
     }, [loadConfig]);
 
-    const loadRepos = useCallback(async () => {
-        if (!currentOrg || !config?.configured) return;
-        setReposLoading(true);
-        try {
-            const r = await getRepositories({ page: reposPage, perPage: REPOS_PER_PAGE, search: reposSearch || undefined });
-            setRepos(r.repositories);
-            setReposTotal(r.total);
-        } catch {
-            setRepos([]);
-            setReposTotal(0);
-        } finally {
-            setReposLoading(false);
-        }
-    }, [currentOrg?.id, config?.configured, reposPage, reposSearch]);
-
     useEffect(() => {
-        loadRepos();
-    }, [loadRepos]);
-
-    // Debounce the search box so every keystroke doesn't fire a request.
-    useEffect(() => {
-        const t = setTimeout(() => {
-            setReposPage(1);
-            setReposSearch(reposSearchInput);
-        }, 300);
-        return () => clearTimeout(t);
-    }, [reposSearchInput]);
+        if (config?.configured) loadAllRepos();
+    }, [config?.configured, loadAllRepos]);
 
     const projectOptions = [
         { value: '', label: 'Unmapped' },
         ...(config?.sentry_projects || []).map((p) => ({ value: p.slug, label: p.name || p.slug })),
     ];
 
-    const linkFor = (repoId: number) => config?.sentry_project_links?.find((l) => l.repository_id === repoId);
+    const linkFor = useCallback(
+        (repoId: number) => config?.sentry_project_links?.find((l) => l.repository_id === repoId),
+        [config?.sentry_project_links],
+    );
+
+    const projectNameFor = useCallback(
+        (slug: string) => config?.sentry_projects?.find((p) => p.slug === slug)?.name || slug,
+        [config?.sentry_projects],
+    );
 
     const setRowBusyState = (repoId: number, busy: boolean) =>
         setRowBusy((prev) => ({ ...prev, [repoId]: busy }));
@@ -1316,14 +1337,24 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
         }
     };
 
-    // Fuzzy-match every currently-unmapped repo on this page against the Sentry project list and
-    // save every suggestion above the threshold in one go - the bulk-correction/bulk-setup action
-    // for orgs with many repos, instead of repeating the single-repo flow by hand each time.
-    const handleAutoMapPage = async () => {
+    const selectedRepoIds = useMemo(
+        () => Object.keys(rowSelection).filter((id) => rowSelection[id]).map(Number),
+        [rowSelection],
+    );
+
+    // Fuzzy-match unmapped repos against the Sentry project list and save every suggestion above
+    // the threshold in one go. Gmail-style default: with nothing selected, this acts on every
+    // unmapped repo across the whole org (not just the current page/selection) - the "auto-map
+    // effort" that should just happen by default. Selecting rows (one, several, or "select all
+    // N") narrows it to just that selection, mirroring Gmail's own select-then-bulk-act pattern.
+    const handleAutoMap = async () => {
         if (!currentOrg || !config?.sentry_projects?.length) return;
         setBulkMapping(true);
         try {
-            const candidates = repos.filter((r) => !linkFor(r.id)?.sentry_project_slug);
+            const pool = selectedRepoIds.length > 0
+                ? allRepos.filter((r) => selectedRepoIds.includes(r.id))
+                : allRepos;
+            const candidates = pool.filter((r) => !linkFor(r.id)?.sentry_project_slug);
             const matches = candidates
                 .map((r) => ({
                     repo: r,
@@ -1331,11 +1362,12 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
                 }))
                 .filter((m): m is { repo: Repository; match: NonNullable<typeof m.match> } => !!m.match);
             if (matches.length === 0) {
-                notify.info('No confident automatic matches found for the unmapped repos on this page.');
+                notify.info('No confident automatic matches found.');
                 return;
             }
             await Promise.all(matches.map((m) => putSentryProjectLink(currentOrg.id, m.repo.id, { sentry_project_slug: m.match.slug })));
             await loadConfig();
+            setRowSelection({});
             notify.success(`Auto-mapped ${matches.length} repositor${matches.length === 1 ? 'y' : 'ies'} to a matching Sentry project.`);
         } catch (e: any) {
             notify.error(e?.message || 'Failed to auto-map some repositories');
@@ -1421,6 +1453,202 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
         }
     };
 
+    const repoColumns = useMemo<ColumnDef<Repository>[]>(() => [
+        {
+            id: 'select',
+            size: 32,
+            enableSorting: false,
+            header: ({ table }) => (
+                <input
+                    type="checkbox"
+                    checked={table.getIsAllPageRowsSelected()}
+                    ref={(el) => {
+                        if (el) el.indeterminate = table.getIsSomePageRowsSelected() && !table.getIsAllPageRowsSelected();
+                    }}
+                    onChange={table.getToggleAllPageRowsSelectedHandler()}
+                    aria-label="Select all repositories on this page"
+                    className="h-4 w-4 rounded border-slate-500 bg-slate-700 text-blue-500 focus:ring-blue-500"
+                />
+            ),
+            cell: ({ row }) => (
+                <input
+                    type="checkbox"
+                    checked={row.getIsSelected()}
+                    onChange={row.getToggleSelectedHandler()}
+                    aria-label={`Select ${row.original.full_name}`}
+                    className="h-4 w-4 rounded border-slate-500 bg-slate-700 text-blue-500 focus:ring-blue-500"
+                />
+            ),
+        },
+        {
+            id: 'repository',
+            size: 260,
+            accessorKey: 'full_name',
+            filterFn: 'includesString',
+            header: ({ column }) => (
+                <div className="flex items-center justify-between gap-2">
+                    <SortableHeaderLabel label="Repository" onToggle={column.getToggleSortingHandler()} />
+                    <div className="flex items-center gap-2">
+                        <SortIcon sorted={column.getIsSorted()} onToggle={column.getToggleSortingHandler()} />
+                        <HeaderFilterPopover icon={LuSearch} label="Search repositories">
+                            <Input
+                                placeholder="Search repositories..."
+                                value={(column.getFilterValue() as string) ?? ''}
+                                onChange={(e) => column.setFilterValue(e.target.value || undefined)}
+                                aria-label="Search repositories"
+                                className="text-sm"
+                            />
+                        </HeaderFilterPopover>
+                    </div>
+                </div>
+            ),
+            cell: ({ row }) => (
+                <span className="text-slate-200 truncate block max-w-[18rem]" title={row.original.full_name}>
+                    {row.original.full_name}
+                </span>
+            ),
+        },
+        {
+            id: 'sentry_project',
+            size: 240,
+            // '' for unmapped repos sorts before any real project name, so the default
+            // descending sort (set as the initial `sorting` state) puts mapped repos first.
+            accessorFn: (repo) => {
+                const slug = linkFor(repo.id)?.sentry_project_slug;
+                return slug ? projectNameFor(slug) : '';
+            },
+            header: ({ column }) => (
+                <div className="flex items-center justify-between gap-2">
+                    <SortableHeaderLabel label="Sentry project" onToggle={column.getToggleSortingHandler()} />
+                    <SortIcon sorted={column.getIsSorted()} onToggle={column.getToggleSortingHandler()} />
+                </div>
+            ),
+            cell: ({ row }) => {
+                const repo = row.original;
+                const link = linkFor(repo.id);
+                const busy = !!rowBusy[repo.id];
+                const suggestion = !link?.sentry_project_slug && config?.sentry_projects?.length
+                    ? bestMatch(repo.name, config.sentry_projects, (p) => p.slug) || bestMatch(repo.name, config.sentry_projects, (p) => p.name)
+                    : null;
+                return (
+                    <div>
+                        <div className="flex items-center gap-2">
+                            <Select
+                                value={link?.sentry_project_slug || ''}
+                                onChange={(e) => handleProjectChange(repo, e.target.value)}
+                                disabled={busy}
+                                options={projectOptions}
+                                className="!py-1 text-xs min-w-[10rem]"
+                            />
+                            {busy && <Spinner size="sm" />}
+                        </div>
+                        {suggestion && (
+                            <button
+                                type="button"
+                                className="mt-1 text-[11px] text-blue-400 hover:text-blue-300 underline"
+                                onClick={() => handleProjectChange(repo, suggestion.slug)}
+                            >
+                                Suggested: {suggestion.name || suggestion.slug}
+                            </button>
+                        )}
+                    </div>
+                );
+            },
+        },
+        {
+            id: 'enabled',
+            size: 90,
+            accessorFn: (repo) => !!linkFor(repo.id)?.enabled,
+            header: ({ column }) => (
+                <div className="flex items-center justify-between gap-2">
+                    <SortableHeaderLabel label="Enabled" onToggle={column.getToggleSortingHandler()} />
+                    <SortIcon sorted={column.getIsSorted()} onToggle={column.getToggleSortingHandler()} />
+                </div>
+            ),
+            cell: ({ row }) => {
+                const repo = row.original;
+                const link = linkFor(repo.id);
+                const busy = !!rowBusy[repo.id];
+                return (
+                    <Toggle
+                        checked={!!link?.enabled}
+                        onChange={(enabled) => handleToggleEnabled(repo, enabled)}
+                        disabled={busy || !link?.sentry_project_slug}
+                        aria-label={`Enable Sentry signals for ${repo.full_name}`}
+                    />
+                );
+            },
+        },
+        {
+            id: 'import',
+            size: 220,
+            accessorFn: (repo) => {
+                const status = linkFor(repo.id)?.backfill_status;
+                return status === 'done' ? 3 : status === 'running' ? 2 : status === 'error' ? 1 : 0;
+            },
+            header: ({ column }) => (
+                <div className="flex items-center justify-between gap-2">
+                    <SortableHeaderLabel label="Import" onToggle={column.getToggleSortingHandler()} />
+                    <SortIcon sorted={column.getIsSorted()} onToggle={column.getToggleSortingHandler()} />
+                </div>
+            ),
+            cell: ({ row }) => {
+                const repo = row.original;
+                const link = linkFor(repo.id);
+                const busy = !!rowBusy[repo.id];
+                const status = link?.backfill_status;
+                if (!link?.sentry_project_slug) {
+                    return <span className="text-xs text-slate-600">-</span>;
+                }
+                if (status === 'running') {
+                    return (
+                        <span className="inline-flex items-center gap-1.5 text-xs text-blue-300">
+                            <Spinner size="sm" /> Importing…
+                        </span>
+                    );
+                }
+                if (status === 'done') {
+                    return (
+                        <span className="text-xs text-green-300">
+                            Done ({link.events_imported} issues)
+                            <button type="button" className="ml-2 text-blue-400 hover:text-blue-300 underline" onClick={() => handleImportHistory(repo)}>Re-import</button>
+                            <button type="button" className="ml-2 text-blue-400 hover:text-blue-300 underline" onClick={() => setDetailRepo(repo)}>Details</button>
+                        </span>
+                    );
+                }
+                if (status === 'error') {
+                    return (
+                        <span className="text-xs text-red-300" title={link.backfill_error}>
+                            Failed
+                            <button type="button" className="ml-2 text-blue-400 hover:text-blue-300 underline" onClick={() => handleImportHistory(repo)}>Retry</button>
+                        </span>
+                    );
+                }
+                return (
+                    <button type="button" disabled={busy} className="text-xs font-medium text-blue-400 hover:text-blue-300 underline disabled:opacity-50" onClick={() => handleImportHistory(repo)}>
+                        Import history
+                    </button>
+                );
+            },
+        },
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    ], [config, rowBusy, linkFor, projectNameFor]);
+
+    const repoTable = useReactTable({
+        data: allRepos,
+        columns: repoColumns,
+        getRowId: (repo) => String(repo.id),
+        getCoreRowModel: getCoreRowModel(),
+        getSortedRowModel: getSortedRowModel(),
+        getFilteredRowModel: getFilteredRowModel(),
+        getPaginationRowModel: getPaginationRowModel(),
+        enableRowSelection: true,
+        state: { sorting, rowSelection, pagination },
+        onSortingChange: setSorting,
+        onRowSelectionChange: setRowSelection,
+        onPaginationChange: setPagination,
+    });
+
     return (
         <div className="bg-slate-800 rounded-lg border border-slate-700 overflow-hidden">
             <div className="p-5">
@@ -1493,133 +1721,74 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
                                     </div>
                                 </div>
 
-                                <div className="mt-4 rounded-lg border border-slate-700 bg-slate-900/40 p-4">
-                                    <div className="flex items-start justify-between gap-3 flex-wrap">
+                                <div className="mt-5 pt-4 border-t border-slate-700/60">
+                                    <div className="flex items-start justify-between gap-3 flex-wrap mb-3">
                                         <div>
                                             <h5 className="text-sm font-semibold text-slate-200">Repository mapping</h5>
                                             <p className="mt-1 text-xs text-slate-400 leading-relaxed max-w-xl">
-                                                Map each repository to a Sentry project to feed its production error outcomes into the risk model. Mappings can be changed or corrected here any time.
+                                                Map each repository to a Sentry project to feed its production error outcomes into the risk model.
                                             </p>
                                         </div>
                                         <Button
                                             size="sm"
                                             variant="outline"
                                             className="!px-2 !py-1 border-blue-500/60 text-blue-300 hover:border-blue-400 hover:bg-blue-500/10 hover:text-blue-200 flex-shrink-0"
-                                            onClick={handleAutoMapPage}
+                                            onClick={handleAutoMap}
                                             isLoading={bulkMapping}
-                                            disabled={!config.sentry_projects?.length}
+                                            disabled={!config.sentry_projects?.length || reposLoading}
                                         >
-                                            Auto-map this page
+                                            {selectedRepoIds.length > 0 ? `Auto-map selected (${selectedRepoIds.length})` : 'Auto-map all unmapped'}
                                         </Button>
                                     </div>
 
-                                    <div className="mt-3">
-                                        <Input
-                                            value={reposSearchInput}
-                                            onChange={(e) => setReposSearchInput(e.target.value)}
-                                            placeholder="Search repositories by name..."
-                                            className="max-w-sm"
-                                        />
-                                    </div>
-
-                                    {reposLoading ? (
-                                        <div className="mt-3 flex justify-center py-6"><Spinner size="sm" /></div>
-                                    ) : repos.length === 0 ? (
-                                        <p className="mt-3 text-xs text-slate-500">
-                                            {reposSearch
-                                                ? 'No repositories match that search.'
-                                                : (
-                                                    <>No repositories yet - connect a Git provider under{' '}
-                                                        <Link to="/git" className="text-blue-400 hover:text-blue-300 underline">Git Providers</Link>{' '}
-                                                        first.
-                                                    </>
-                                                )}
-                                        </p>
-                                    ) : (
-                                        <>
-                                            <div className="mt-3 border border-slate-700/60 rounded-lg overflow-hidden">
-                                                <table className="w-full text-sm">
-                                                    <thead>
-                                                        <tr className="bg-slate-800/80 text-left text-[11px] uppercase tracking-wide text-slate-400">
-                                                            <th className="px-3 py-2 font-medium">Repository</th>
-                                                            <th className="px-3 py-2 font-medium">Sentry project</th>
-                                                            <th className="px-3 py-2 font-medium">Enabled</th>
-                                                            <th className="px-3 py-2 font-medium">Import</th>
-                                                        </tr>
-                                                    </thead>
-                                                    <tbody className="divide-y divide-slate-700/60">
-                                                        {repos.map((repo) => {
-                                                            const repoLink = linkFor(repo.id);
-                                                            const busy = !!rowBusy[repo.id];
-                                                            const status = repoLink?.backfill_status;
-                                                            return (
-                                                                <tr key={repo.id} className="bg-slate-800/40">
-                                                                    <td className="px-3 py-2 align-middle">
-                                                                        <span className="text-slate-200 truncate block max-w-[16rem]" title={repo.full_name}>{repo.full_name}</span>
-                                                                    </td>
-                                                                    <td className="px-3 py-2 align-middle">
-                                                                        <div className="flex items-center gap-2">
-                                                                            <Select
-                                                                                value={repoLink?.sentry_project_slug || ''}
-                                                                                onChange={(e) => handleProjectChange(repo, e.target.value)}
-                                                                                disabled={busy}
-                                                                                options={projectOptions}
-                                                                                className="!py-1 text-xs min-w-[10rem]"
-                                                                            />
-                                                                            {busy && <Spinner size="sm" />}
-                                                                        </div>
-                                                                    </td>
-                                                                    <td className="px-3 py-2 align-middle">
-                                                                        <Toggle
-                                                                            checked={!!repoLink?.enabled}
-                                                                            onChange={(enabled) => handleToggleEnabled(repo, enabled)}
-                                                                            disabled={busy || !repoLink?.sentry_project_slug}
-                                                                            aria-label={`Enable Sentry signals for ${repo.full_name}`}
-                                                                        />
-                                                                    </td>
-                                                                    <td className="px-3 py-2 align-middle">
-                                                                        {!repoLink?.sentry_project_slug ? (
-                                                                            <span className="text-xs text-slate-600">-</span>
-                                                                        ) : status === 'running' ? (
-                                                                            <span className="inline-flex items-center gap-1.5 text-xs text-blue-300"><Spinner size="sm" /> Importing…</span>
-                                                                        ) : status === 'done' ? (
-                                                                            <span className="text-xs text-green-300">
-                                                                                Done ({repoLink.events_imported} issues)
-                                                                                <button type="button" className="ml-2 text-blue-400 hover:text-blue-300 underline" onClick={() => handleImportHistory(repo)}>Re-import</button>
-                                                                            </span>
-                                                                        ) : status === 'error' ? (
-                                                                            <span className="text-xs text-red-300" title={repoLink.backfill_error}>
-                                                                                Failed
-                                                                                <button type="button" className="ml-2 text-blue-400 hover:text-blue-300 underline" onClick={() => handleImportHistory(repo)}>Retry</button>
-                                                                            </span>
-                                                                        ) : (
-                                                                            <button type="button" disabled={busy} className="text-xs font-medium text-blue-400 hover:text-blue-300 underline disabled:opacity-50" onClick={() => handleImportHistory(repo)}>
-                                                                                Import history
-                                                                            </button>
-                                                                        )}
-                                                                    </td>
-                                                                </tr>
-                                                            );
-                                                        })}
-                                                    </tbody>
-                                                </table>
-                                            </div>
-                                            <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
-                                                <span>
-                                                    {reposTotal} repositor{reposTotal === 1 ? 'y' : 'ies'} total
-                                                    {config.sentry_project_links && (
-                                                        <> · {config.sentry_project_links.filter((l) => l.sentry_project_slug).length} mapped</>
-                                                    )}
-                                                </span>
-                                                <div className="flex items-center gap-2">
-                                                    <Button size="sm" variant="ghost" disabled={reposPage <= 1} onClick={() => setReposPage((p) => p - 1)}>Previous</Button>
-                                                    <span>Page {reposPage} of {Math.max(1, Math.ceil(reposTotal / REPOS_PER_PAGE))}</span>
-                                                    <Button size="sm" variant="ghost" disabled={reposPage >= Math.ceil(reposTotal / REPOS_PER_PAGE)} onClick={() => setReposPage((p) => p + 1)}>Next</Button>
-                                                </div>
-                                            </div>
-                                        </>
+                                    {selectedRepoIds.length > 0 && (
+                                        <div className="mb-3 flex items-center justify-between gap-3 rounded-md bg-blue-500/10 border border-blue-500/30 px-3 py-2 text-sm text-blue-200">
+                                            <span>{selectedRepoIds.length} selected</span>
+                                            <button type="button" className="underline hover:text-blue-100" onClick={() => setRowSelection({})}>Clear selection</button>
+                                        </div>
                                     )}
+
+                                    {/* Gmail-style "select all N" escalation: ticking every row on the current page offers to
+                                        extend the selection to every repository the search/filter currently matches. */}
+                                    {repoTable.getIsAllPageRowsSelected() && repoTable.getFilteredRowModel().rows.length > repoTable.getRowModel().rows.length && (
+                                        <div className="mb-3 text-xs text-slate-400">
+                                            All {repoTable.getRowModel().rows.length} repositories on this page are selected.{' '}
+                                            <button
+                                                type="button"
+                                                className="text-blue-400 hover:text-blue-300 underline"
+                                                onClick={() => {
+                                                    const all: RowSelectionState = {};
+                                                    repoTable.getFilteredRowModel().rows.forEach((r) => { all[r.id] = true; });
+                                                    setRowSelection(all);
+                                                }}
+                                            >
+                                                Select all {repoTable.getFilteredRowModel().rows.length} repositories
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    <ClientTable
+                                        table={repoTable}
+                                        columnWidths={['3rem', '26%', '28%', '12%', '26%']}
+                                        loading={reposLoading}
+                                        loadingLabel="Loading repositories..."
+                                        error={reposError}
+                                        onRetry={loadAllRepos}
+                                        isEmpty={allRepos.length === 0}
+                                        empty={{
+                                            title: 'No repositories yet',
+                                            description: 'Connect a Git provider under Git Providers first.',
+                                            action: (
+                                                <Link to="/git" className="text-blue-400 hover:text-blue-300 underline text-sm">Git Providers</Link>
+                                            ),
+                                        }}
+                                        pageSizeOptions={[10, 20, 50]}
+                                    />
                                 </div>
+
+                                {detailRepo && currentOrg && (
+                                    <ImportDetailModal repo={detailRepo} orgId={currentOrg.id} onClose={() => setDetailRepo(null)} />
+                                )}
                             </>
                         ) : (
                             <div className="mt-4 space-y-5">
@@ -1776,6 +1945,142 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
                 document.body
             )}
         </div>
+    );
+};
+
+// "What was imported, and what has been learned" drill-in for one repo's Sentry import - without
+// this, the mapping table's "Done (N issues)" text is just a number with nothing to back it up,
+// which isn't enough to convince anyone the integration actually did something real.
+const ImportDetailModal: React.FC<{ repo: Repository; orgId: number; onClose: () => void }> = ({ repo, orgId, onClose }) => {
+    const [data, setData] = useState<SentrySignalsPage | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        (async () => {
+            setLoading(true);
+            setError(null);
+            try {
+                const res = await getSentryRepoSignals(orgId, repo.id, 1, 20);
+                if (!cancelled) setData(res);
+            } catch (e: any) {
+                if (!cancelled) setError(e?.message || 'Failed to load imported signals');
+            } finally {
+                if (!cancelled) setLoading(false);
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [orgId, repo.id]);
+
+    const hasFixability = (data?.rows || []).some((r) => r.seer_fixability != null);
+
+    return createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4">
+            <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} />
+            <div className="relative bg-slate-800 rounded-lg border border-slate-600 shadow-2xl max-w-3xl w-full max-h-[85vh] overflow-y-auto">
+                <div className="flex items-center justify-between p-5 border-b border-slate-700">
+                    <div>
+                        <h2 className="text-lg font-semibold text-white">Sentry import: {repo.full_name}</h2>
+                        <p className="text-xs text-slate-400 mt-0.5">What was imported, and how it's being used.</p>
+                    </div>
+                    <button type="button" onClick={onClose} aria-label="Close" className="text-slate-400 hover:text-slate-200">
+                        <Icons.Close />
+                    </button>
+                </div>
+                <div className="p-5 space-y-6">
+                    {loading ? (
+                        <div className="flex justify-center py-10"><Spinner /></div>
+                    ) : error ? (
+                        <Alert variant="error">{error}</Alert>
+                    ) : (
+                        <>
+                            <div>
+                                <h3 className="text-sm font-semibold text-white mb-2">Imported signals ({data?.total ?? 0})</h3>
+                                {!data?.rows.length ? (
+                                    <p className="text-sm text-slate-400">No signals imported yet.</p>
+                                ) : (
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full text-sm">
+                                            <thead>
+                                                <tr className="text-left text-xs text-slate-400 border-b border-slate-700">
+                                                    <th className="py-2 pr-3">File</th>
+                                                    <th className="py-2 pr-3">Function</th>
+                                                    <th className="py-2 pr-3">Errors</th>
+                                                    <th className="py-2 pr-3">Blast radius</th>
+                                                    {hasFixability && <th className="py-2 pr-3">Seer fixability</th>}
+                                                    <th className="py-2 pr-3">Issue</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {data.rows.map((row, i) => (
+                                                    <tr key={`${row.file_path}-${i}`} className="border-b border-slate-800 last:border-0">
+                                                        <td className="py-2 pr-3 font-mono text-slate-300 truncate max-w-xs" title={row.file_path}>{row.file_path}</td>
+                                                        <td className="py-2 pr-3 text-slate-400">{row.function_name || '-'}</td>
+                                                        <td className="py-2 pr-3 text-white">{row.error_count}</td>
+                                                        <td className="py-2 pr-3 text-white">{row.blast_radius}</td>
+                                                        {hasFixability && (
+                                                            <td className="py-2 pr-3 text-slate-300">
+                                                                {row.seer_fixability != null ? `${Math.round(row.seer_fixability * 100)}%` : '-'}
+                                                            </td>
+                                                        )}
+                                                        <td className="py-2 pr-3">
+                                                            {row.sentry_issue_url ? (
+                                                                <a href={row.sentry_issue_url} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline">View</a>
+                                                            ) : '-'}
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                )}
+                            </div>
+
+                            <div>
+                                <h3 className="text-sm font-semibold text-white mb-2">Confirmed incidents ({data?.outcomes.length ?? 0})</h3>
+                                {!data?.outcomes.length ? (
+                                    <p className="text-sm text-slate-400">
+                                        None yet for this repo - that needs a PR here that shipped and was then tied to a real Sentry incident.
+                                        The signals above are already factored into every new PR's score either way.
+                                    </p>
+                                ) : (
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full text-sm">
+                                            <thead>
+                                                <tr className="text-left text-xs text-slate-400 border-b border-slate-700">
+                                                    <th className="py-2 pr-3">PR</th>
+                                                    <th className="py-2 pr-3">What happened</th>
+                                                    <th className="py-2 pr-3">Issue</th>
+                                                    <th className="py-2 pr-3">When</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {data.outcomes.map((o, i) => (
+                                                    <tr key={`${o.review_id}-${i}`} className="border-b border-slate-800 last:border-0">
+                                                        <td className="py-2 pr-3">
+                                                            <Link to={`/reviews/${o.review_id}`} className="text-blue-400 hover:text-blue-300 underline" onClick={onClose}>#{o.review_id}</Link>
+                                                        </td>
+                                                        <td className="py-2 pr-3 text-slate-300">{o.outcome_type === 'incident' ? 'Caused an incident' : o.outcome_type}</td>
+                                                        <td className="py-2 pr-3">
+                                                            {o.sentry_issue_url ? (
+                                                                <a href={o.sentry_issue_url} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline">View</a>
+                                                            ) : '-'}
+                                                        </td>
+                                                        <td className="py-2 pr-3 text-slate-400">{new Date(o.created_at).toLocaleString()}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                )}
+                            </div>
+                        </>
+                    )}
+                </div>
+            </div>
+        </div>,
+        document.body,
     );
 };
 
