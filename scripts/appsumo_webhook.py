@@ -77,12 +77,14 @@ def main() -> int:
     if a.bad_signature:
         sig = "0" * 64
 
+    # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- local CLI test script; a.url is a --url flag the developer running it types themselves, never external input.
     req = urllib.request.Request(a.url, data=raw, method="POST", headers={
         "Content-Type": "application/json",
         "X-Appsumo-Timestamp": ts,
         "X-Appsumo-Signature": sig,
     })
     try:
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- same local CLI test script; req's URL is the developer's own --url flag, never external input.
         with urllib.request.urlopen(req, timeout=30) as r:
             code, text = r.status, r.read().decode(errors="replace")
     except urllib.error.HTTPError as e:

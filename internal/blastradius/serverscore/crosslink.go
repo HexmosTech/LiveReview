@@ -58,6 +58,7 @@ func LinkRelatedProjects(ctx context.Context, repoDir, project string, targetPro
 		return err
 	}
 
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- binary resolves engineBinary (a fixed constant) via exec.LookPath; the only variable arg is tmp.Name(), our own just-created tempfile path, not external input.
 	cmd := exec.CommandContext(ctx, binary, "cli", "index_repository", "--args-file", tmp.Name())
 	out, err := cmd.CombinedOutput()
 	if err != nil {

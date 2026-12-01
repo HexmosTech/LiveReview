@@ -346,11 +346,11 @@ func postReleaseSpike(ctx context.Context, db *sql.DB, orgID, repositoryID int64
 		SELECT sentry_issue_url, error_count
 		FROM sentry_file_signals
 		WHERE org_id = $1 AND repository_id = $2
-		  AND window_start >= $3 AND window_start <= $3 + $4::interval
+		  AND window_start >= $3 AND window_start <= $3 + ($4 * interval '1 second')
 		  AND error_count >= $5
 		ORDER BY error_count DESC
 		LIMIT 1`,
-		orgID, repositoryID, releasedAt, fmt.Sprintf("%d seconds", int(regressionLookback.Seconds())), spikeErrorThreshold)
+		orgID, repositoryID, releasedAt, regressionLookback.Seconds(), spikeErrorThreshold)
 	scanErr := row.Scan(&url, &errCount)
 	if scanErr == sql.ErrNoRows {
 		return false, "", 0, nil

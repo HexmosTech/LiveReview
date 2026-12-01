@@ -95,7 +95,7 @@ func CheckSchemaReady(ctx context.Context, db *sql.DB, planCodes []string) error
 	}
 	for _, table := range []string{"appsumo_licenses", "appsumo_webhook_events", "appsumo_redemptions", "appsumo_deliveries"} {
 		var reg sql.NullString
-		if err := db.QueryRowContext(ctx, `SELECT to_regclass($1)::text`, "public."+table).Scan(&reg); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT to_regclass('public.' || $1)::text`, table).Scan(&reg); err != nil {
 			return fmt.Errorf("appsumo schema check: table %s: %w", table, err)
 		}
 		if !reg.Valid || reg.String == "" {

@@ -75,6 +75,7 @@ func ListPullRequests(ctx context.Context, baseURL, rawToken, ownerRepo string, 
 	requestURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/pulls?%s", apiBase, url.PathEscape(owner), url.PathEscape(repo), params.Encode())
 
 	var items []giteaPullRequestListItem
+	// nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable -- resp is nil-checked below before any field access.
 	resp, err := getJSON(ctx, requestURL, rawToken, &items)
 	if err != nil {
 		if resp != nil && resp.StatusCode == http.StatusNotFound && !errors.As(err, new(*providers.AuthError)) {
