@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { SiSentry } from 'react-icons/si';
-import { LuSearch } from 'react-icons/lu';
+import { LuSearch, LuExternalLink } from 'react-icons/lu';
 import {
     ColumnDef,
     RowSelectionState,
@@ -1274,11 +1274,6 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
         if (config?.configured) loadAllRepos();
     }, [config?.configured, loadAllRepos]);
 
-    const projectOptions = [
-        { value: '', label: 'Unmapped' },
-        ...(config?.sentry_projects || []).map((p) => ({ value: p.slug, label: p.name || p.slug })),
-    ];
-
     const linkFor = useCallback(
         (repoId: number) => config?.sentry_project_links?.find((l) => l.repository_id === repoId),
         [config?.sentry_project_links],
@@ -1289,6 +1284,36 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
         [config?.sentry_projects],
     );
 
+    // Which repo (if any) currently holds each Sentry project, so the dropdown can
+    // flag a slug as a reassignment instead of silently double-mapping it.
+    const repoForProjectSlug = useCallback(
+        (slug: string, excludeRepoId: number) => {
+            const link = config?.sentry_project_links?.find((l) => l.sentry_project_slug === slug && l.repository_id !== excludeRepoId);
+            if (!link) return undefined;
+            return allRepos.find((r) => r.id === link.repository_id);
+        },
+        [config?.sentry_project_links, allRepos],
+    );
+
+    const projectOptionsFor = useCallback(
+        (repoId: number) => [
+            { value: '', label: 'Unmapped' },
+            ...(config?.sentry_projects || []).map((p) => {
+                const takenBy = repoForProjectSlug(p.slug, repoId);
+                return {
+                    value: p.slug,
+                    label: takenBy ? `${p.name || p.slug} (reassign from ${takenBy.full_name})` : p.name || p.slug,
+                };
+            }),
+        ],
+        [config?.sentry_projects, repoForProjectSlug],
+    );
+
+    const sentryProjectUrl = useCallback(
+        (slug: string) => (config?.sentry_org_slug ? `https://${config.sentry_org_slug}.sentry.io/projects/${slug}/` : undefined),
+        [config?.sentry_org_slug],
+    );
+
     const setRowBusyState = (repoId: number, busy: boolean) =>
         setRowBusy((prev) => ({ ...prev, [repoId]: busy }));
 
@@ -1297,7 +1322,12 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
         setRowBusyState(repo.id, true);
         try {
             if (slug) {
+                const takenBy = repoForProjectSlug(slug, repo.id);
                 await putSentryProjectLink(currentOrg.id, repo.id, { sentry_project_slug: slug });
+                if (takenBy) {
+                    await deleteSentryProjectLink(currentOrg.id, takenBy.id);
+                    notify.success(`Reassigned ${projectNameFor(slug)} from ${takenBy.full_name} to ${repo.full_name}`);
+                }
             } else {
                 await deleteSentryProjectLink(currentOrg.id, repo.id);
             }
@@ -1503,9 +1533,21 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
                 </div>
             ),
             cell: ({ row }) => (
-                <span className="text-slate-200 truncate block max-w-[18rem]" title={row.original.full_name}>
-                    {row.original.full_name}
-                </span>
+                row.original.web_url ? (
+                    <a
+                        href={row.original.web_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-slate-200 hover:text-blue-300 underline truncate block max-w-[18rem]"
+                        title={row.original.full_name}
+                    >
+                        {row.original.full_name}
+                    </a>
+                ) : (
+                    <span className="text-slate-200 truncate block max-w-[18rem]" title={row.original.full_name}>
+                        {row.original.full_name}
+                    </span>
+                )
             ),
         },
         {
@@ -1530,6 +1572,7 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
                 const suggestion = !link?.sentry_project_slug && config?.sentry_projects?.length
                     ? bestMatch(repo.name, config.sentry_projects, (p) => p.slug) || bestMatch(repo.name, config.sentry_projects, (p) => p.name)
                     : null;
+                const projectUrl = link?.sentry_project_slug ? sentryProjectUrl(link.sentry_project_slug) : undefined;
                 return (
                     <div>
                         <div className="flex items-center gap-2">
@@ -1537,9 +1580,20 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
                                 value={link?.sentry_project_slug || ''}
                                 onChange={(e) => handleProjectChange(repo, e.target.value)}
                                 disabled={busy}
-                                options={projectOptions}
+                                options={projectOptionsFor(repo.id)}
                                 className="!py-1 text-xs min-w-[10rem]"
                             />
+                            {projectUrl && (
+                                <a
+                                    href={projectUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-slate-400 hover:text-blue-300"
+                                    title="Open in Sentry"
+                                >
+                                    <LuExternalLink size={13} />
+                                </a>
+                            )}
                             {busy && <Spinner size="sm" />}
                         </div>
                         {suggestion && (
@@ -1632,7 +1686,7 @@ const SentryIntegration: React.FC<{ currentOrg: any }> = ({ currentOrg }) => {
             },
         },
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    ], [config, rowBusy, linkFor, projectNameFor]);
+    ], [config, rowBusy, linkFor, projectNameFor, projectOptionsFor, sentryProjectUrl]);
 
     const repoTable = useReactTable({
         data: allRepos,
