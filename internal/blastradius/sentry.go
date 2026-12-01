@@ -133,6 +133,12 @@ func removeHunkSignalByName(hunk *HunkReport, name string) float64 {
 	return prior
 }
 
+// sentryDetail keeps the inline summary short and jargon-free: "blast
+// radius" here would mean Sentry's own distinct-users-affected metric, which
+// reads as a duplicate/contradiction of this page's own "Blast Radius"
+// score, so it's spelled out in plain words instead. The issue URL is left
+// as a bare trailing token (not prose) so the frontend can cleanly swap it
+// for a clickable "View in Sentry" link rather than printing the raw URL.
 func sentryDetail(functionName string, errorCount int, blastRadiusVal float64, issueURL string) string {
 	who := functionName
 	if who == "" {
@@ -142,9 +148,12 @@ func sentryDetail(functionName string, errorCount int, blastRadiusVal float64, i
 	if errorCount == 1 {
 		plural = ""
 	}
-	base := fmt.Sprintf("%d production error%s seen in Sentry for %s (blast radius %.0f)", errorCount, plural, who, blastRadiusVal)
+	base := fmt.Sprintf("%d production error%s for %s", errorCount, plural, who)
+	if blastRadiusVal >= 1 {
+		base += fmt.Sprintf(" (~%.0f users affected)", blastRadiusVal)
+	}
 	if issueURL != "" {
-		base += ": " + issueURL
+		base += " " + issueURL
 	}
 	return base
 }
