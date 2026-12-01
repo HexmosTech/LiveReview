@@ -42,7 +42,7 @@ LIVEREVIEW_API_KEY = os.getenv("LIVEREVIEW_API_KEY_TR")
 if not ATLAS_API_KEY:
     # Not a code/test failure: this suite only runs meaningfully with a
     # funded Atlas Cloud key. Treat a missing key the same way a mid-run
-    # low-balance error is treated (see _is_low_balance_error below) - a
+    # credential/billing error is treated (see _classify_atlas_auth_error below) - a
     # controlled noop that still writes test_results.json with
     # overall_status PASSED, so CI stays green instead of failing on an
     # environment/billing precondition outside the code under test.
@@ -415,19 +415,35 @@ def build_initial_messages(hello_mode, master_instructions, md_content):
 # =========================================================
 
 
-def _is_low_balance_error(exc) -> bool:
-    """True for the Atlas Cloud "account has run out of funds" error, not a
-    real test/code failure - see run_single_testcase's key_expired handling.
-    Atlas Cloud has returned this as both a 429 ("low balance"/"available
-    funds") and a 402 ("insufficient balance") depending on the provider
-    route, so both shapes are treated as the same noop condition."""
+def _classify_atlas_auth_error(exc) -> str | None:
+    """Returns a human-readable noop reason for an Atlas Cloud credential/
+    billing error that is an operations issue, not a real test/code failure -
+    see run_single_testcase's key_expired handling. Returns None for any
+    other exception, which should propagate and fail the test for real.
+
+    Atlas Cloud has returned "out of funds" as both a 429 ("low balance"/
+    "available funds") and a 402 ("insufficient balance") error depending on
+    the provider route, and a separate 401 ("token expired") when the key
+    itself needs rotating - all three are operator-actionable infra issues,
+    not something a code change fixes."""
     status_code = getattr(exc, "status_code", None)
     message = str(exc).lower()
     if status_code == 429 and "low balance" in message and "available funds" in message:
-        return True
+        return (
+            "ATLAS_API_KEY account has insufficient funds (<$1 available) - skipped as a "
+            "controlled noop. Top up the Atlas Cloud account to resume real test execution."
+        )
     if status_code == 402 and "insufficient balance" in message:
-        return True
-    return False
+        return (
+            "ATLAS_API_KEY account has insufficient funds (<$1 available) - skipped as a "
+            "controlled noop. Top up the Atlas Cloud account to resume real test execution."
+        )
+    if status_code == 401 and "token expired" in message:
+        return (
+            "ATLAS_API_KEY has expired - skipped as a controlled noop. Rotate the "
+            "ATLAS_API_KEY secret to resume real test execution."
+        )
+    return None
 
 
 async def call_model_with_retry(
@@ -441,6 +457,7 @@ async def call_model_with_retry(
     response = None
     aborted = False
     key_expired = False
+    key_expired_reason = None
 
     for model_attempt in range(1, max_retries + 1):
         try:
@@ -466,16 +483,16 @@ async def call_model_with_retry(
                 break
 
         except Exception as e:
-            if not _is_low_balance_error(e):
+            reason = _classify_atlas_auth_error(e)
+            if reason is None:
                 raise
             print(
-                "⚠️  NOOP: ATLAS_API_KEY's account has less than $1 in available "
-                "funds - treating this as a controlled noop, not a test failure. "
-                f"Top up the Atlas Cloud account to resume real runs. ({e})",
+                f"⚠️  NOOP: {reason} ({e})",
                 file=sys.stderr,
             )
             aborted = True
             key_expired = True
+            key_expired_reason = reason
             break
     global total_input_tokens, total_output_tokens
     if response and hasattr(response, 'usage') and response.usage:
@@ -491,6 +508,7 @@ async def call_model_with_retry(
         "response": response,
         "aborted": aborted,
         "key_expired": key_expired,
+        "key_expired_reason": key_expired_reason,
     }
 
 
@@ -508,6 +526,7 @@ async def execute_agent_loop(
     failed_tool_calls = []
     aborted = False
     key_expired = False
+    key_expired_reason = None
 
     for iteration in range(MAX_TOOL_ITERATIONS):
         print(f"\n🔄 ITERATION: {iteration+1} | 📨 MESSAGES: {len(messages)}", file=sys.stderr)
@@ -521,6 +540,7 @@ async def execute_agent_loop(
 
         aborted = model_result["aborted"]
         key_expired = model_result["key_expired"]
+        key_expired_reason = model_result["key_expired_reason"]
 
         if aborted:
             break
@@ -567,6 +587,7 @@ async def execute_agent_loop(
     return {
         "aborted": aborted,
         "key_expired": key_expired,
+        "key_expired_reason": key_expired_reason,
         "tool_outputs_log": tool_outputs_log,
         "failed_tool_calls": failed_tool_calls,
     }
@@ -642,7 +663,7 @@ async def run_single_testcase(file_path, context):
     failed_tool_calls = agent_result["failed_tool_calls"]
 
     if agent_result["key_expired"]:
-        # Controlled noop, not a code failure - see _is_low_balance_error.
+        # Controlled noop, not a code failure - see _classify_atlas_auth_error.
         # Recorded explicitly (not silently dropped like a plain abort) so
         # it's visible in test_results.json and the CI logs.
         return {
@@ -655,7 +676,7 @@ async def run_single_testcase(file_path, context):
             "test_name": (Path(file_path).name.replace("_", " ").replace(".md", "")),
             "passed": True,
             "noop": True,
-            "noop_reason": "ATLAS_API_KEY account has insufficient funds (<$1 available) - skipped as a controlled noop. Top up the Atlas Cloud account to resume real test execution.",
+            "noop_reason": agent_result["key_expired_reason"],
             "error_message": None,
             "detailed_execution_report": "\n".join(tool_outputs_log),
         }
@@ -702,9 +723,9 @@ def save_test_results(all_test_results, input_tokens, output_tokens):
             "passed_count": passed_count,
             "failed_count": failed_count,
             "overall_status": ("PASSED" if failed_count == 0 else "FAILED"),
-            # Present only when the suite stopped early on the Atlas Cloud
-            # low-balance noop (see _is_low_balance_error) - a reminder that
-            # "PASSED" here didn't mean every test actually ran.
+            # Present only when the suite stopped early on an Atlas Cloud
+            # credential/billing noop (see _classify_atlas_auth_error) - a
+            # reminder that "PASSED" here didn't mean every test actually ran.
             "noop_reason": (noop_entries[0]["noop_reason"] if noop_entries else None),
             "token_consumption": {
                 "input_tokens": input_tokens,
