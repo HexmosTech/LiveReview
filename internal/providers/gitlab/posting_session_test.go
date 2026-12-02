@@ -84,7 +84,7 @@ func TestPostCommentsFetchesMRDataOnce(t *testing.T) {
 	}
 }
 
-func TestPostCommentsContinuesPastRateLimit(t *testing.T) {
+func TestPostCommentsStopsAtRateLimit(t *testing.T) {
 	f := &gitlabFake{failPostAfter: 21}
 	p := newFakeGitLab(t, f)
 	err := p.PostComments(context.Background(), "8", comments(25))
@@ -92,8 +92,25 @@ func TestPostCommentsContinuesPastRateLimit(t *testing.T) {
 	if !errors.As(err, &perr) || perr.Posted != 21 || perr.Failed != 4 {
 		t.Fatalf("err %v, want 21 posted and 4 failed", err)
 	}
-	// A 429 must not trigger the form/discussion/general-comment fallbacks (more requests into the same limit).
-	if f.posts != 25 {
-		t.Fatalf("posts=%d, want exactly one attempt per comment", f.posts)
+	// The 429 on comment 22 ends the run: no form/discussion/general-comment fallbacks for it, and comments 23-25
+	// aren't sent into the same limit.
+	if f.posts != 22 {
+		t.Fatalf("posts=%d, want 22 (21 posted + the rate-limited one)", f.posts)
+	}
+}
+
+func TestPostCommentsHonoursContext(t *testing.T) {
+	f := &gitlabFake{}
+	p := newFakeGitLab(t, f)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := p.PostComments(ctx, "8", comments(3))
+	var perr *providers.CommentPostError
+	if !errors.As(err, &perr) || perr.Posted != 0 || f.posts != 0 {
+		t.Fatalf("err %v posts %d, want nothing sent with a cancelled context", err, f.posts)
+	}
+	// The cancelled context must not stick to the client afterwards.
+	if err := p.PostComment(context.Background(), "8", comments(1)[0]); err != nil {
+		t.Fatalf("later call failed: %v", err)
 	}
 }

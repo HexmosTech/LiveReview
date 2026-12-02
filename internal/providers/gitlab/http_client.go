@@ -1,6 +1,7 @@
 package gitlab
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -33,6 +34,24 @@ type GitLabHTTPClient struct {
 	// session caches MR data that every comment of one posting run needs; see
 	// StartPostingSession.
 	session *postingSession
+
+	// ctx is the calling review's context (SetContext), so its deadline and cancellation reach every request and
+	// the rate-limit transport never waits past them. One review uses one client from one goroutine.
+	ctx context.Context
+}
+
+// SetContext makes the client's requests use ctx until it is changed. A nil ctx means context.Background().
+func (c *GitLabHTTPClient) SetContext(ctx context.Context) {
+	c.ctx = ctx
+}
+
+// newRequest builds a request bound to the client's context.
+func (c *GitLabHTTPClient) newRequest(method, requestURL string, body io.Reader) (*http.Request, error) {
+	ctx := c.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return networkgitlab.NewRequestWithContext(ctx, method, requestURL, body)
 }
 
 // postingSession holds the MR changes and latest version for one MR while a
@@ -211,7 +230,7 @@ func (c *GitLabHTTPClient) GetMergeRequest(projectID string, mrIID int) (*GitLab
 		maskToken(c.token), tokenType, len(c.token))
 
 	// Make the request
-	req, err := networkgitlab.NewRequest("GET", requestURL, nil)
+	req, err := c.newRequest("GET", requestURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -275,7 +294,7 @@ func (c *GitLabHTTPClient) GetMergeRequestChanges(projectID string, mrIID int) (
 		c.baseURL, url.PathEscape(projectID), mrIID)
 
 	// Make the request
-	req, err := networkgitlab.NewRequest("GET", requestURL, nil)
+	req, err := c.newRequest("GET", requestURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -357,7 +376,7 @@ func (c *GitLabHTTPClient) GetMergeRequestCommits(projectID string, mrIID int) (
 	requestURL := fmt.Sprintf("%s/projects/%s/merge_requests/%d/commits",
 		c.baseURL, url.PathEscape(projectID), mrIID)
 
-	req, err := networkgitlab.NewRequest("GET", requestURL, nil)
+	req, err := c.newRequest("GET", requestURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -391,7 +410,7 @@ func (c *GitLabHTTPClient) GetMergeRequestDiscussions(projectID string, mrIID in
 	requestURL := fmt.Sprintf("%s/projects/%s/merge_requests/%d/discussions",
 		c.baseURL, url.PathEscape(projectID), mrIID)
 
-	req, err := networkgitlab.NewRequest("GET", requestURL, nil)
+	req, err := c.newRequest("GET", requestURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -424,7 +443,7 @@ func (c *GitLabHTTPClient) GetMergeRequestNotes(projectID string, mrIID int) ([]
 	requestURL := fmt.Sprintf("%s/projects/%s/merge_requests/%d/notes",
 		c.baseURL, url.PathEscape(projectID), mrIID)
 
-	req, err := networkgitlab.NewRequest("GET", requestURL, nil)
+	req, err := c.newRequest("GET", requestURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -480,7 +499,7 @@ func (c *GitLabHTTPClient) ListMergeRequests(projectID string, state string, pag
 		c.baseURL, url.PathEscape(projectID), params.Encode())
 
 	// Make the request
-	req, err := networkgitlab.NewRequest("GET", requestURL, nil)
+	req, err := c.newRequest("GET", requestURL, nil)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to create request: %w", err)
 	}
@@ -530,7 +549,7 @@ func (c *GitLabHTTPClient) GetMergeRequestDiffs(projectID string, mrIID int) (st
 	requestURL := fmt.Sprintf("%s/projects/%s/merge_requests/%d/diffs?view=inline",
 		c.baseURL, url.PathEscape(projectID), mrIID)
 
-	req, err := networkgitlab.NewRequest("GET", requestURL, nil)
+	req, err := c.newRequest("GET", requestURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to create request: %w", err)
 	}
@@ -578,7 +597,7 @@ func (c *GitLabHTTPClient) GetMergeRequestVersions(projectID string, mrIID int) 
 	requestURL := fmt.Sprintf("%s/projects/%s/merge_requests/%d/versions",
 		c.baseURL, url.PathEscape(projectID), mrIID)
 
-	req, err := networkgitlab.NewRequest("GET", requestURL, nil)
+	req, err := c.newRequest("GET", requestURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -673,7 +692,7 @@ func (c *GitLabHTTPClient) createDirectLineComment(projectID string, mrIID int, 
 	}
 
 	// Make the request
-	req, err := networkgitlab.NewRequest("POST", requestURL, strings.NewReader(form.Encode()))
+	req, err := c.newRequest("POST", requestURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
@@ -718,7 +737,7 @@ func (c *GitLabHTTPClient) createFallbackLineComment(projectID string, mrIID int
 	values.Add("body", formattedComment)
 
 	// Make the request
-	req, err := networkgitlab.NewRequest("POST", requestURL, strings.NewReader(values.Encode()))
+	req, err := c.newRequest("POST", requestURL, strings.NewReader(values.Encode()))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
@@ -813,7 +832,7 @@ func (c *GitLabHTTPClient) createDiscussionLineComment(projectID string, mrIID i
 	}
 
 	// Make the request
-	req, err := networkgitlab.NewRequest("POST", requestURL, strings.NewReader(form.Encode()))
+	req, err := c.newRequest("POST", requestURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
@@ -988,7 +1007,7 @@ func (c *GitLabHTTPClient) TestCreateCommentWithPositionType(projectID string, m
 	}
 
 	// Make the request
-	req, err := networkgitlab.NewRequest("POST", requestURL, strings.NewReader(form.Encode()))
+	req, err := c.newRequest("POST", requestURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
@@ -1027,7 +1046,7 @@ func (c *GitLabHTTPClient) GetFileRawAtRef(projectID string, filePath string, re
 	requestURL := fmt.Sprintf("%s/projects/%s/repository/files/%s/raw?ref=%s",
 		c.baseURL, url.PathEscape(projectID), url.PathEscape(filePath), url.QueryEscape(ref))
 
-	req, err := networkgitlab.NewRequest("GET", requestURL, nil)
+	req, err := c.newRequest("GET", requestURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to create request: %w", err)
 	}
@@ -1057,7 +1076,7 @@ func (c *GitLabHTTPClient) CompareCommitsRaw(projectID string, fromSHA, toSHA st
 	requestURL := fmt.Sprintf("%s/projects/%s/repository/compare?from=%s&to=%s&straight=true",
 		c.baseURL, url.PathEscape(projectID), url.QueryEscape(fromSHA), url.QueryEscape(toSHA))
 
-	req, err := networkgitlab.NewRequest("GET", requestURL, nil)
+	req, err := c.newRequest("GET", requestURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -1114,7 +1133,7 @@ func (c *GitLabHTTPClient) AwardEmojiOnMRNote(projectID string, mrIID int, noteI
 	form := url.Values{}
 	form.Add("name", emojiName)
 
-	req, err := networkgitlab.NewRequest("POST", requestURL, strings.NewReader(form.Encode()))
+	req, err := c.newRequest("POST", requestURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
@@ -1142,7 +1161,7 @@ func (c *GitLabHTTPClient) ReplyToDiscussionNote(projectID string, mrIID int, di
 	form := url.Values{}
 	form.Add("body", body)
 
-	req, err := networkgitlab.NewRequest("POST", requestURL, strings.NewReader(form.Encode()))
+	req, err := c.newRequest("POST", requestURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}

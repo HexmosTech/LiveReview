@@ -302,3 +302,91 @@ func TestWithoutRetryReturnsRateLimitAtOnce(t *testing.T) {
 		t.Fatalf("status %d calls %d waits %v", resp.StatusCode, calls, clock.waits)
 	}
 }
+
+func TestGitHubBare403SecondaryLimitIsRetried(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&calls, 1) == 1 {
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}`)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+
+	client, clock := newTestClient(Options{Provider: "github", GitHubSemantics: true, DefaultWait: time.Minute})
+	resp, err := client.Post(srv.URL, "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated || calls != 2 || clock.waits[0] < time.Minute {
+		t.Fatalf("status %d calls %d waits %v, want a retry after the default minute", resp.StatusCode, calls, clock.waits)
+	}
+}
+
+func TestBare403BodyIsKeptAndMarked(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, `{"message":"You have exceeded a secondary rate limit."}`)
+	}))
+	defer srv.Close()
+
+	// No retries left to spend: the caller gets the 403 back with its body intact and the marker header.
+	client, _ := newTestClient(Options{Provider: "github", GitHubSemantics: true, DefaultWait: time.Minute, MaxRetries: 1})
+	req, _ := http.NewRequestWithContext(WithoutRetry(context.Background()), http.MethodGet, srv.URL, nil)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.Header.Get(RateLimitDetectedHeader) != "1" || !strings.Contains(string(b), "secondary rate limit") {
+		t.Fatalf("header %q body %q", resp.Header.Get(RateLimitDetectedHeader), b)
+	}
+}
+
+func TestPacingIsPerCredential(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+
+	client, clock := newTestClient(Options{Provider: "github", MinWriteInterval: time.Second})
+	post := func(token string) {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL, strings.NewReader("{}"))
+		req.Header.Set("Authorization", "token "+token)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	post("tenant-a")
+	post("tenant-b") // another tenant on the same shared client: no wait
+	post("tenant-a") // same tenant again: waits its 1s
+	if len(clock.waits) != 1 || clock.waits[0] != time.Second {
+		t.Fatalf("waits %v, want a single 1s wait for tenant-a's second write", clock.waits)
+	}
+}
+
+func TestServiceUnavailableWriteIsNotRetried(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	client, _ := newTestClient(Options{Provider: "gitlab"})
+	resp, err := client.Post(srv.URL, "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if calls != 1 {
+		t.Fatalf("calls %d: a 503 on a write may have been processed and must not be resent", calls)
+	}
+}

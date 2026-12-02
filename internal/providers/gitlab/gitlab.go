@@ -58,6 +58,7 @@ func New(config GitLabConfig) (*GitLabProvider, error) {
 
 // GetMergeRequestDetails retrieves the details of a merge request
 func (p *GitLabProvider) GetMergeRequestDetails(ctx context.Context, mrURL string) (*providers.MergeRequestDetails, error) {
+	defer p.bindContext(ctx)()
 	// Extract project ID and MR IID from URL
 	projectID, mrIID, err := p.extractMRInfo(mrURL)
 	if err != nil {
@@ -95,6 +96,7 @@ func (p *GitLabProvider) GetMergeRequestDetails(ctx context.Context, mrURL strin
 
 // GetMergeRequestChanges retrieves the code changes in a merge request
 func (p *GitLabProvider) GetMergeRequestChanges(ctx context.Context, mrID string) ([]*models.CodeDiff, error) {
+	defer p.bindContext(ctx)()
 	// Convert mrID to integer
 	mrIID, err := strconv.Atoi(mrID)
 	if err != nil {
@@ -126,6 +128,7 @@ func (p *GitLabProvider) GetMergeRequestChanges(ctx context.Context, mrID string
 
 // GetMergeRequestChangesAsText retrieves the code changes in a merge request as a raw text diff
 func (p *GitLabProvider) GetMergeRequestChangesAsText(ctx context.Context, mrID string) (string, error) {
+	defer p.bindContext(ctx)()
 	// Convert mrID to integer
 	mrIID, err := strconv.Atoi(mrID)
 	if err != nil {
@@ -154,8 +157,20 @@ func (p *GitLabProvider) GetMergeRequestChangesAsText(ctx context.Context, mrID 
 	return changes, nil
 }
 
+// bindContext points the HTTP client at ctx for the duration of one call and returns the function that restores the
+// previous context, so a cancelled posting context never leaks into later calls.
+func (p *GitLabProvider) bindContext(ctx context.Context) func() {
+	if p.httpClient == nil {
+		return func() {}
+	}
+	prev := p.httpClient.ctx
+	p.httpClient.SetContext(ctx)
+	return func() { p.httpClient.SetContext(prev) }
+}
+
 // PostComment posts a comment on a merge request
 func (p *GitLabProvider) PostComment(ctx context.Context, mrID string, comment *models.ReviewComment) error {
+	defer p.bindContext(ctx)()
 	// Convert mrID to integer
 	mrIID, err := strconv.Atoi(mrID)
 	if err != nil {
@@ -197,6 +212,7 @@ func (p *GitLabProvider) PostComment(ctx context.Context, mrID string, comment *
 // Every comment is posted on its own as soon as it is reached; the MR changes and version they all need are fetched
 // once for the whole run (see StartPostingSession). A failed comment doesn't stop the rest.
 func (p *GitLabProvider) PostComments(ctx context.Context, mrID string, comments []*models.ReviewComment) error {
+	defer p.bindContext(ctx)()
 	if mrIID, err := strconv.Atoi(mrID); err == nil && p.projectID != "" {
 		p.httpClient.StartPostingSession(p.projectID, mrIID)
 		defer p.httpClient.EndPostingSession()

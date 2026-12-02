@@ -107,7 +107,8 @@ const GitProvidersList: React.FC = () => {
                 setError(null);
             } catch (err) {
                 console.error('Error fetching connectors:', err);
-                setError('Failed to load connectors. Please try again.');
+                // A failed background poll keeps the list on screen; only a real load shows the error.
+                if (!silent) setError('Failed to load connectors. Please try again.');
             } finally {
                 if (!silent) setIsLoading(false);
             }
@@ -215,7 +216,7 @@ const GitProvidersList: React.FC = () => {
             setError(null);
         } catch (err) {
             console.error('Error deleting connector:', err);
-            toast.error('Failed to delete connector');
+            toast.error((err as any)?.message || 'Failed to delete connector');
         } finally {
             setIsLoading(false);
         }

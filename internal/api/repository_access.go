@@ -369,7 +369,8 @@ func (s *Server) GetRepositoryAccess(c echo.Context) error {
 	}
 
 	// Validate connector ownership
-	if _, err := s.validateConnectorOwnership(c, connectorID); err != nil {
+	orgID, err := s.validateConnectorOwnership(c, connectorID)
+	if err != nil {
 		return err
 	}
 
@@ -391,12 +392,16 @@ func (s *Server) GetRepositoryAccess(c echo.Context) error {
 
 	// Live, never cached: it changes while the page is open.
 	out := *response
-	if setup, err := storagejobqueue.GetWebhookSetupStatus(c.Request().Context(), s.db, connectorID); err != nil {
+	if setup, err := storagejobqueue.GetWebhookSetupStatus(c.Request().Context(), s.db, orgID, connectorID); err != nil {
 		log.Printf("[WARN] repository access: webhook setup status for connector %d: %v", connectorID, err)
 	} else {
+		out.WebhookSetupPending = setup.Pending
 		out.WebhookSetupError = setup.LastError
 	}
-	out.WebhookSetupPending = s.webhookSetupPending(connectorID)
+	if s.autoWebhookInstaller.IsPreparing(connectorID) {
+		// Still listing repositories; its install jobs aren't queued yet.
+		out.WebhookSetupPending++
+	}
 
 	return c.JSON(http.StatusOK, out)
 }

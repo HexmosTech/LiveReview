@@ -20,6 +20,7 @@ import (
 	"github.com/livereview/internal/capture"
 	"github.com/livereview/internal/providers"
 	networkgithub "github.com/livereview/network/providers/github"
+	"github.com/livereview/network/providers/ratelimit"
 	"github.com/livereview/pkg/models"
 )
 
@@ -44,7 +45,8 @@ type headSHACache struct {
 func (p *GitHubProvider) client() *http.Client {
 	p.clientOnce.Do(func() {
 		if p.httpClient == nil {
-			p.httpClient = networkgithub.NewHTTPClient(60 * time.Second)
+			// Per attempt; generous because PR diff and compare reads can be large.
+			p.httpClient = networkgithub.NewHTTPClient(3 * time.Minute)
 		}
 	})
 	return p.httpClient
@@ -163,7 +165,8 @@ func (p *GitHubProvider) postGeneralComment(ctx context.Context, owner, repo, nu
 // permissions when it only needs to slow down.
 func postingStatusError(prefix string, resp *http.Response) error {
 	if resp.StatusCode == http.StatusTooManyRequests ||
-		(resp.StatusCode == http.StatusForbidden && (resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0")) {
+		(resp.StatusCode == http.StatusForbidden && (resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" ||
+			resp.Header.Get(ratelimit.RateLimitDetectedHeader) != "")) {
 		return fmt.Errorf("%s: GitHub rate limit exceeded (status %d)", prefix, resp.StatusCode)
 	}
 	return fmt.Errorf("%s: %s", prefix, resp.Status)
@@ -188,7 +191,7 @@ func (p *GitHubProvider) headSHA(ctx context.Context, owner, repo, number string
 	defer resp.Body.Close()
 
 	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("GitHub PR details failed for line comment: %s", resp.Status)
+		return "", postingStatusError("GitHub PR details failed for line comment", resp)
 	}
 
 	var pr struct {
@@ -243,8 +246,13 @@ func (p *GitHubProvider) postLineComment(ctx context.Context, owner, repo, numbe
 	if resp.StatusCode != http.StatusCreated {
 		body, _ := io.ReadAll(resp.Body)
 		if resp.StatusCode == http.StatusUnprocessableEntity {
-			log.Printf("[WARN] Skipping GitHub line comment due to 422 response. Payload path=%s line=%d, body=%s", comment.FilePath, comment.Line, string(body))
-			return nil
+			// The line isn't part of the diff GitHub knows. Post the finding as a PR comment naming the file and
+			// line rather than dropping it (it used to be logged and counted as posted).
+			log.Printf("[WARN] GitHub rejected line comment %s:%d (422), posting it as a PR comment. Response: %s", comment.FilePath, comment.Line, string(body))
+			fallback := *comment
+			fallback.Content = fmt.Sprintf("**%s:%d**\n\n%s", comment.FilePath, comment.Line, comment.Content)
+			fallback.FilePath, fallback.Line = "", 0
+			return p.postGeneralComment(ctx, owner, repo, number, &fallback)
 		}
 		log.Printf("[DEBUG] Line comment failed. Status: %s, Response: %s", resp.Status, string(body))
 		return postingStatusError("GitHub line comment failed", resp)

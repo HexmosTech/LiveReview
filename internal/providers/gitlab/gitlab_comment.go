@@ -33,7 +33,7 @@ func (c *GitLabHTTPClient) GetLatestMRVersion(projectID string, mrIID int) (*MRV
 	requestURL := fmt.Sprintf("%s/projects/%s/merge_requests/%d/versions",
 		c.baseURL, url.PathEscape(projectID), mrIID)
 
-	req, err := http.NewRequest("GET", requestURL, nil)
+	req, err := c.newRequest("GET", requestURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -90,7 +90,7 @@ func (c *GitLabHTTPClient) CreateMRDiscussion(projectID string, mrIID int, comme
 	}
 
 	// Create the request
-	req, err := http.NewRequest("POST", requestURL, strings.NewReader(string(requestBody)))
+	req, err := c.newRequest("POST", requestURL, strings.NewReader(string(requestBody)))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -168,7 +168,7 @@ func (c *GitLabHTTPClient) CreateMRGeneralComment(projectID string, mrIID int, c
 // ApproveMR approves a merge request as the token's user (POST /merge_requests/:iid/approve).
 func (c *GitLabHTTPClient) ApproveMR(projectID string, mrIID int) error {
 	requestURL := fmt.Sprintf("%s/projects/%s/merge_requests/%d/approve", c.baseURL, url.PathEscape(projectID), mrIID)
-	req, err := http.NewRequest("POST", requestURL, nil)
+	req, err := c.newRequest("POST", requestURL, nil)
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
@@ -331,7 +331,7 @@ func (c *GitLabHTTPClient) CreateMRLineComment(projectID string, mrIID int, file
 		filePath, lineNum, string(requestBody))
 
 	// Create the request
-	req, err := http.NewRequest("POST", requestURL, strings.NewReader(string(requestBody)))
+	req, err := c.newRequest("POST", requestURL, strings.NewReader(string(requestBody)))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
@@ -497,7 +497,7 @@ func (c *GitLabHTTPClient) tryFormBasedLineComment(projectID string, mrIID int, 
 	}
 
 	// Make the request
-	req, err := http.NewRequest("POST", requestURL, strings.NewReader(form.Encode()))
+	req, err := c.newRequest("POST", requestURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
@@ -530,7 +530,7 @@ func (c *GitLabHTTPClient) UpdateMRDescription(projectID string, mrIID int, desc
 	}
 
 	requestURL := fmt.Sprintf("%s/projects/%s/merge_requests/%d", c.baseURL, url.PathEscape(projectID), mrIID)
-	req, err := http.NewRequest("PUT", requestURL, bytes.NewReader(data))
+	req, err := c.newRequest("PUT", requestURL, bytes.NewReader(data))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}

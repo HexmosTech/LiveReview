@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import classNames from 'classnames';
 import { useQuery } from '@tanstack/react-query';
-import { Button, Icons } from '../UIPrimitives';
+import { Button, Icons, Spinner } from '../UIPrimitives';
 import { getAIConnectors } from '../../api/connectors';
 import { isAppSumoPlanCode, useAppSumoOrgLicenseQuery } from '../../api/appsumo';
 import { useOrgContext } from '../../hooks/useOrgContext';
@@ -84,10 +84,10 @@ export const OnboardingSteps: React.FC<OnboardingStepsProps> = ({
   // Orgs that run on the LiveReview AI Model (AppSumo, and plans that include it) have nothing to configure, so the
   // AI step is left out. It comes back for an AppSumo org whose one-time free LOC on our model is used up and that
   // has no AI key of its own, since reviews stop until one is added.
-  const { data: aiConnectors = [] } = useQuery({ queryKey: ['ai-connectors'], queryFn: getAIConnectors, enabled: hasAIProvider });
+  const { data: aiConnectors = [], isLoading: connectorsLoading } = useQuery({ queryKey: ['ai-connectors'], queryFn: getAIConnectors, enabled: hasAIProvider });
   const { currentOrg, currentOrgId } = useOrgContext();
   const isAppSumo = isAppSumoPlanCode(currentOrg?.plan_type);
-  const { data: appSumoLicense } = useAppSumoOrgLicenseQuery(isAppSumo && hasAIProvider, currentOrgId);
+  const { data: appSumoLicense, isLoading: licenseLoading } = useAppSumoOrgLicenseQuery(isAppSumo && hasAIProvider, currentOrgId);
   const isManaged = (c: any) => c?.provider_name === 'livereview-default-ai';
   const usesLiveReviewModel = aiConnectors.some((c: any) => isManaged(c) && (c?.role || 'leader') === 'leader');
   const hasOwnKey = aiConnectors.some((c: any) => !isManaged(c));
@@ -99,11 +99,20 @@ export const OnboardingSteps: React.FC<OnboardingStepsProps> = ({
   const allSet = hasCLI && aiReady;
 
   const n = showAIStep ? 1 : 0; // shifts the later step numbers
+  // Until those queries answer, whether the AI step shows (and so the step numbers) isn't known yet: wait rather
+  // than show it and then renumber.
+  const aiStepKnown = !hasAIProvider || (!connectorsLoading && !licenseLoading);
 
     return (
         <div className="space-y-2">
             <ProductionUrlWarning />
             <SafetyBanner variant="detailed" className="mb-4" />
+      {!aiStepKnown ? (
+        <div className="flex justify-center py-6">
+          <Spinner size="sm" />
+        </div>
+      ) : (
+      <>
       {showAIStep && (
         <Step
           title={needsOwnKey ? 'Step 1: Add your AI key' : 'Step 1: Configure AI'}
@@ -167,6 +176,8 @@ export const OnboardingSteps: React.FC<OnboardingStepsProps> = ({
         done={hasRunReview}
         isLast
       />
+      </>
+      )}
     </div>
   );
 };

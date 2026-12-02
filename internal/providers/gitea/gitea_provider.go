@@ -345,7 +345,9 @@ func (p *Provider) PostComment(ctx context.Context, prID string, comment *models
 		if apiErr == nil {
 			return nil
 		}
-		if isRateLimitOrAuth(apiErr) || ctx.Err() != nil {
+		if isRateLimited(apiErr) || ctx.Err() != nil {
+			// More requests would only hit the same limit. A 401/403 still tries the session login: a token that
+			// may not write reviews can come with a bot account that may.
 			return apiErr
 		}
 		if p.hasSessionCreds() {
@@ -428,14 +430,10 @@ type giteaStatusError struct {
 
 func (e *giteaStatusError) Error() string { return e.msg }
 
-// isRateLimitOrAuth reports errors a fallback cannot fix: a rate limit (more requests make it worse) or a token
-// that may not comment.
-func isRateLimitOrAuth(err error) bool {
+// isRateLimited reports a Gitea 429: a fallback would only send more requests into the same limit.
+func isRateLimited(err error) bool {
 	var se *giteaStatusError
-	if errors.As(err, &se) {
-		return se.status == http.StatusTooManyRequests || se.status == http.StatusUnauthorized || se.status == http.StatusForbidden
-	}
-	return false
+	return errors.As(err, &se) && se.status == http.StatusTooManyRequests
 }
 
 // postInlineViaAPI posts one inline comment as its own single-comment review (event COMMENT), so each finding shows

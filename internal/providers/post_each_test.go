@@ -41,3 +41,33 @@ func TestPostEach(t *testing.T) {
 		t.Fatalf("cancelled: %v", err)
 	}
 }
+
+func TestPostEachStopsOnRateLimitOrPermission(t *testing.T) {
+	cs := []*models.ReviewComment{{Line: 1}, {Line: 2}, {Line: 3}, {Line: 4}}
+	for _, stop := range []error{
+		errors.New("API request failed with status 429: Rate limit exceeded"),
+		errors.New("GitHub line comment failed: 403 Forbidden"),
+		&RateLimitedError{Provider: "gitlab"},
+	} {
+		var sent int
+		err := PostEach(context.Background(), cs, func(c *models.ReviewComment) error {
+			sent++
+			if c.Line == 2 {
+				return stop
+			}
+			return nil
+		})
+		var perr *CommentPostError
+		if !errors.As(err, &perr) || perr.Posted != 1 || perr.Failed != 3 || sent != 2 {
+			t.Fatalf("%v: err %v sent %d, want a stop after comment 2 with the rest counted failed", stop, err, sent)
+		}
+	}
+}
+
+func TestPostEachSkipsNilComment(t *testing.T) {
+	err := PostEach(context.Background(), []*models.ReviewComment{{Line: 1}, nil}, func(*models.ReviewComment) error { return nil })
+	var perr *CommentPostError
+	if !errors.As(err, &perr) || perr.Posted != 1 || perr.Failed != 1 {
+		t.Fatalf("err %v, want the nil comment counted failed, not a panic", err)
+	}
+}

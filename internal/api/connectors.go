@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -212,27 +211,8 @@ func (s *Server) GetConnectorByProviderURL(providerURL string) (*CompleteConnect
 
 // getWebhookStatusSummaryForConnector fetches aggregated webhook status for a single connector
 func (s *Server) getWebhookStatusSummaryForConnector(connectorID int64) *WebhookStatusSummary {
-	summary := s.webhookCountsForConnector(connectorID)
-	if summary == nil {
-		return nil
-	}
-	summary.SetupPending = s.webhookSetupPending(int(connectorID))
-	return summary
-}
-
-// webhookSetupPending counts the connector's webhook installs that are queued, running or retrying, plus one while
-// its setup goroutine is still listing repositories.
-func (s *Server) webhookSetupPending(connectorID int) int {
-	pending := 0
-	if setup, err := storagejobqueue.GetWebhookSetupStatus(context.Background(), s.db, connectorID); err != nil {
-		log.Printf("[WARN] webhook setup status for connector %d: %v", connectorID, err)
-	} else {
-		pending = setup.Pending
-	}
-	if s.autoWebhookInstaller.IsPreparing(connectorID) {
-		pending++
-	}
-	return pending
+	// SetupPending is filled in by the caller (GetConnectors reads it for all connectors in one query).
+	return s.webhookCountsForConnector(connectorID)
 }
 
 // webhookCountsForConnector computes the webhook counts from the projects cache and webhook_registry.
@@ -399,6 +379,22 @@ func (s *Server) GetConnectors(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Error: "Database error: " + err.Error(),
 		})
+	}
+
+	// Webhook installs still running (one query for all connectors), plus connectors still listing repositories.
+	pending, err := storagejobqueue.GetPendingWebhookSetups(c.Request().Context(), s.db, orgID)
+	if err != nil {
+		log.Printf("[WARN] pending webhook setups for org %d: %v", orgID, err)
+	}
+	for i := range connectors {
+		if connectors[i].WebhookStatus == nil {
+			continue
+		}
+		id := int(connectors[i].ID)
+		connectors[i].WebhookStatus.SetupPending = pending[id]
+		if s.autoWebhookInstaller.IsPreparing(id) {
+			connectors[i].WebhookStatus.SetupPending++
+		}
 	}
 
 	// Return empty array if no connectors found

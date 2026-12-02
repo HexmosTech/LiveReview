@@ -81,7 +81,11 @@ top says what happened:
 LiveReview posts each comment as soon as it reaches it, keeps to each Git
 provider's documented rate limits (spacing out comments on GitHub and GitLab,
 waiting and retrying when a provider says to slow down), and keeps going when
-one comment fails, so a rate limit rarely leaves anything unposted. A review
+one comment fails for a reason of its own (a comment on a line outside the diff
+is posted as a normal PR comment naming the file and line). It stops early only
+when the provider is still rate limiting after those retries, or refuses the
+token, since the rest would fail the same way; the notice then says how many
+were posted. A review
 that fails for another reason (for example the AI step) says "This review
 failed" with the reason on its Findings tab, instead of "still in progress".
 
