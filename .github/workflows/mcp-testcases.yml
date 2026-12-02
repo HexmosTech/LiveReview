@@ -5,6 +5,55 @@ on:
   push:
     branches:
       - master
+    # Run only when something that can change MCP behaviour changed.
+    #
+    # This is a deny-list on purpose: '**' includes everything, and only
+    # paths verified as irrelevant to this test are excluded. A new top-level
+    # directory or file therefore triggers the test by default (fail-safe),
+    # instead of being silently skipped as it would be with an allow-list.
+    # In 'paths', later patterns override earlier ones, so the re-includes
+    # (no '!') must stay AFTER the excludes they carve out of.
+    #
+    # What the test depends on (checked with `go list -tags=ci -deps .`):
+    #   - Go build: root *.go, cmd/, internal/, network/, pkg/, storage/,
+    #     go.mod, go.sum, Makefile, and docs/openapi.yaml (//go:embed in
+    #     openapi_embed.go, it feeds the MCP tool schemas)
+    #   - runtime: db/ (dbmate migrations), config/plan_catalog.json,
+    #     livereview.toml / lrdata/, tests/mcp/
+    # If you add a //go:embed (or runtime read) of a file under one of the
+    # excluded directories below, add a re-include for it here.
+    paths:
+      - '**'
+      # Frontend, browser extension, demo and editor config: not in the CI
+      # build (embed_ci.go embeds an empty FS) and not read at runtime.
+      - '!ui/**'
+      - '!extension/**'
+      - '!demo/**'
+      - '!assets/**'
+      - '!.vscode/**'
+      # Helper scripts, only referenced from Go comments, never executed here.
+      - '!scripts/**'
+      # Docs and release notes. Only docs/openapi.yaml is embedded in the binary.
+      - '!docs/**'
+      - 'docs/openapi.yaml'
+      - '!*.md'
+      - '!LICENSE*'
+      # Unit-test files do not change the built binary or this MCP suite.
+      - '!**/*_test.go'
+      # Other test rigs and deploy/compose files (the MCP workflow uses none).
+      - '!test/**'
+      - '!integration/**'
+      - '!docker/**'
+      # Security-scanner config (own workflows). config/ itself stays included
+      # because config/plan_catalog.json is read at runtime.
+      - '!config/govulncheck-allowlist.txt'
+      - '!config/osv-scanner.toml'
+      - '!osv-scanner.toml'
+      - '!.gitleaks.toml'
+      - '!.gitleaksignore'
+      # Other workflows do not affect this one; this file itself must.
+      - '!.github/**'
+      - '.github/workflows/mcp-testcases.yml'
 
 permissions:
   contents: read
