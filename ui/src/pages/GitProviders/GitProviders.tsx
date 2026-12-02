@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Routes, Route, useNavigate } from 'react-router-dom';
 import { formatDistanceToNow, format } from 'date-fns';
 import ConnectorForm from '../../components/Connector/ConnectorForm';
@@ -17,7 +17,7 @@ import {
     Tooltip
 } from '../../components/UIPrimitives';
 import { ConfirmModal } from '../../components/ConfirmModal';
-import { useToast } from '../../components/NotificationToast';
+import toast from 'react-hot-toast';
 import { getConnectors, ConnectorResponse, deleteConnector, WebhookStatusSummary } from '../../api/connectors';
 import ConnectorDetails from './ConnectorDetails';
 
@@ -69,7 +69,6 @@ const GitProvidersList: React.FC = () => {
     const dispatch = useAppDispatch();
     const navigate = useNavigate();
     const storeConnectors = useAppSelector((state) => state.Connector.connectors);
-    const { showToast, ToastContainer } = useToast();
     
     // Confirm modal state for delete
     const [deleteConfirm, setDeleteConfirm] = useState<{
@@ -84,11 +83,10 @@ const GitProvidersList: React.FC = () => {
     // Store raw API response to get webhook_status
     const [apiConnectors, setApiConnectors] = useState<ConnectorResponse[]>([]);
     
-    // Fetch connectors from API on component mount
-    useEffect(() => {
-        const fetchConnectors = async () => {
+    // Fetch connectors from the API. silent: a background poll, no loading state.
+    const fetchConnectors = useCallback(async (silent = false) => {
             try {
-                setIsLoading(true);
+                if (!silent) setIsLoading(true);
                 const data = await getConnectors();
                 setApiConnectors(data);
                 // Transform API data to Connector[] shape
@@ -111,11 +109,22 @@ const GitProvidersList: React.FC = () => {
                 console.error('Error fetching connectors:', err);
                 setError('Failed to load connectors. Please try again.');
             } finally {
-                setIsLoading(false);
+                if (!silent) setIsLoading(false);
             }
-        };
+    }, [dispatch]);
+
+    useEffect(() => {
         fetchConnectors();
-    }, []);
+    }, [fetchConnectors]);
+
+    // Webhooks are installed in the background right after a connector is added; re-read the list every 5 seconds
+    // until every connector's setup has finished, so the badges update by themselves.
+    const anySetupPending = apiConnectors.some(c => (c.webhook_status?.setup_pending || 0) > 0);
+    useEffect(() => {
+        if (!anySetupPending) return;
+        const timer = window.setInterval(() => fetchConnectors(true), 5000);
+        return () => window.clearInterval(timer);
+    }, [anySetupPending, fetchConnectors]);
     
     // Use connectors from redux state only
     const connectors = storeConnectors;
@@ -136,6 +145,17 @@ const GitProvidersList: React.FC = () => {
         
         const { health_status, total_projects, manual, automatic } = status;
         const connected = manual + automatic;
+
+        if ((status.setup_pending || 0) > 0) {
+            return (
+                <Tooltip content="LiveReview is installing webhooks on this connector's repositories. This updates by itself." position="top">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-slate-600 text-slate-200 cursor-help">
+                        <Spinner size="sm" />
+                        Setting up webhooks{total_projects > 0 ? ` (${connected}/${total_projects})` : ''}
+                    </span>
+                </Tooltip>
+            );
+        }
         
         // Show webhook count as "X/Y" format
         let bgColor = 'bg-slate-600';
@@ -195,7 +215,7 @@ const GitProvidersList: React.FC = () => {
             setError(null);
         } catch (err) {
             console.error('Error deleting connector:', err);
-            showToast('Failed to delete connector. Please try again.', 'error');
+            toast.error('Failed to delete connector');
         } finally {
             setIsLoading(false);
         }
@@ -378,7 +398,6 @@ const GitProvidersList: React.FC = () => {
                 type="danger"
             />
 
-            <ToastContainer />
         </div>
     );
 };

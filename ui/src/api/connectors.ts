@@ -9,6 +9,8 @@ export interface WebhookStatusSummary {
   automatic: number;
   health_percent: number;
   health_status: 'healthy' | 'partial' | 'setup_required';
+  // Webhook installs still running in the background; the list polls while > 0.
+  setup_pending?: number;
 }
 
 // Types for repository access

@@ -15,7 +15,7 @@ import {
     Popover
 } from '../../components/UIPrimitives';
 import { ConfirmModal } from '../../components/ConfirmModal';
-import { useToast } from '../../components/NotificationToast';
+import toast from 'react-hot-toast';
 import { Connector } from '../../store/Connector/reducer';
 import { deleteConnector, getRepositoryAccess, enableManualTriggerForAllProjects, disableManualTriggerForAllProjects, testConnectorConnection, updateConnector, ProjectWithStatus, getConnector } from '../../api/connectors';
 import type { RepositoryAccess } from '../../api/connectors';
@@ -228,7 +228,6 @@ const ConnectorDetails: React.FC = () => {
     const [isEnablingManualTrigger, setIsEnablingManualTrigger] = useState(false);
     const [isDisablingManualTrigger, setIsDisablingManualTrigger] = useState(false);
 
-    const { showToast, ToastContainer } = useToast();
 
     // Confirmation modal state
     const [confirmModal, setConfirmModal] = useState<{
@@ -307,11 +306,6 @@ const ConnectorDetails: React.FC = () => {
         if (!list || !setupPending) return list;
         return list.map(p => (p.webhook_status === 'unconnected' ? { ...p, webhook_status: 'setting_up' as const } : p));
     }, [repositoryAccess?.projects_with_status, setupPending]);
-
-    // Helper function for simple notifications
-    const showNotification = (type: 'success' | 'error' | 'warning' | 'info', message: string) => {
-        showToast(message, type);
-    };
 
     // Helper function to show confirmation modal
     const showConfirmModal = (
@@ -511,10 +505,10 @@ const ConnectorDetails: React.FC = () => {
             async () => {
                 try {
                     await fetchRepositoryAccess(connectorId, true);
-                    showNotification('success', 'Successfully updated repository information from your Git provider.');
+                    toast.success('Repository information refreshed successfully');
                 } catch (err) {
                     console.error('Error refreshing repositories:', err);
-                    showNotification('error', 'Failed to refresh repository data. Please try again or contact support.');
+                    toast.error((err as any)?.message || 'Failed to refresh repository data');
                 }
             },
             {
@@ -528,7 +522,7 @@ const ConnectorDetails: React.FC = () => {
     const handleDisableManualTrigger = async () => {
         if (!connectorId) return;
         
-        const modalMessage = "This will remove webhook access for all projects in this connector, disabling the ability to trigger AI reviews using \"@liveapibot\" mentions or via the web UI. **This process may take several minutes to complete.** Continue?";
+        const modalMessage = "This will remove webhook access for all projects in this connector, disabling the ability to trigger AI reviews using \"@liveapibot\" mentions or via the web UI. It usually takes a few seconds. Continue?";
         
         showConfirmModal(
             "Disable Manual Trigger for All Projects",
@@ -540,19 +534,15 @@ const ConnectorDetails: React.FC = () => {
                     // Reset loading state immediately after successful API call
                     setIsDisablingManualTrigger(false);
                     
-                    showNotification(
-                        'success', 
-                        `✅ Webhook removal has been queued for ${result.jobs_queued || result.total_projects || 'all'} projects. **It may take several minutes for all webhook statuses to update.** Manual trigger functionality has been disabled for this connector.`
-                    );
-                    
-                    // Refresh repository access to show updated status after a short delay
+                    toast.success(`Manual trigger disabled for ${result.jobs_queued || result.total_projects || 'all'} project(s) successfully`);
+
                     setTimeout(() => {
                         fetchRepositoryAccess(connectorId, true);
                     }, 2000);
                 } catch (err) {
                     console.error('Error disabling manual trigger:', err);
                     setIsDisablingManualTrigger(false);
-                    showNotification('error', 'An error occurred while disabling manual trigger. Please try again or contact support if the problem persists.');
+                    toast.error((err as any)?.message || 'Failed to disable manual trigger');
                 }
             },
             {
@@ -566,7 +556,7 @@ const ConnectorDetails: React.FC = () => {
     const handleEnableManualTrigger = async () => {
         if (!connectorId) return;
         
-        const modalMessage = "This will configure webhook access for all projects in this connector, allowing you to trigger AI reviews using \"@liveapibot\" mentions or via the web UI. **This process may take several minutes to complete.** Continue?";
+        const modalMessage = "This will configure webhook access for all projects in this connector, allowing you to trigger AI reviews using \"@liveapibot\" mentions or via the web UI. It usually takes a few seconds. Continue?";
         
         showConfirmModal(
             "Enable Manual Trigger for All Projects",
@@ -578,19 +568,18 @@ const ConnectorDetails: React.FC = () => {
                     // Reset loading state immediately after successful API call
                     setIsEnablingManualTrigger(false);
                     
-                    showNotification(
-                        'success', 
-                        `✅ Webhook configuration has been queued for ${result.jobs_queued || result.total_projects || 'all'} projects. **It may take several minutes for all webhook statuses to update.** You can now trigger AI reviews using "@liveapibot" mentions or via the web UI.`
-                    );
-                    
-                    // Refresh repository access to show updated status after a short delay
+                    toast.success(`Setting up webhooks for ${result.jobs_queued || result.total_projects || 'all'} project(s)`);
+
+                    // Re-read now so the page shows "Setting up webhooks" (and polls) while the jobs run, then refresh
+                    // from the provider after a short delay.
+                    fetchRepositoryAccess(connectorId, false, true);
                     setTimeout(() => {
                         fetchRepositoryAccess(connectorId, true);
                     }, 2000);
                 } catch (err) {
                     console.error('Error enabling manual trigger:', err);
                     setIsEnablingManualTrigger(false);
-                    showNotification('error', 'An error occurred while enabling manual trigger. Please try again or contact support if the problem persists.');
+                    toast.error((err as any)?.message || 'Failed to enable manual trigger');
                 }
             },
             {
@@ -645,7 +634,7 @@ const ConnectorDetails: React.FC = () => {
                     navigate('/git');
                 } catch (err) {
                     console.error('Error deleting connector:', err);
-                    showToast('Failed to delete connector. Please try again.', 'error');
+                    toast.error('Failed to delete connector');
                 } finally {
                     setIsDeleting(false);
                 }
@@ -1407,7 +1396,7 @@ const ConnectorDetails: React.FC = () => {
                                                     setIsEditing(false);
                                                 }, 1500);
                                             } catch (err: any) {
-                                                showToast(err?.message || 'Failed to update connection', 'error');
+                                                toast.error(err?.message || 'Failed to update connection');
                                             } finally {
                                                 setIsSaving(false);
                                             }
@@ -1469,7 +1458,7 @@ const ConnectorDetails: React.FC = () => {
                                 <Button
                                     variant="outline"
                                     size="md"
-                                    onClick={() => showNotification('info', 'Disabling connections is not yet supported.')}
+                                    onClick={() => toast('Disabling connections is not supported yet')}
                                     className="w-full"
                                     icon={<Icons.Warning />}
                                 >
@@ -1519,7 +1508,6 @@ const ConnectorDetails: React.FC = () => {
                 type={confirmModal?.type}
             />
 
-            <ToastContainer />
         </div>
     );
 };

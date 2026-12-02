@@ -394,13 +394,9 @@ func (s *Server) GetRepositoryAccess(c echo.Context) error {
 	if setup, err := storagejobqueue.GetWebhookSetupStatus(c.Request().Context(), s.db, connectorID); err != nil {
 		log.Printf("[WARN] repository access: webhook setup status for connector %d: %v", connectorID, err)
 	} else {
-		out.WebhookSetupPending = setup.Pending
 		out.WebhookSetupError = setup.LastError
 	}
-	if s.autoWebhookInstaller.IsPreparing(connectorID) {
-		// Still listing repositories; its install jobs aren't queued yet.
-		out.WebhookSetupPending++
-	}
+	out.WebhookSetupPending = s.webhookSetupPending(connectorID)
 
 	return c.JSON(http.StatusOK, out)
 }

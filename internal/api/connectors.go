@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -11,13 +12,14 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
-	storagegithub "github.com/livereview/storage/providers/github"
-	"github.com/livereview/internal/githubapp"
 	"github.com/livereview/internal/blastradius/repocache"
+	"github.com/livereview/internal/githubapp"
 	giteaprovider "github.com/livereview/internal/provider_input/gitea"
 	githubprovider "github.com/livereview/internal/provider_input/github"
 	gitlabprovider "github.com/livereview/internal/provider_input/gitlab"
 	azuredevopsprovider "github.com/livereview/internal/providers/azuredevops"
+	storagejobqueue "github.com/livereview/storage/jobqueue"
+	storagegithub "github.com/livereview/storage/providers/github"
 )
 
 // WebhookStatusSummary represents aggregated webhook status for a connector
@@ -31,6 +33,9 @@ type WebhookStatusSummary struct {
 	HealthPercent float64 `json:"health_percent"`
 	// HealthStatus is a simplified status: "healthy" (100%), "partial" (1-99%), "setup_required" (0%)
 	HealthStatus string `json:"health_status"`
+	// SetupPending counts webhook installs still running in the background (right after a connector is added or
+	// manual trigger is enabled). The connector list shows "Setting up webhooks" and polls while it is non-zero.
+	SetupPending int `json:"setup_pending"`
 }
 
 // ConnectorResponse represents a single connector record returned by the API
@@ -207,6 +212,31 @@ func (s *Server) GetConnectorByProviderURL(providerURL string) (*CompleteConnect
 
 // getWebhookStatusSummaryForConnector fetches aggregated webhook status for a single connector
 func (s *Server) getWebhookStatusSummaryForConnector(connectorID int64) *WebhookStatusSummary {
+	summary := s.webhookCountsForConnector(connectorID)
+	if summary == nil {
+		return nil
+	}
+	summary.SetupPending = s.webhookSetupPending(int(connectorID))
+	return summary
+}
+
+// webhookSetupPending counts the connector's webhook installs that are queued, running or retrying, plus one while
+// its setup goroutine is still listing repositories.
+func (s *Server) webhookSetupPending(connectorID int) int {
+	pending := 0
+	if setup, err := storagejobqueue.GetWebhookSetupStatus(context.Background(), s.db, connectorID); err != nil {
+		log.Printf("[WARN] webhook setup status for connector %d: %v", connectorID, err)
+	} else {
+		pending = setup.Pending
+	}
+	if s.autoWebhookInstaller.IsPreparing(connectorID) {
+		pending++
+	}
+	return pending
+}
+
+// webhookCountsForConnector computes the webhook counts from the projects cache and webhook_registry.
+func (s *Server) webhookCountsForConnector(connectorID int64) *WebhookStatusSummary {
 	// Get total projects count from projects_cache in integration_tokens
 	var projectsCacheRaw []byte
 	err := s.db.QueryRow(`

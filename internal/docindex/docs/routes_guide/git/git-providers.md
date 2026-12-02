@@ -28,7 +28,8 @@ gated by license (`LicenseUpgradeDialog`).
 - Edit or delete an existing connector.
 - View a connector's accessible repositories/projects and per-project
   status. Right after a connector is added, LiveReview installs its webhooks
-  in the background: the details page shows **Setting up webhooks… N of M
+  in the background: the connector list shows **Setting up webhooks (N/M)** on
+  that connector and updates by itself until it finishes, and the details page shows **Setting up webhooks… N of M
   done** (each pending project says "Setting up") and updates by itself every
   few seconds until it finishes, then shows the result (for example "2 manual
   trigger"). The badge next to **Repository Access** reads Setting up webhooks,
