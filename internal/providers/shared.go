@@ -341,24 +341,39 @@ func (e *CommentPostError) Error() string {
 
 func (e *CommentPostError) Unwrap() error { return e.First }
 
-// PostEach posts every comment with post, in order, continuing past failures. It returns nil when all were posted and
-// a *CommentPostError otherwise. It stops early only when ctx is done, counting the rest as failed.
+// PostEach posts every comment with post, in order, continuing past a failure that is specific to one comment. It
+// stops early, counting the rest as failed, when ctx is done or the provider has said to stop: a rate limit that
+// outlasted the retries, or a token that may not comment (IsStopPostingError). Sending the rest would only add load
+// to a limit the provider asked us to respect. It returns nil when all were posted, a *CommentPostError otherwise.
 func PostEach(ctx context.Context, comments []*models.ReviewComment, post func(*models.ReviewComment) error) error {
 	var result CommentPostError
+	fail := func(err error) {
+		if result.First == nil {
+			result.First = err
+		}
+	}
 	for i, c := range comments {
 		if err := ctx.Err(); err != nil {
 			result.Failed += len(comments) - i
-			if result.First == nil {
-				result.First = err
-			}
+			fail(err)
 			break
+		}
+		if c == nil {
+			result.Failed++
+			fail(errors.New("empty comment"))
+			continue
 		}
 		if err := post(c); err != nil {
 			result.Failed++
-			if result.First == nil {
-				result.First = err
-			}
+			fail(err)
 			log.Printf("[WARN] comment %d of %d (%s:%d) not posted: %v", i+1, len(comments), c.FilePath, c.Line, err)
+			if IsStopPostingError(err) {
+				if rest := len(comments) - i - 1; rest > 0 {
+					log.Printf("[WARN] stopping after comment %d of %d: %v", i+1, len(comments), err)
+					result.Failed += rest
+				}
+				break
+			}
 			continue
 		}
 		result.Posted++
@@ -367,4 +382,39 @@ func PostEach(ctx context.Context, comments []*models.ReviewComment, post func(*
 		return nil
 	}
 	return &result
+}
+
+// IsStopPostingError reports whether a posting error means the remaining comments would fail the same way: the
+// provider's rate limit (after the transport's retries) or a token that may not comment on the repository. Errors
+// about one comment (a line outside the diff, a bad path) are not.
+func IsStopPostingError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var rl *RateLimitedError
+	var ae *AuthError
+	if errors.As(err, &rl) || errors.As(err, &ae) {
+		return true
+	}
+	return IsRateLimitMessage(err.Error()) || IsPermissionMessage(err.Error())
+}
+
+// IsRateLimitMessage reports whether an error message describes a provider rate limit, in any of the forms the
+// providers produce ("status 429", "(429)", "429 Too Many Requests", "rate limit").
+func IsRateLimitMessage(msg string) bool {
+	m := strings.ToLower(msg)
+	return strings.Contains(m, "rate limit") || strings.Contains(m, "status 429") || strings.Contains(m, "(429)") ||
+		strings.Contains(m, "429 too many") || strings.Contains(m, "too many requests")
+}
+
+// IsPermissionMessage reports whether an error message says the token may not comment (HTTP 401/403, or GitHub's
+// "Resource not accessible by integration"). A rate-limit 403 is not a permission problem.
+func IsPermissionMessage(msg string) bool {
+	m := strings.ToLower(msg)
+	if IsRateLimitMessage(m) {
+		return false
+	}
+	return strings.Contains(m, "403 forbidden") || strings.Contains(m, "status 403") || strings.Contains(m, "(403)") ||
+		strings.Contains(m, "401 unauthorized") || strings.Contains(m, "status 401") || strings.Contains(m, "(401)") ||
+		strings.Contains(m, "resource not accessible by integration")
 }

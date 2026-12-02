@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { formatDistanceToNow, format } from 'date-fns';
 import { useAppSelector } from '../../store/configureStore';
@@ -471,7 +471,14 @@ const ConnectorDetails: React.FC = () => {
     }, [connectorId, connectors]);
 
     // silent: a background poll; no spinners.
+    // Each fetch gets a number; only the newest one's result is applied, so a slow background poll can't overwrite a
+    // fresher refresh. A background poll is skipped while another fetch is still running.
+    const latestFetch = useRef(0);
+    const fetchesInFlight = useRef(0);
     const fetchRepositoryAccess = async (connectorId: string, refresh?: boolean, silent?: boolean) => {
+        if (silent && fetchesInFlight.current > 0) return;
+        const id = ++latestFetch.current;
+        fetchesInFlight.current++;
         if (refresh) {
             setIsRefreshing(true);
         } else if (!silent) {
@@ -479,13 +486,19 @@ const ConnectorDetails: React.FC = () => {
         }
         try {
             const accessData = await getRepositoryAccess(connectorId, refresh);
-            setRepositoryAccess(accessData as RepositoryAccessExtended);
+            if (id === latestFetch.current) {
+                setRepositoryAccess(accessData as RepositoryAccessExtended);
+            }
         } catch (err) {
             console.error('Error fetching repository access:', err);
             // Don't show error for repository access, just log it
         } finally {
-            setIsLoadingRepos(false);
-            setIsRefreshing(false);
+            fetchesInFlight.current--;
+            // A background poll leaves the spinners of a user-started load alone.
+            if (!silent) {
+                setIsLoadingRepos(false);
+                setIsRefreshing(false);
+            }
         }
     };
 
@@ -568,7 +581,7 @@ const ConnectorDetails: React.FC = () => {
                     // Reset loading state immediately after successful API call
                     setIsEnablingManualTrigger(false);
                     
-                    toast.success(`Setting up webhooks for ${result.jobs_queued || result.total_projects || 'all'} project(s)`);
+                    toast.success(`Webhook setup started successfully for ${result.jobs_queued || result.total_projects || 'all'} project(s)`);
 
                     // Re-read now so the page shows "Setting up webhooks" (and polls) while the jobs run, then refresh
                     // from the provider after a short delay.
@@ -634,7 +647,7 @@ const ConnectorDetails: React.FC = () => {
                     navigate('/git');
                 } catch (err) {
                     console.error('Error deleting connector:', err);
-                    toast.error('Failed to delete connector');
+                    toast.error((err as any)?.message || 'Failed to delete connector');
                 } finally {
                     setIsDeleting(false);
                 }

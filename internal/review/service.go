@@ -796,9 +796,8 @@ func (s *Service) postReviewResults(
 	summaryComment.Content = appendLearningAcknowledgment(summaryComment.Content)
 
 	if err := provider.PostComment(ctx, mrID, summaryComment); err != nil {
-		// Keep going: the inline comments may still get through.
 		outcome.SummaryFailed = true
-		outcome.First = fmt.Errorf("failed to post summary comment: %w", err)
+		outcome.SummaryErr = fmt.Errorf("failed to post summary comment: %w", err)
 		if s.logger != nil {
 			s.logger.LogError("Failed to post summary comment", err)
 		}
@@ -811,39 +810,52 @@ func (s *Service) postReviewResults(
 		for _, comment := range result.Comments {
 			comment.Content = appendLearningAcknowledgment(comment.Content)
 		}
-		if s.logger != nil {
-			s.logger.Log("Posting %d individual comments...", len(result.Comments))
-			for i, comment := range result.Comments {
-				s.logger.Log("  Comment %d: %s:%d (%s) - %s",
-					i+1, comment.FilePath, comment.Line, comment.Severity,
-					comment.Content[:minInt(50, len(comment.Content))]+"...")
-			}
-		}
-		err := provider.PostComments(ctx, mrID, result.Comments)
-		var partial *providers.CommentPostError
-		switch {
-		case err == nil:
-			outcome.Posted = len(result.Comments)
-		case errors.As(err, &partial):
-			outcome.Posted = partial.Posted
-		default:
-			// A provider that doesn't report counts: assume none made it.
-			outcome.Posted = 0
-		}
-		if err != nil {
-			if outcome.First == nil {
-				outcome.First = err
-			}
+		if outcome.SummaryErr != nil && providers.IsStopPostingError(outcome.SummaryErr) {
+			// Rate limited or not allowed to comment: every inline comment would be refused the same way, and
+			// sending them anyway only adds load to a limit the provider asked us to respect.
+			outcome.CommentsErr = outcome.SummaryErr
 			if s.logger != nil {
-				s.logger.LogError("Failed to post some individual comments", err)
+				s.logger.Log("Skipping %d individual comments: %v", len(result.Comments), outcome.SummaryErr)
 			}
-		} else if s.logger != nil {
-			s.logger.Log("✓ All %d individual comments posted successfully", len(result.Comments))
+		} else {
+			if s.logger != nil {
+				s.logger.Log("Posting %d individual comments...", len(result.Comments))
+				for i, comment := range result.Comments {
+					s.logger.Log("  Comment %d: %s:%d (%s) - %s",
+						i+1, comment.FilePath, comment.Line, comment.Severity,
+						comment.Content[:minInt(50, len(comment.Content))]+"...")
+				}
+			}
+			err := provider.PostComments(ctx, mrID, result.Comments)
+			var partial *providers.CommentPostError
+			switch {
+			case err == nil:
+				outcome.Posted = len(result.Comments)
+			case errors.As(err, &partial):
+				outcome.Posted = partial.Posted
+			default:
+				// A provider that doesn't report counts: assume none made it.
+				outcome.Posted = 0
+			}
+			if err != nil {
+				outcome.CommentsErr = err
+				if s.logger != nil {
+					s.logger.LogError("Failed to post some individual comments", err)
+				}
+			} else if s.logger != nil {
+				s.logger.Log("✓ All %d individual comments posted successfully", len(result.Comments))
+			}
 		}
 	}
 
-	if outcome.First == nil {
+	if outcome.SummaryErr == nil && outcome.CommentsErr == nil {
 		return nil
+	}
+	// The reason shown to the user: the inline comments' error when some of those failed (they are most of what
+	// the user expects on the PR), otherwise the summary's.
+	outcome.First = outcome.CommentsErr
+	if outcome.First == nil {
+		outcome.First = outcome.SummaryErr
 	}
 	return outcome
 }
@@ -851,17 +863,22 @@ func (s *Service) postReviewResults(
 // PostingError describes what part of a finished review could not be posted to the PR.
 type PostingError struct {
 	SummaryFailed bool
+	SummaryErr    error
+	// CommentsErr is the inline comments' error (or the summary's, when they were skipped because of it).
+	CommentsErr error
 	// Total and Posted count inline comments.
 	Total  int
 	Posted int
-	// First is the first failure, used for the reason.
+	// First is the error the reason is taken from (see postReviewResults).
 	First error
 }
 
 func (e *PostingError) Error() string {
 	switch {
-	case e.Total == 0 || e.Posted == e.Total:
-		return fmt.Sprintf("the summary comment could not be posted: %v", e.First)
+	case e.Total == 0:
+		return fmt.Sprintf("the summary comment could not be posted: %v", e.SummaryErr)
+	case e.Posted == e.Total:
+		return fmt.Sprintf("all %d comments were posted, but the summary comment could not be: %v", e.Total, e.SummaryErr)
 	case e.Posted == 0:
 		return fmt.Sprintf("none of the %d comments could be posted: %v", e.Total, e.First)
 	default:
@@ -872,14 +889,26 @@ func (e *PostingError) Error() string {
 func (e *PostingError) Unwrap() error { return e.First }
 
 // Kind classifies the failure for the message shown in LiveReview:
-//   - "partial": some of it reached the PR (some comments, or the comments but not the summary);
-//   - "permission": nothing reached the PR because the token may not comment there;
-//   - "failed": nothing reached the PR for another reason (rate limit, provider error, timeout).
+//   - "partial": some of it reached the PR (some comments, or the summary but not the comments, or the comments but
+//     not the summary);
+//   - "permission": nothing reached the PR and every failure says the token may not comment there;
+//   - "failed": nothing reached the PR for another reason (rate limit, provider error, timeout), or mixed reasons.
 func (e *PostingError) Kind() string {
 	if e.Posted > 0 || (!e.SummaryFailed && e.Total > 0) {
 		return "partial"
 	}
-	if isPostingPermissionError(e.First) {
+	errs := []error{e.SummaryErr, e.CommentsErr}
+	found := false
+	for _, err := range errs {
+		if err == nil {
+			continue
+		}
+		found = true
+		if !isPostingPermissionError(err) {
+			return "failed"
+		}
+	}
+	if found {
 		return "permission"
 	}
 	return "failed"
@@ -891,6 +920,9 @@ func (e *PostingError) StageMessage() string {
 	case "permission":
 		return "Comments not posted: no permission to comment on this repository. Findings are available in LiveReview."
 	case "partial":
+		if e.Total > 0 && e.Posted == e.Total {
+			return fmt.Sprintf("Posted all %d comments, but not the summary (%s). The summary is available in LiveReview.", e.Total, PostingReason(e.SummaryErr))
+		}
 		return fmt.Sprintf("Posted %d of %d comments to merge request (%s). Findings are available in LiveReview.", e.Posted, e.Total, PostingReason(e.First))
 	default:
 		return fmt.Sprintf("Comments not posted (%s). Findings are available in LiveReview.", PostingReason(e.First))
@@ -904,7 +936,7 @@ func PostingReason(err error) string {
 	}
 	msg := strings.ToLower(err.Error())
 	switch {
-	case strings.Contains(msg, "rate limit") || strings.Contains(msg, "status 429") || strings.Contains(msg, "429 too many"):
+	case providers.IsRateLimitMessage(msg):
 		return "the Git provider's rate limit"
 	case isPostingPermissionError(err):
 		return "no permission to comment on this repository"
@@ -952,10 +984,6 @@ func isPostingPermissionError(err error) bool {
 	if err == nil {
 		return false
 	}
-	msg := strings.ToLower(err.Error())
-	if strings.Contains(msg, "rate limit") {
-		// GitHub answers 403 for rate limits too; those only need a slower retry, not new permissions.
-		return false
-	}
-	return strings.Contains(msg, "403 forbidden") || strings.Contains(msg, "resource not accessible by integration")
+	// GitHub answers 403 for rate limits too; those only need a slower retry, not new permissions.
+	return providers.IsPermissionMessage(err.Error())
 }

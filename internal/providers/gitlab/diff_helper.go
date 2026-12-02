@@ -15,7 +15,7 @@ func (c *GitLabHTTPClient) GetRawDiffForMR(projectID string, mrIID int) (string,
 	requestURL := fmt.Sprintf("%s/projects/%s/merge_requests/%d/changes?view=inline",
 		c.baseURL, url.PathEscape(projectID), mrIID)
 
-	req, err := http.NewRequest("GET", requestURL, nil)
+	req, err := c.newRequest("GET", requestURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to create request: %w", err)
 	}
@@ -325,7 +325,7 @@ func (c *GitLabHTTPClient) CreateLineCommentViaDiscussions(projectID string, mrI
 	}
 
 	// Make the request
-	req, err := http.NewRequest("POST", requestURL, strings.NewReader(form.Encode()))
+	req, err := c.newRequest("POST", requestURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}

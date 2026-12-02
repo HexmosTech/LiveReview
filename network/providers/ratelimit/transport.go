@@ -16,7 +16,10 @@
 package ratelimit
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"log"
@@ -66,14 +69,48 @@ type Options struct {
 	MaxWait time.Duration
 }
 
+type paceState struct {
+	lastWrite time.Time
+	notBefore time.Time
+}
+
+// RateLimitDetectedHeader is set on a response the transport classified as rate limited from its body (GitHub's
+// secondary limit can be a bare 403 with no rate-limit headers), so callers can tell it from a permission 403
+// without reading the body again.
+const RateLimitDetectedHeader = "X-Livereview-Rate-Limited"
+
+// credentialKey identifies the credential a request is sent with, without keeping the secret itself.
+func credentialKey(req *http.Request) string {
+	auth := req.Header.Get("Authorization") + "\x00" + req.Header.Get("PRIVATE-TOKEN")
+	if auth == "\x00" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(auth))
+	return hex.EncodeToString(sum[:8])
+}
+
+func (t *Transport) stateFor(key string) *paceState {
+	if t.pacing == nil {
+		t.pacing = map[string]*paceState{}
+	}
+	st := t.pacing[key]
+	if st == nil {
+		st = &paceState{}
+		t.pacing[key] = st
+	}
+	return st
+}
+
 // Transport is an http.RoundTripper that applies Options around a base transport.
 type Transport struct {
 	base http.RoundTripper
 	opts Options
 
-	mu        sync.Mutex
-	lastWrite time.Time
-	notBefore time.Time
+	// pacing is per credential (a hash of the auth headers), not per client: the webhook reply clients are
+	// process-wide singletons shared by every tenant, so one tenant's Retry-After or write spacing must not delay
+	// the others.
+	mu     sync.Mutex
+	pacing map[string]*paceState
 
 	// sleep and now are replaced in tests.
 	sleep func(ctx context.Context, d time.Duration) error
@@ -127,7 +164,7 @@ func isWrite(method string) bool {
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 	for attempt := 0; ; attempt++ {
-		if err := t.waitTurn(ctx, req.Method); err != nil {
+		if err := t.waitTurn(ctx, req); err != nil {
 			return nil, err
 		}
 		attemptReq := req
@@ -145,9 +182,9 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if err != nil {
 			return nil, err
 		}
-		t.rememberServerDelay(resp)
+		t.rememberServerDelay(req, resp)
 
-		limited := t.isRateLimited(resp)
+		limited := t.isRateLimited(req, resp)
 		if !limited || attempt >= t.opts.MaxRetries || !canResend(req) || !retriesAllowed(ctx) {
 			return resp, nil
 		}
@@ -231,12 +268,14 @@ func drainAndClose(body io.ReadCloser) {
 
 // waitTurn blocks until the server-requested delay has passed and, for
 // writes, until MinWriteInterval has passed since the previous write.
-func (t *Transport) waitTurn(ctx context.Context, method string) error {
+func (t *Transport) waitTurn(ctx context.Context, req *http.Request) error {
+	method := req.Method
 	t.mu.Lock()
+	st := t.stateFor(credentialKey(req))
 	now := t.now()
-	ready := t.notBefore
-	if isWrite(method) && t.opts.MinWriteInterval > 0 && !t.lastWrite.IsZero() {
-		if next := t.lastWrite.Add(t.opts.MinWriteInterval); next.After(ready) {
+	ready := st.notBefore
+	if isWrite(method) && t.opts.MinWriteInterval > 0 && !st.lastWrite.IsZero() {
+		if next := st.lastWrite.Add(t.opts.MinWriteInterval); next.After(ready) {
 			ready = next
 		}
 	}
@@ -246,7 +285,7 @@ func (t *Transport) waitTurn(ctx context.Context, method string) error {
 		if ready.After(slot) {
 			slot = ready
 		}
-		t.lastWrite = slot
+		st.lastWrite = slot
 	}
 	t.mu.Unlock()
 	if d := ready.Sub(now); d > 0 {
@@ -257,7 +296,7 @@ func (t *Transport) waitTurn(ctx context.Context, method string) error {
 
 // rememberServerDelay honours a Retry-After that arrives on a successful
 // response (Azure DevOps delays clients this way) before the next request.
-func (t *Transport) rememberServerDelay(resp *http.Response) {
+func (t *Transport) rememberServerDelay(req *http.Request, resp *http.Response) {
 	if resp.StatusCode >= 300 {
 		return
 	}
@@ -269,27 +308,54 @@ func (t *Transport) rememberServerDelay(resp *http.Response) {
 		d = t.opts.MaxWait
 	}
 	t.mu.Lock()
-	if until := t.now().Add(d); until.After(t.notBefore) {
-		t.notBefore = until
+	st := t.stateFor(credentialKey(req))
+	if until := t.now().Add(d); until.After(st.notBefore) {
+		st.notBefore = until
 	}
 	t.mu.Unlock()
 }
 
 // isRateLimited reports whether resp means "slow down and try again".
-func (t *Transport) isRateLimited(resp *http.Response) bool {
+func (t *Transport) isRateLimited(req *http.Request, resp *http.Response) bool {
 	switch resp.StatusCode {
 	case http.StatusTooManyRequests:
 		return true
 	case http.StatusServiceUnavailable:
-		return resp.Header.Get("Retry-After") != ""
+		// Only for reads: a 503 on a write may have been processed, and resending could post a comment twice.
+		return resp.Header.Get("Retry-After") != "" && !isWrite(req.Method)
 	case http.StatusForbidden:
 		if !t.opts.GitHubSemantics {
 			return false
 		}
-		return resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0"
+		if resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" {
+			return true
+		}
+		// GitHub's secondary limit can be a bare 403; its message names it.
+		if bodyMentionsRateLimit(resp) {
+			resp.Header.Set(RateLimitDetectedHeader, "1")
+			return true
+		}
 	}
 	return false
 }
+
+// bodyMentionsRateLimit peeks at the start of the body for GitHub's rate-limit wording and puts the bytes back.
+func bodyMentionsRateLimit(resp *http.Response) bool {
+	if resp.Body == nil {
+		return false
+	}
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+	resp.Body = &prefixedBody{Reader: io.MultiReader(bytes.NewReader(head), resp.Body), closer: resp.Body}
+	msg := strings.ToLower(string(head))
+	return strings.Contains(msg, "secondary rate limit") || strings.Contains(msg, "rate limit exceeded") || strings.Contains(msg, "abuse detection")
+}
+
+type prefixedBody struct {
+	io.Reader
+	closer io.Closer
+}
+
+func (b *prefixedBody) Close() error { return b.closer.Close() }
 
 // waitFor picks how long to wait before retrying a rate-limited response. It
 // returns false when the wait would exceed MaxWait.

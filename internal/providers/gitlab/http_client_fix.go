@@ -104,7 +104,7 @@ func (c *GitLabHTTPClient) createSimpleDiffComment(projectID string, mrIID int, 
 	fmt.Printf("DEBUG: - line_type: %s\n", values.Get("line_type"))
 
 	// Make the request
-	req, err := http.NewRequest("POST", requestURL, strings.NewReader(values.Encode()))
+	req, err := c.newRequest("POST", requestURL, strings.NewReader(values.Encode()))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
@@ -187,7 +187,7 @@ func (c *GitLabHTTPClient) createPositionComment(
 	fmt.Printf("DEBUG: - position[line_code]: %s\n", form.Get("position[line_code]"))
 
 	// Make the request
-	req, err := http.NewRequest("POST", requestURL, strings.NewReader(form.Encode()))
+	req, err := c.newRequest("POST", requestURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}

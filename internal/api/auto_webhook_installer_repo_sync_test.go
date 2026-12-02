@@ -90,11 +90,17 @@ func TestAutoWebhookInstallerIsPreparing(t *testing.T) {
 		t.Fatal("a nil installer is never preparing")
 	}
 	awi := &AutoWebhookInstaller{}
-	awi.preparing.Store(7, struct{}{})
+	awi.startPreparing(7)
 	if !awi.IsPreparing(7) || awi.IsPreparing(8) {
 		t.Fatal("IsPreparing must report only connectors whose setup is running")
 	}
-	awi.preparing.Delete(7)
+	// Two overlapping setups: the first to finish must not clear the flag.
+	awi.startPreparing(7)
+	awi.donePreparing(7)
+	if !awi.IsPreparing(7) {
+		t.Fatal("still preparing while the second setup runs")
+	}
+	awi.donePreparing(7)
 	if awi.IsPreparing(7) {
 		t.Fatal("finished setup must not count as preparing")
 	}

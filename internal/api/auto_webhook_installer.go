@@ -31,7 +31,29 @@ type AutoWebhookInstaller struct {
 	// preparing holds connector IDs whose setup goroutine has not yet queued its webhook_install jobs (it is still
 	// listing repositories). The connector page counts these as "setting up" too. In memory only: it covers the
 	// seconds right after a connector is added, on the API process that added it.
-	preparing sync.Map
+	// It is a count per connector: two setups for the same connector may overlap, and the first to finish must
+	// not clear the other's flag.
+	preparingMu sync.Mutex
+	preparing   map[int]int
+}
+
+func (awi *AutoWebhookInstaller) startPreparing(connectorID int) {
+	awi.preparingMu.Lock()
+	defer awi.preparingMu.Unlock()
+	if awi.preparing == nil {
+		awi.preparing = map[int]int{}
+	}
+	awi.preparing[connectorID]++
+}
+
+func (awi *AutoWebhookInstaller) donePreparing(connectorID int) {
+	awi.preparingMu.Lock()
+	defer awi.preparingMu.Unlock()
+	if awi.preparing[connectorID] <= 1 {
+		delete(awi.preparing, connectorID)
+		return
+	}
+	awi.preparing[connectorID]--
 }
 
 // IsPreparing reports whether connectorID's background setup is still discovering repositories, before any
@@ -40,8 +62,9 @@ func (awi *AutoWebhookInstaller) IsPreparing(connectorID int) bool {
 	if awi == nil {
 		return false
 	}
-	_, ok := awi.preparing.Load(connectorID)
-	return ok
+	awi.preparingMu.Lock()
+	defer awi.preparingMu.Unlock()
+	return awi.preparing[connectorID] > 0
 }
 
 // JobQueueInterface allows for easier testing and decoupling
@@ -65,9 +88,9 @@ func (awi *AutoWebhookInstaller) TriggerAutoInstallation(connectorID int) {
 	log.Printf("Starting background auto-installation for connector %d", connectorID)
 
 	// Start goroutine for background processing
-	awi.preparing.Store(connectorID, struct{}{})
+	awi.startPreparing(connectorID)
 	go func() {
-		defer awi.preparing.Delete(connectorID)
+		defer awi.donePreparing(connectorID)
 		ctx := context.Background()
 
 		// Add a small delay to ensure the connector creation transaction is fully committed
