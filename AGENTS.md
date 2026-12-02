@@ -394,6 +394,20 @@ The MCP agent's prompts follow a two-layer architecture:
 4. After lawbook changes, rebuild with `make prep-dbctx` and verify with `go test ./internal/mcpagent/...` (specifically `TestLawbookCompiles`).
 5. Test the interpret pipeline end-to-end with: `curl -s -X POST localhost:8080/api/v1/test-chat -H 'Content-Type: application/json' -d '{"message":"how many reviews do we have?"}' | jq .`
 
+## Every Dialog/Modal Must Close on Escape
+
+Any modal or dialog component in `ui/` must close on the Escape key by
+default - not as something each component opts into. Use the shared
+`useEscapeKey` hook (`ui/src/hooks/useEscapeKey.tsx`):
+
+```tsx
+useEscapeKey(onClose); // or whatever closes this specific dialog
+```
+
+Wire this in from the start when adding a new modal/dialog, the same way
+click-outside-to-close (`useOnClickOutside`) is already expected. Don't
+wait for a bug report to add it.
+
 ## UI Builds Require Explicit User Approval
 
 `npm run build` in `ui/` (or any other full UI production build) is highly

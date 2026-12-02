@@ -6,6 +6,7 @@ import RepoCacheSection from '../../components/Explore/RepoCacheSection';
 import RepoAutoApproveSection from '../../components/Explore/RepoAutoApproveSection';
 import RelatedReposSection from '../../components/Explore/RelatedReposSection';
 import RepoSentrySection from '../../components/Explore/RepoSentrySection';
+import RepoNewRelicSection from '../../components/Explore/RepoNewRelicSection';
 import { getRepository } from '../../api/repositories';
 import { Repository } from '../../types/explore';
 
@@ -14,6 +15,7 @@ const SECTIONS = [
   { id: 'repo-cache', name: 'Repo cache', icon: <LuDatabase className="w-4 h-4" /> },
   { id: 'auto-approve', name: 'Auto Approve', icon: <Icons.Success /> },
   { id: 'sentry-project', name: 'Sentry', icon: <LuActivity className="w-4 h-4" /> },
+  { id: 'newrelic-entities', name: 'New Relic', icon: <LuActivity className="w-4 h-4" /> },
   { id: 'related-repos', name: 'Related Repos', icon: <LuLink className="w-4 h-4" /> },
 ];
 
@@ -77,6 +79,7 @@ const RepositorySettings: React.FC = () => {
             {active === 'repo-cache' && <RepoCacheSection repo={repo} />}
             {active === 'auto-approve' && <RepoAutoApproveSection repositoryId={repo.id} />}
             {active === 'sentry-project' && <RepoSentrySection repo={repo} />}
+            {active === 'newrelic-entities' && <RepoNewRelicSection repo={repo} />}
             {active === 'related-repos' && <RelatedReposSection repo={repo} />}
           </Card>
         </div>

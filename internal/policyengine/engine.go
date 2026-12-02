@@ -321,7 +321,11 @@ func (e *Engine) riskStage(ctx context.Context, orgID, reviewID int64, p *Policy
 	if err != nil {
 		sentryAgg = riskscore.SentryAggregate{}
 	}
-	features := riskscore.ExtractFeatures(br, doc, sentryAgg)
+	newrelicAgg, err := riskscore.LoadNewRelicSignals(ctx, e.db, orgID, repoID, br.Files)
+	if err != nil {
+		newrelicAgg = riskscore.NewRelicAggregate{}
+	}
+	features := riskscore.ExtractFeatures(br, doc, sentryAgg, newrelicAgg)
 	score, err := e.scorer.ScoreFor(ctx, orgID, features)
 	if err != nil {
 		return riskStageResult{StageResult: StageResult{Stage: StageRisk, Verdict: VerdictFail,
@@ -340,6 +344,8 @@ func (e *Engine) riskStage(ctx context.Context, orgID, reviewID int64, p *Policy
 		}
 		e.writeSentrySignalsArtifact(ctx, orgID, reviewID, repoID, br.Files)
 		e.enrichBlastRadiusWithSentry(ctx, orgID, reviewID, repoID, br.Files)
+		e.writeNewRelicSignalsArtifact(ctx, orgID, reviewID, repoID, br.Files)
+		e.enrichBlastRadiusWithNewRelic(ctx, orgID, reviewID, repoID, br.Files)
 	}
 
 	detail := map[string]interface{}{
@@ -499,6 +505,195 @@ func (e *Engine) enrichBlastRadiusWithSentry(ctx context.Context, orgID, reviewI
 	}
 	if err := storageblastradius.NewStore(e.db).ReplaceFromReport(ctx, orgID, reviewID, enriched); err != nil {
 		log.Printf("[WARN] policyengine: Postgres replication of sentry-enriched blast-radius report failed for review %d: %v", reviewID, err)
+	}
+}
+
+// newrelicEntitySummary is the entity-only slice of a review's New Relic
+// evidence (no file_path) - the PR-panel sub-panel's content, since
+// these have nowhere to go in the per-file Math Mode breakdown (see the
+// New Relic integration plan's mapping section).
+type newrelicEntitySummary struct {
+	EntityGUID string  `json:"entity_guid"`
+	EntityType string  `json:"entity_type"`
+	SignalType string  `json:"signal_type"`
+	Value      float64 `json:"value"`
+	EventCount int     `json:"event_count"`
+	DetailURL  string  `json:"detail_url,omitempty"`
+}
+
+// writeNewRelicSignalsArtifact stores the top touched-file New Relic
+// matches plus every entity-only signal for this review's repository as
+// a best-effort diff-review artifact (blobstore.ArtifactNewRelicSignals),
+// for the diff viewer's "production signals" panel. Mirrors
+// writeSentrySignalsArtifact's fire-and-forget convention exactly: never
+// affects the funnel's verdict, any failure is swallowed. Unlike Sentry
+// (file-only), New Relic also carries entity-only evidence (Apdex,
+// infra saturation, synthetic uptime, alert violations) that has no
+// per-file home - those are included as a separate "entity_signals"
+// block so the PR panel can still show them.
+func (e *Engine) writeNewRelicSignalsArtifact(ctx context.Context, orgID, reviewID, repositoryID int64, files []string) {
+	if repositoryID == 0 {
+		return
+	}
+
+	type fileMatch struct {
+		FilePath     string  `json:"file_path"`
+		FunctionName string  `json:"function_name,omitempty"`
+		SignalType   string  `json:"signal_type"`
+		Value        float64 `json:"value"`
+		EventCount   int     `json:"event_count"`
+		DetailURL    string  `json:"detail_url,omitempty"`
+	}
+	var fileMatches []fileMatch
+	if len(files) > 0 {
+		// DISTINCT ON (file_path, function_name, signal_type) first collapses repeated pulls'
+		// historical windows for the same signal down to its latest value, then the outer
+		// ORDER BY/LIMIT picks the top 3 by value - without this, several stale windows of one
+		// high-value signal type (e.g. error_group_count) could fill every slot and crowd out
+		// every other signal type the review actually has, even though the file genuinely has both.
+		rows, err := e.db.QueryContext(ctx, `
+			SELECT file_path, function_name, signal_type, value, event_count, detail_url
+			FROM (
+				SELECT DISTINCT ON (file_path, function_name, signal_type)
+					file_path, function_name, signal_type, value, event_count, detail_url
+				FROM newrelic_signals
+				WHERE org_id = $1 AND repository_id = $2
+				  AND signal_type = ANY($3) AND file_path = ANY($4)
+				ORDER BY file_path, function_name, signal_type, window_start DESC
+			) latest
+			ORDER BY value DESC
+			LIMIT 3`, orgID, repositoryID, riskscore.FileAttributableSignalTypes, files)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var m fileMatch
+				var functionName, detailURL sql.NullString
+				if scanErr := rows.Scan(&m.FilePath, &functionName, &m.SignalType, &m.Value, &m.EventCount, &detailURL); scanErr != nil {
+					continue
+				}
+				m.FunctionName = functionName.String
+				m.DetailURL = detailURL.String
+				fileMatches = append(fileMatches, m)
+			}
+		}
+	}
+
+	entityRows, err := e.db.QueryContext(ctx, `
+		SELECT entity_guid, entity_type, signal_type, value, event_count, detail_url
+		FROM newrelic_signals
+		WHERE org_id = $1 AND repository_id = $2 AND signal_type != ALL($3)
+		ORDER BY window_start DESC
+		LIMIT 20`, orgID, repositoryID, riskscore.FileAttributableSignalTypes)
+	var entitySignals []newrelicEntitySummary
+	if err == nil {
+		defer entityRows.Close()
+		for entityRows.Next() {
+			var s newrelicEntitySummary
+			var detailURL sql.NullString
+			if scanErr := entityRows.Scan(&s.EntityGUID, &s.EntityType, &s.SignalType, &s.Value, &s.EventCount, &detailURL); scanErr != nil {
+				continue
+			}
+			s.DetailURL = detailURL.String
+			entitySignals = append(entitySignals, s)
+		}
+	}
+
+	if len(fileMatches) == 0 && len(entitySignals) == 0 {
+		return
+	}
+
+	payload, err := json.Marshal(map[string]interface{}{"matches": fileMatches, "entity_signals": entitySignals})
+	if err != nil {
+		return
+	}
+
+	bucket, err := blobstore.OpenBucketFromDB(ctx, e.db)
+	if err != nil {
+		return
+	}
+	defer bucket.Close()
+
+	if err := blobstore.SaveArtifactWithBucket(ctx, bucket, orgID, reviewID, blobstore.ArtifactNewRelicSignals, payload); err != nil {
+		log.Printf("[WARN] policyengine: failed to write newrelic-signals artifact for review %d: %v", reviewID, err)
+	}
+}
+
+// enrichBlastRadiusWithNewRelic folds each touched file's file-
+// attributable New Relic evidence into the review's already-uploaded
+// blast-radius report via blastradius.RecordNewRelicSignal, then
+// renormalizes - mirrors enrichBlastRadiusWithSentry's convention
+// exactly, including why this is what makes the evidence appear in
+// git-lrc's Math Mode output for free (see the plan's Design §4).
+// Entity-only signals never reach here by design (no file_path to
+// enrich a hunk with); they surface via writeNewRelicSignalsArtifact's
+// entity_signals block instead.
+func (e *Engine) enrichBlastRadiusWithNewRelic(ctx context.Context, orgID, reviewID, repositoryID int64, files []string) {
+	if repositoryID == 0 || len(files) == 0 {
+		return
+	}
+
+	rows, err := e.db.QueryContext(ctx, `
+		SELECT file_path, function_name, signal_type, event_count, value, detail_url
+		FROM newrelic_signals
+		WHERE org_id = $1 AND repository_id = $2
+		  AND signal_type = ANY($3) AND file_path = ANY($4)`,
+		orgID, repositoryID, riskscore.FileAttributableSignalTypes, files)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	type nrRow struct {
+		FilePath     string
+		FunctionName sql.NullString
+		SignalType   string
+		EventCount   int
+		Value        float64
+		DetailURL    sql.NullString
+	}
+	var nrRows []nrRow
+	for rows.Next() {
+		var r nrRow
+		if scanErr := rows.Scan(&r.FilePath, &r.FunctionName, &r.SignalType, &r.EventCount, &r.Value, &r.DetailURL); scanErr != nil {
+			continue
+		}
+		nrRows = append(nrRows, r)
+	}
+	if err := rows.Err(); err != nil || len(nrRows) == 0 {
+		return
+	}
+
+	payload, err := blobstore.ReadArtifact(ctx, e.db, orgID, reviewID, blobstore.ArtifactBlastRadius)
+	if err != nil || len(payload) == 0 {
+		return
+	}
+	var report blastradius.Report
+	if err := json.Unmarshal(payload, &report); err != nil || report.Project == "" {
+		return
+	}
+
+	changed := false
+	for _, r := range nrRows {
+		if blastradius.RecordNewRelicSignal(&report, r.FilePath, r.FunctionName.String, r.SignalType, r.EventCount, r.Value, r.DetailURL.String) {
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	blastradius.Renormalize(&report)
+
+	enriched, err := json.Marshal(&report)
+	if err != nil {
+		log.Printf("[WARN] policyengine: encoding newrelic-enriched blast-radius report failed for review %d: %v", reviewID, err)
+		return
+	}
+	if err := blobstore.SaveArtifact(ctx, e.db, orgID, reviewID, blobstore.ArtifactBlastRadius, enriched); err != nil {
+		log.Printf("[WARN] policyengine: saving newrelic-enriched blast-radius report failed for review %d: %v", reviewID, err)
+		return
+	}
+	if err := storageblastradius.NewStore(e.db).ReplaceFromReport(ctx, orgID, reviewID, enriched); err != nil {
+		log.Printf("[WARN] policyengine: Postgres replication of newrelic-enriched blast-radius report failed for review %d: %v", reviewID, err)
 	}
 }
 

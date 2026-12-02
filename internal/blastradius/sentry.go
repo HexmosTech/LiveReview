@@ -3,7 +3,6 @@ package blastradius
 import (
 	"fmt"
 	"math"
-	"strings"
 )
 
 // SentrySignalName is the Signal.Name real production-error evidence from the
@@ -72,23 +71,9 @@ func RecordSentrySignal(report *Report, filePath, functionName string, errorCoun
 			continue
 		}
 
-		var targetHunk *HunkReport
-		var targetSym *SymbolContribution
-		if functionName != "" {
-		findSymbol:
-			for hi := range file.Hunks {
-				hunk := &file.Hunks[hi]
-				for si := range hunk.Symbols {
-					sym := &hunk.Symbols[si]
-					if strings.EqualFold(sym.Name, functionName) || strings.EqualFold(shortName(sym.QualifiedName), functionName) {
-						targetHunk, targetSym = hunk, sym
-						break findSymbol
-					}
-				}
-			}
-		}
+		targetHunk, targetSym, found := findMatchingSymbol(file, functionName)
 
-		if targetSym != nil {
+		if found {
 			if prior := removeSignalByName(targetSym, SentrySignalName); prior != 0 {
 				targetSym.BlastRadiusRaw -= prior
 				targetHunk.BlastRadiusRaw -= prior

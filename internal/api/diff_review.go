@@ -409,6 +409,7 @@ var diffReviewArtifactTypes = map[string]bool{
 	blobstore.ArtifactBlastRadius:      true,
 	blobstore.ArtifactPreloadedChanges: true,
 	blobstore.ArtifactSentrySignals:    true,
+	blobstore.ArtifactNewRelicSignals:  true,
 }
 
 // getBlobBucket opens the currently-configured blob store, reading

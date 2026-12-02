@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 	"strconv"
@@ -94,9 +95,23 @@ func (h *SentryConfigHandler) GetSentryConfig(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to read sentry config")
 	}
 
-	links, err := h.storage.ListProjectLinks(ctx, orgID)
+	resp, err := h.buildConfigResponse(ctx, cfg)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to read sentry project links")
+	}
+	return c.JSON(http.StatusOK, resp)
+}
+
+// buildConfigResponse is the single source of truth for what the Settings
+// page needs to render immediately - config fields, every project link, and
+// the live Sentry project list (for the mapping table's dropdown) - all in
+// one response. GetSentryConfig and PutSentryConfig both return this same
+// shape, so connecting doesn't leave the mapping table/dropdown empty until
+// a second round-trip (a click, or a page refresh).
+func (h *SentryConfigHandler) buildConfigResponse(ctx context.Context, cfg *sentryintegration.Config) (map[string]interface{}, error) {
+	links, err := h.storage.ListProjectLinks(ctx, cfg.OrgID)
+	if err != nil {
+		return nil, err
 	}
 	linkJSON := make([]map[string]interface{}, 0, len(links))
 	for _, pl := range links {
@@ -113,8 +128,11 @@ func (h *SentryConfigHandler) GetSentryConfig(c echo.Context) error {
 		}
 	}
 
-	return c.JSON(http.StatusOK, map[string]interface{}{
-		"configured":            true,
+	return map[string]interface{}{
+		// A soft-disconnected config (enabled=false) still has a row, but the
+		// Settings UI must show the connect form again, not the connected
+		// card - "configured" means "actively connected", not "a row exists".
+		"configured":            cfg.Enabled,
 		"id":                    cfg.ID,
 		"org_id":                cfg.OrgID,
 		"sentry_org_slug":       cfg.SentryOrgSlug,
@@ -126,7 +144,7 @@ func (h *SentryConfigHandler) GetSentryConfig(c echo.Context) error {
 		"updated_at":            cfg.UpdatedAt,
 		"sentry_project_links":  linkJSON,
 		"sentry_projects":       projects,
-	})
+	}, nil
 }
 
 // PutSentryConfig creates or updates the org's Sentry credentials.
@@ -159,15 +177,14 @@ func (h *SentryConfigHandler) PutSentryConfig(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to save sentry config")
 	}
 
-	return c.JSON(http.StatusOK, map[string]interface{}{
-		"configured":            true,
-		"id":                    cfg.ID,
-		"org_id":                cfg.OrgID,
-		"sentry_org_slug":       cfg.SentryOrgSlug,
-		"enabled":               cfg.Enabled,
-		"sync_interval_minutes": cfg.SyncIntervalMinutes,
-		"lookback_days":         cfg.LookbackDays,
-	})
+	// Same full shape as GetSentryConfig (project links + live project list),
+	// in the save's own response - so the mapping table and its dropdown are
+	// populated the instant Save succeeds, no second click or page refresh.
+	resp, err := h.buildConfigResponse(c.Request().Context(), cfg)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, "failed to read sentry project links")
+	}
+	return c.JSON(http.StatusOK, resp)
 }
 
 // TestSentryConnection validates a Sentry token/org slug (either from the

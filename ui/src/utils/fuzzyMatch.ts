@@ -11,13 +11,16 @@ function normalize(s: string): string {
 
 // Finds the candidate in `candidates` whose `key(candidate)` best matches `target`, provided its
 // Fuse match score clears `threshold` (Fuse scores run 0 = perfect match to 1 = no match at all,
-// so lower is better here - the default of 0.4 mirrors the mega-menu search's cutoff). Returns
-// null if nothing clears the bar, including when `candidates` is empty.
+// so lower is better here). The default of 0.3 is tighter than the mega-menu search's own 0.4
+// cutoff - this function's callers (auto-map/suggestion buttons) act on a match by creating a
+// real data link, not just surfacing a search result, so a weak coincidental match is more costly
+// here and the bar is set a notch higher; not tight enough to rule out legitimate fuzzy matches
+// (different casing, separators, a short qualifier word) by itself.
 export function bestMatch<T>(
   target: string,
   candidates: T[],
   key: (candidate: T) => string,
-  threshold = 0.4,
+  threshold = 0.3,
 ): T | null {
   const normalizedTarget = normalize(target);
   if (!normalizedTarget || candidates.length === 0) return null;

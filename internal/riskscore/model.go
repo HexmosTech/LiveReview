@@ -84,6 +84,19 @@ func Prior() Weights {
 	w[22] = 0.40 // sentry_regression_flag (bounded 0/1 - a known post-release regression on a touched file is a meaningful signal)
 	w[23] = 0.20 // sentry_seer_fixability (already a bounded 0-1 Seer score, unchanged)
 	w[24] = 0.10 // sentry_breadcrumb_depth, log1p'd (reference ~20 breadcrumbs; weakest signal of the five, kept modest)
+	// New Relic production-signals features (docs/newrelic-signals plan),
+	// appended strictly after w[24] - never touching the weights above.
+	// Same deliberately conservative posture as the Sentry weights: a
+	// brand-new, mostly-empty signal for most orgs until real labeled
+	// outcomes correct them via refit/online learning.
+	w[25] = 0.30 // newrelic_error_density, log1p'd (reference ~15 errors/crashes across touched files, same reference as sentry_error_density)
+	w[26] = 0.35 // newrelic_apdex_deficit (already bounded 0-1 - a fully-frustrated Apdex on a touched service is a meaningful signal, weighted close to sentry_regression_flag)
+	w[27] = 0.20 // newrelic_latency_regression, log1p'd (reference ~2000ms p95)
+	w[28] = 0.15 // newrelic_infra_saturation, log1p'd (reference ~90% CPU/mem, or ~10 pod restarts)
+	w[29] = 0.15 // newrelic_synthetic_failure_rate (already bounded 0-1)
+	w[30] = 0.40 // newrelic_deploy_regression_flag (bounded 0/1 - same weight class as sentry_regression_flag)
+	w[31] = 0.10 // newrelic_alert_violation_count, log1p'd (reference ~5 open violations)
+	w[32] = 0.05 // newrelic_performance_risk_score - sparse by default (paid "Advanced Compute" add-on), kept small since most orgs read 0
 	return w
 }
 

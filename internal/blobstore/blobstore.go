@@ -51,6 +51,7 @@ const (
 	ArtifactPreloadedChanges = "preloaded_changes"
 	ArtifactBlastRadius      = "blast-radius"
 	ArtifactSentrySignals    = "sentry-signals"
+	ArtifactNewRelicSignals  = "newrelic-signals"
 )
 
 // DefaultLocalDir is used when Backend is filesystem and LocalDir is unset.

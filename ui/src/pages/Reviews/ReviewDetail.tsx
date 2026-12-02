@@ -80,6 +80,7 @@ const ReviewDetail: React.FC = () => {
     useEffect(() => () => clearTimeout(hoverTimerRef.current), []);
     const [commitsLoaded, setCommitsLoaded] = useState(false);
     const [sentrySignalsCount, setSentrySignalsCount] = useState<number | null>(null);
+    const [newrelicSignalsCount, setNewrelicSignalsCount] = useState<number | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [pollingEnabled, setPollingEnabled] = useState(true);
@@ -452,6 +453,14 @@ const ReviewDetail: React.FC = () => {
             .catch(() => {
                 if (!cancelled) setSentrySignalsCount(0);
             });
+        apiClient
+            .get<{ matches?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/newrelic-signals`)
+            .then((artifact) => {
+                if (!cancelled) setNewrelicSignalsCount(artifact?.matches?.length || 0);
+            })
+            .catch(() => {
+                if (!cancelled) setNewrelicSignalsCount(0);
+            });
         return () => {
             cancelled = true;
         };
@@ -670,6 +679,13 @@ const ReviewDetail: React.FC = () => {
                             label="Production signals"
                             value={`${sentrySignalsCount} file${sentrySignalsCount === 1 ? '' : 's'} w/ Sentry errors`}
                             className="!text-orange-400"
+                        />
+                    )}
+                    {!!newrelicSignalsCount && (
+                        <HeaderStat
+                            label="Production signals"
+                            value={`${newrelicSignalsCount} file${newrelicSignalsCount === 1 ? '' : 's'} w/ New Relic signals`}
+                            className="!text-purple-400"
                         />
                     )}
                     {commentCount !== undefined && <HeaderStat label="Comments" value={String(commentCount)} />}

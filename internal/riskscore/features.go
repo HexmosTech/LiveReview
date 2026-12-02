@@ -64,6 +64,21 @@ var FeatureSpecs = []FeatureSpec{
 	{"sentry_regression_flag", "sentry_signals"},
 	{"sentry_seer_fixability", "sentry_signals"},
 	{"sentry_breadcrumb_depth", "sentry_signals"},
+	// New Relic production-signals features (docs/newrelic-signals plan):
+	// derived from newrelic_signals rows, rolled up into 8 category-level
+	// features rather than one per signal_type (see NewRelicAggregate in
+	// newrelic_features.go) since most orgs will only have a few signal
+	// types populated. An org with no New Relic integration configured
+	// reads all-zero here, same "no data means no signal" convention as
+	// every other production-signals feature above.
+	{"newrelic_error_density", "newrelic_signals"},
+	{"newrelic_apdex_deficit", "newrelic_signals"},
+	{"newrelic_latency_regression", "newrelic_signals"},
+	{"newrelic_infra_saturation", "newrelic_signals"},
+	{"newrelic_synthetic_failure_rate", "newrelic_signals"},
+	{"newrelic_deploy_regression_flag", "newrelic_signals"},
+	{"newrelic_alert_violation_count", "newrelic_signals"},
+	{"newrelic_performance_risk_score", "newrelic_signals"},
 }
 
 // OverrideCategories returns every distinct non-empty category string used by
@@ -159,7 +174,7 @@ func LoadBlastStats(ctx context.Context, db *sql.DB, orgID, reviewID int64) (Bla
 // stay raw because they're genuinely bounded (a MAX or a weighted AVERAGE of a
 // per-hunk score can't runaway the way a SUM or a COUNT can); llm_class_risk
 // stays raw because it's already a bounded ordinal (0/0.5/1).
-func ExtractFeatures(br BlastStats, doc *canonicaldoc.ReviewDoc, sentry SentryAggregate) []float64 {
+func ExtractFeatures(br BlastStats, doc *canonicaldoc.ReviewDoc, sentry SentryAggregate, newrelic NewRelicAggregate) []float64 {
 	f := make([]float64, FeatureCount())
 	f[0] = math.Log1p(br.Sum)
 	f[1] = br.Max
@@ -194,6 +209,16 @@ func ExtractFeatures(br BlastStats, doc *canonicaldoc.ReviewDoc, sentry SentryAg
 	}
 	f[22] = sentry.SeerFixability
 	f[23] = math.Log1p(sentry.AvgBreadcrumbDepth)
+	f[24] = newrelic.ErrorDensity
+	f[25] = newrelic.ApdexDeficit
+	f[26] = newrelic.LatencyRegression
+	f[27] = newrelic.InfraSaturation
+	f[28] = newrelic.SyntheticFailureRate
+	if newrelic.DeployRegressionFlag {
+		f[29] = 1
+	}
+	f[30] = newrelic.AlertViolationCount
+	f[31] = newrelic.PerformanceRiskScore
 	return f
 }
 

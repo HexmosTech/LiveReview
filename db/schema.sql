@@ -641,6 +641,25 @@ CREATE TABLE public.appsumo_webhook_events (
 
 
 --
+-- Name: appsumo_webhook_events_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.appsumo_webhook_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: appsumo_webhook_events_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.appsumo_webhook_events_id_seq OWNED BY public.appsumo_webhook_events.id;
+
+
+--
 -- Name: audit_archives; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -692,18 +711,6 @@ PARTITION BY RANGE (occurred_at);
 
 
 --
--- Name: appsumo_webhook_events_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.appsumo_webhook_events_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
 -- Name: audit_events_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
@@ -713,13 +720,6 @@ CREATE SEQUENCE public.audit_events_id_seq
     NO MINVALUE
     NO MAXVALUE
     CACHE 1;
-
-
---
--- Name: appsumo_webhook_events_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.appsumo_webhook_events_id_seq OWNED BY public.appsumo_webhook_events.id;
 
 
 --
@@ -1238,6 +1238,42 @@ CREATE TABLE public.audit_events_2027_11 (
 --
 
 CREATE TABLE public.audit_events_2027_12 (
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
+    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    actor_user_id bigint,
+    actor_email text,
+    actor_name text,
+    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
+    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    auth_method text,
+    api_key_id bigint,
+    action text CONSTRAINT audit_events_action_not_null NOT NULL,
+    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    resource_type text,
+    resource_id text,
+    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    status_code integer,
+    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    ip inet,
+    user_agent text,
+    request_id text,
+    method text,
+    path text,
+    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
+    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    legacy_id bigint,
+    seq bigint,
+    prev_hash text,
+    hash text
+);
+
+
+--
+-- Name: audit_events_2028_01; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.audit_events_2028_01 (
     id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
     occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
     org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
@@ -2061,6 +2097,107 @@ ALTER SEQUENCE public.loc_usage_ledger_id_seq OWNED BY public.loc_usage_ledger.i
 
 
 --
+-- Name: newrelic_entity_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.newrelic_entity_links (
+    id bigint NOT NULL,
+    org_id bigint NOT NULL,
+    repository_id bigint NOT NULL,
+    entity_guid text NOT NULL,
+    entity_name text NOT NULL,
+    entity_type text NOT NULL,
+    match_method text DEFAULT 'manual'::text NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    backfill_status text DEFAULT 'pending'::text NOT NULL,
+    backfill_error text,
+    backfill_started_at timestamp with time zone,
+    backfill_finished_at timestamp with time zone,
+    events_imported integer DEFAULT 0 NOT NULL,
+    prs_matched integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT newrelic_entity_links_backfill_status_check CHECK ((backfill_status = ANY (ARRAY['pending'::text, 'running'::text, 'done'::text, 'error'::text]))),
+    CONSTRAINT newrelic_entity_links_match_method_check CHECK ((match_method = ANY (ARRAY['tag_match'::text, 'deploy_match'::text, 'manual'::text]))),
+    CONSTRAINT newrelic_entity_links_type_check CHECK ((entity_type = ANY (ARRAY['APM'::text, 'BROWSER'::text, 'MOBILE'::text, 'INFRA_HOST'::text, 'KUBERNETES'::text, 'SYNTHETIC'::text])))
+);
+
+
+--
+-- Name: TABLE newrelic_entity_links; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.newrelic_entity_links IS 'Maps a LiveReview repository to zero or more New Relic entities (APM/Browser/Mobile/Infra/Kubernetes/Synthetic), each with its own backfill status and the mapping tier that created it.';
+
+
+--
+-- Name: newrelic_entity_links_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.newrelic_entity_links_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: newrelic_entity_links_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.newrelic_entity_links_id_seq OWNED BY public.newrelic_entity_links.id;
+
+
+--
+-- Name: newrelic_signals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.newrelic_signals (
+    id bigint NOT NULL,
+    org_id bigint NOT NULL,
+    repository_id bigint NOT NULL,
+    entity_guid text NOT NULL,
+    entity_type text NOT NULL,
+    signal_type text NOT NULL,
+    file_path text,
+    function_name text,
+    window_start timestamp with time zone NOT NULL,
+    window_end timestamp with time zone NOT NULL,
+    value double precision DEFAULT 0 NOT NULL,
+    event_count integer DEFAULT 0 NOT NULL,
+    detail_url text,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT newrelic_signals_type_check CHECK ((signal_type = ANY (ARRAY['error_group_count'::text, 'apdex_deficit'::text, 'p95_latency_ms'::text, 'db_query_time_ms'::text, 'host_cpu_saturation'::text, 'host_memory_saturation'::text, 'pod_restart_count'::text, 'pod_oom_killed_count'::text, 'synthetic_failure_rate'::text, 'synthetic_latency_ms'::text, 'browser_js_error_rate'::text, 'core_web_vital_regression'::text, 'mobile_crash_rate'::text, 'log_error_count'::text, 'span_error_rate'::text, 'alert_violation_count'::text, 'deploy_regression_flag'::text, 'performance_risk_score'::text])))
+);
+
+
+--
+-- Name: TABLE newrelic_signals; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.newrelic_signals IS 'Rolling-window production signals pulled from New Relic, generic across entity/signal types since Apdex/CPU%/pod-restarts/crash-rate are not comparable units -- consumed as extra risk-model features and surfaced on the review as a best-effort artifact.';
+
+
+--
+-- Name: newrelic_signals_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.newrelic_signals_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: newrelic_signals_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.newrelic_signals_id_seq OWNED BY public.newrelic_signals.id;
+
+
+--
 -- Name: org_billing_state; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2210,6 +2347,52 @@ CREATE SEQUENCE public.org_discord_configs_id_seq
 --
 
 ALTER SEQUENCE public.org_discord_configs_id_seq OWNED BY public.org_discord_configs.id;
+
+
+--
+-- Name: org_newrelic_configs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.org_newrelic_configs (
+    id bigint NOT NULL,
+    org_id bigint NOT NULL,
+    api_key text NOT NULL,
+    account_id text NOT NULL,
+    region text DEFAULT 'US'::text NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    sync_interval_minutes integer DEFAULT 60 NOT NULL,
+    lookback_days integer DEFAULT 30 NOT NULL,
+    last_synced_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT org_newrelic_configs_region_check CHECK ((region = ANY (ARRAY['US'::text, 'EU'::text])))
+);
+
+
+--
+-- Name: TABLE org_newrelic_configs; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.org_newrelic_configs IS 'Per-org New Relic API credentials (User API Key + account ID + region) and sync cadence for the production-signals integration. One row per org (org_id UNIQUE).';
+
+
+--
+-- Name: org_newrelic_configs_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.org_newrelic_configs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: org_newrelic_configs_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.org_newrelic_configs_id_seq OWNED BY public.org_newrelic_configs.id;
 
 
 --
@@ -3207,7 +3390,7 @@ CREATE TABLE public.review_outcomes (
     detail jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT review_outcomes_outcome_type_check CHECK ((outcome_type = ANY (ARRAY['revert'::text, 'incident'::text, 'confirmed_safe'::text]))),
-    CONSTRAINT review_outcomes_source_check CHECK ((source = ANY (ARRAY['webhook'::text, 'manual'::text, 'ci'::text, 'test'::text, 'sentry'::text])))
+    CONSTRAINT review_outcomes_source_check CHECK ((source = ANY (ARRAY['webhook'::text, 'manual'::text, 'ci'::text, 'test'::text, 'sentry'::text, 'newrelic'::text])))
 );
 
 
@@ -4672,6 +4855,13 @@ ALTER TABLE ONLY public.audit_events ATTACH PARTITION public.audit_events_2027_1
 
 
 --
+-- Name: audit_events_2028_01; Type: TABLE ATTACH; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audit_events ATTACH PARTITION public.audit_events_2028_01 FOR VALUES FROM ('2028-01-01 00:00:00+00') TO ('2028-02-01 00:00:00+00');
+
+
+--
 -- Name: audit_events_default; Type: TABLE ATTACH; Schema: public; Owner: -
 --
 
@@ -4833,6 +5023,20 @@ ALTER TABLE ONLY public.loc_usage_ledger ALTER COLUMN id SET DEFAULT nextval('pu
 
 
 --
+-- Name: newrelic_entity_links id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.newrelic_entity_links ALTER COLUMN id SET DEFAULT nextval('public.newrelic_entity_links_id_seq'::regclass);
+
+
+--
+-- Name: newrelic_signals id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.newrelic_signals ALTER COLUMN id SET DEFAULT nextval('public.newrelic_signals_id_seq'::regclass);
+
+
+--
 -- Name: org_billing_state id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -4851,6 +5055,13 @@ ALTER TABLE ONLY public.org_billing_state_audit ALTER COLUMN id SET DEFAULT next
 --
 
 ALTER TABLE ONLY public.org_discord_configs ALTER COLUMN id SET DEFAULT nextval('public.org_discord_configs_id_seq'::regclass);
+
+
+--
+-- Name: org_newrelic_configs id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_newrelic_configs ALTER COLUMN id SET DEFAULT nextval('public.org_newrelic_configs_id_seq'::regclass);
 
 
 --
@@ -5217,6 +5428,14 @@ ALTER TABLE ONLY public.api_keys
 
 
 --
+-- Name: appsumo_deliveries appsumo_deliveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.appsumo_deliveries
+    ADD CONSTRAINT appsumo_deliveries_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: appsumo_licenses appsumo_licenses_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5233,27 +5452,11 @@ ALTER TABLE ONLY public.appsumo_redemptions
 
 
 --
--- Name: appsumo_deliveries appsumo_deliveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.appsumo_deliveries
-    ADD CONSTRAINT appsumo_deliveries_pkey PRIMARY KEY (id);
-
-
---
 -- Name: appsumo_webhook_events appsumo_webhook_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.appsumo_webhook_events
     ADD CONSTRAINT appsumo_webhook_events_pkey PRIMARY KEY (id);
-
-
---
--- Name: appsumo_webhook_events uq_appsumo_webhook_events_delivery; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.appsumo_webhook_events
-    ADD CONSTRAINT uq_appsumo_webhook_events_delivery UNIQUE (license_key, event, created_at_ms);
 
 
 --
@@ -5390,6 +5593,14 @@ ALTER TABLE ONLY public.audit_events_2027_11
 
 ALTER TABLE ONLY public.audit_events_2027_12
     ADD CONSTRAINT audit_events_2027_12_pkey PRIMARY KEY (id, occurred_at);
+
+
+--
+-- Name: audit_events_2028_01 audit_events_2028_01_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.audit_events_2028_01
+    ADD CONSTRAINT audit_events_2028_01_pkey PRIMARY KEY (id, occurred_at);
 
 
 --
@@ -5577,6 +5788,22 @@ ALTER TABLE ONLY public.loc_usage_ledger
 
 
 --
+-- Name: newrelic_entity_links newrelic_entity_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.newrelic_entity_links
+    ADD CONSTRAINT newrelic_entity_links_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: newrelic_signals newrelic_signals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.newrelic_signals
+    ADD CONSTRAINT newrelic_signals_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: org_billing_state_audit org_billing_state_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5614,6 +5841,22 @@ ALTER TABLE ONLY public.org_discord_configs
 
 ALTER TABLE ONLY public.org_discord_configs
     ADD CONSTRAINT org_discord_configs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: org_newrelic_configs org_newrelic_configs_org_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_newrelic_configs
+    ADD CONSTRAINT org_newrelic_configs_org_id_key UNIQUE (org_id);
+
+
+--
+-- Name: org_newrelic_configs org_newrelic_configs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_newrelic_configs
+    ADD CONSTRAINT org_newrelic_configs_pkey PRIMARY KEY (id);
 
 
 --
@@ -6161,6 +6404,14 @@ ALTER TABLE ONLY public.upgrade_requests
 
 
 --
+-- Name: appsumo_webhook_events uq_appsumo_webhook_events_delivery; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.appsumo_webhook_events
+    ADD CONSTRAINT uq_appsumo_webhook_events_delivery UNIQUE (license_key, event, created_at_ms);
+
+
+--
 -- Name: billing_notification_outbox uq_billing_notification_outbox_dedupe; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6190,6 +6441,14 @@ ALTER TABLE ONLY public.loc_lifecycle_log
 
 ALTER TABLE ONLY public.loc_usage_ledger
     ADD CONSTRAINT uq_loc_usage_ledger_org_idempotency UNIQUE (org_id, idempotency_key);
+
+
+--
+-- Name: newrelic_entity_links uq_newrelic_entity_links_repo_entity; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.newrelic_entity_links
+    ADD CONSTRAINT uq_newrelic_entity_links_repo_entity UNIQUE (repository_id, entity_guid);
 
 
 --
@@ -6329,27 +6588,6 @@ ALTER TABLE ONLY public.webhook_registry
 
 
 --
--- Name: idx_appsumo_deliveries_license; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_appsumo_deliveries_license ON public.appsumo_deliveries USING btree (license_key, received_at);
-
-
---
--- Name: idx_appsumo_deliveries_received; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_appsumo_deliveries_received ON public.appsumo_deliveries USING btree (received_at);
-
-
---
--- Name: idx_appsumo_webhook_events_license; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_appsumo_webhook_events_license ON public.appsumo_webhook_events USING btree (license_key, created_at_ms);
-
-
---
 -- Name: idx_audit_events_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6459,13 +6697,6 @@ CREATE INDEX idx_audit_events_org_severity_time ON ONLY public.audit_events USIN
 --
 
 CREATE INDEX audit_events_2026_10_org_id_severity_occurred_at_idx ON public.audit_events_2026_10 USING btree (org_id, severity, occurred_at DESC);
-
-
---
--- Name: uq_appsumo_licenses_bound_org; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX uq_appsumo_licenses_bound_org ON public.appsumo_licenses USING btree (org_id) WHERE ((org_id IS NOT NULL) AND (status <> 'deactivated'::text) AND (superseded_by IS NULL));
 
 
 --
@@ -7365,6 +7596,69 @@ CREATE UNIQUE INDEX audit_events_2027_12_source_legacy_id_occurred_at_idx ON pub
 
 
 --
+-- Name: audit_events_2028_01_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2028_01_id_idx ON public.audit_events_2028_01 USING btree (id);
+
+
+--
+-- Name: audit_events_2028_01_org_id_action_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2028_01_org_id_action_occurred_at_idx ON public.audit_events_2028_01 USING btree (org_id, action, occurred_at DESC);
+
+
+--
+-- Name: audit_events_2028_01_org_id_actor_user_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2028_01_org_id_actor_user_id_occurred_at_idx ON public.audit_events_2028_01 USING btree (org_id, actor_user_id, occurred_at DESC);
+
+
+--
+-- Name: audit_events_2028_01_org_id_category_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2028_01_org_id_category_occurred_at_idx ON public.audit_events_2028_01 USING btree (org_id, category, occurred_at DESC);
+
+
+--
+-- Name: audit_events_2028_01_org_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2028_01_org_id_occurred_at_id_idx ON public.audit_events_2028_01 USING btree (org_id, occurred_at DESC, id DESC);
+
+
+--
+-- Name: audit_events_2028_01_org_id_outcome_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2028_01_org_id_outcome_occurred_at_idx ON public.audit_events_2028_01 USING btree (org_id, outcome, occurred_at DESC);
+
+
+--
+-- Name: audit_events_2028_01_org_id_seq_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2028_01_org_id_seq_idx ON public.audit_events_2028_01 USING btree (org_id, seq) WHERE (seq IS NOT NULL);
+
+
+--
+-- Name: audit_events_2028_01_org_id_severity_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2028_01_org_id_severity_occurred_at_idx ON public.audit_events_2028_01 USING btree (org_id, severity, occurred_at DESC);
+
+
+--
+-- Name: audit_events_2028_01_source_legacy_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX audit_events_2028_01_source_legacy_id_occurred_at_idx ON public.audit_events_2028_01 USING btree (source, legacy_id, occurred_at) WHERE (legacy_id IS NOT NULL);
+
+
+--
 -- Name: audit_events_default_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7544,6 +7838,27 @@ CREATE INDEX idx_api_keys_org_kind ON public.api_keys USING btree (org_id, kind)
 --
 
 CREATE INDEX idx_api_keys_user_id ON public.api_keys USING btree (user_id);
+
+
+--
+-- Name: idx_appsumo_deliveries_license; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_appsumo_deliveries_license ON public.appsumo_deliveries USING btree (license_key, received_at);
+
+
+--
+-- Name: idx_appsumo_deliveries_received; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_appsumo_deliveries_received ON public.appsumo_deliveries USING btree (received_at);
+
+
+--
+-- Name: idx_appsumo_webhook_events_license; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_appsumo_webhook_events_license ON public.appsumo_webhook_events USING btree (license_key, created_at_ms);
 
 
 --
@@ -7950,6 +8265,41 @@ CREATE INDEX idx_loc_usage_ledger_org_time ON public.loc_usage_ledger USING btre
 --
 
 CREATE INDEX idx_loc_usage_ledger_org_user ON public.loc_usage_ledger USING btree (org_id, user_id) WHERE (user_id IS NOT NULL);
+
+
+--
+-- Name: idx_newrelic_entity_links_org_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_newrelic_entity_links_org_id ON public.newrelic_entity_links USING btree (org_id);
+
+
+--
+-- Name: idx_newrelic_entity_links_repo_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_newrelic_entity_links_repo_id ON public.newrelic_entity_links USING btree (repository_id);
+
+
+--
+-- Name: idx_newrelic_signals_entity; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_newrelic_signals_entity ON public.newrelic_signals USING btree (entity_guid, signal_type);
+
+
+--
+-- Name: idx_newrelic_signals_org_window; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_newrelic_signals_org_window ON public.newrelic_signals USING btree (org_id, window_start);
+
+
+--
+-- Name: idx_newrelic_signals_repo_file; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_newrelic_signals_repo_file ON public.newrelic_signals USING btree (repository_id, file_path);
 
 
 --
@@ -8891,10 +9241,24 @@ CREATE UNIQUE INDEX river_job_unique_idx ON public.river_job USING btree (unique
 
 
 --
+-- Name: uq_appsumo_licenses_bound_org; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_appsumo_licenses_bound_org ON public.appsumo_licenses USING btree (org_id) WHERE ((org_id IS NOT NULL) AND (status <> 'deactivated'::text) AND (superseded_by IS NULL));
+
+
+--
 -- Name: uq_integration_tokens_github_app_installation_org; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX uq_integration_tokens_github_app_installation_org ON public.integration_tokens USING btree (provider_url, provider_app_id, org_id) WHERE (token_type = 'GITHUB_APP'::text);
+
+
+--
+-- Name: uq_newrelic_signals_window; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_newrelic_signals_window ON public.newrelic_signals USING btree (entity_guid, signal_type, COALESCE(file_path, ''::text), COALESCE(function_name, ''::text), window_start);
 
 
 --
@@ -9969,6 +10333,76 @@ ALTER INDEX public.uq_audit_events_legacy ATTACH PARTITION public.audit_events_2
 
 
 --
+-- Name: audit_events_2028_01_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.idx_audit_events_id ATTACH PARTITION public.audit_events_2028_01_id_idx;
+
+
+--
+-- Name: audit_events_2028_01_org_id_action_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.idx_audit_events_org_action_time ATTACH PARTITION public.audit_events_2028_01_org_id_action_occurred_at_idx;
+
+
+--
+-- Name: audit_events_2028_01_org_id_actor_user_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.idx_audit_events_org_actor_time ATTACH PARTITION public.audit_events_2028_01_org_id_actor_user_id_occurred_at_idx;
+
+
+--
+-- Name: audit_events_2028_01_org_id_category_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.idx_audit_events_org_category_time ATTACH PARTITION public.audit_events_2028_01_org_id_category_occurred_at_idx;
+
+
+--
+-- Name: audit_events_2028_01_org_id_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.idx_audit_events_org_time ATTACH PARTITION public.audit_events_2028_01_org_id_occurred_at_id_idx;
+
+
+--
+-- Name: audit_events_2028_01_org_id_outcome_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.idx_audit_events_org_outcome_time ATTACH PARTITION public.audit_events_2028_01_org_id_outcome_occurred_at_idx;
+
+
+--
+-- Name: audit_events_2028_01_org_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.idx_audit_events_org_seq ATTACH PARTITION public.audit_events_2028_01_org_id_seq_idx;
+
+
+--
+-- Name: audit_events_2028_01_org_id_severity_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.idx_audit_events_org_severity_time ATTACH PARTITION public.audit_events_2028_01_org_id_severity_occurred_at_idx;
+
+
+--
+-- Name: audit_events_2028_01_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2028_01_pkey;
+
+
+--
+-- Name: audit_events_2028_01_source_legacy_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.uq_audit_events_legacy ATTACH PARTITION public.audit_events_2028_01_source_legacy_id_occurred_at_idx;
+
+
+--
 -- Name: audit_events_default_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
@@ -10223,12 +10657,6 @@ ALTER TABLE ONLY public.appsumo_redemptions
 
 
 --
--- PostgreSQL database dump complete
---
-
-\unrestrict 5Ffpv1NwUSTfjQHUFAHrsih74H3BPyF0odJuyWTDBwegHjxYsXf7Jd6LC0is7xC
-
---
 -- Name: auth_tokens auth_tokens_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10477,6 +10905,38 @@ ALTER TABLE ONLY public.loc_usage_ledger
 
 
 --
+-- Name: newrelic_entity_links newrelic_entity_links_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.newrelic_entity_links
+    ADD CONSTRAINT newrelic_entity_links_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: newrelic_entity_links newrelic_entity_links_repository_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.newrelic_entity_links
+    ADD CONSTRAINT newrelic_entity_links_repository_id_fkey FOREIGN KEY (repository_id) REFERENCES public.repositories(id) ON DELETE CASCADE;
+
+
+--
+-- Name: newrelic_signals newrelic_signals_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.newrelic_signals
+    ADD CONSTRAINT newrelic_signals_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: newrelic_signals newrelic_signals_repository_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.newrelic_signals
+    ADD CONSTRAINT newrelic_signals_repository_id_fkey FOREIGN KEY (repository_id) REFERENCES public.repositories(id) ON DELETE CASCADE;
+
+
+--
 -- Name: org_billing_state org_billing_state_current_plan_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10506,6 +10966,14 @@ ALTER TABLE ONLY public.org_billing_state
 
 ALTER TABLE ONLY public.org_discord_configs
     ADD CONSTRAINT org_discord_configs_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: org_newrelic_configs org_newrelic_configs_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_newrelic_configs
+    ADD CONSTRAINT org_newrelic_configs_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
 
 
 --
@@ -11438,4 +11906,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261128130100'),
     ('20261129120000'),
     ('20261129150000'),
-    ('20261130130000');
+    ('20261130130000'),
+    ('20261202070000');
