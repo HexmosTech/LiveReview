@@ -1600,6 +1600,23 @@ func (s *Server) setupRoutes() {
 		orgGroup.GET("/sentry-signals/report", sentryConfigHandler.GetSentrySignalsReport)
 	}
 
+	// New Relic production-signals integration within org context.
+	{
+		newrelicConfigHandler := NewNewRelicConfigHandler(s.db, s.jobQueue)
+		orgGroup.GET("/newrelic-config", newrelicConfigHandler.GetNewRelicConfig)
+		orgGroup.PUT("/newrelic-config", newrelicConfigHandler.PutNewRelicConfig)
+		orgGroup.POST("/newrelic-config/test", newrelicConfigHandler.TestNewRelicConnection)
+		orgGroup.POST("/newrelic-config/sync", newrelicConfigHandler.SyncNow)
+		orgGroup.DELETE("/newrelic-config", newrelicConfigHandler.DeleteNewRelicConfig)
+		orgGroup.GET("/newrelic-config/entity-links", newrelicConfigHandler.ListAllEntityLinks)
+		orgGroup.GET("/newrelic-config/entity-links/:repository_id", newrelicConfigHandler.ListEntityLinks)
+		orgGroup.PUT("/newrelic-config/entity-links/:repository_id", newrelicConfigHandler.PutEntityLink)
+		orgGroup.DELETE("/newrelic-config/entity-links/:repository_id/:entity_guid", newrelicConfigHandler.DeleteEntityLink)
+		orgGroup.POST("/newrelic-config/entity-links/:repository_id/:entity_guid/backfill", newrelicConfigHandler.TriggerBackfill)
+		orgGroup.GET("/newrelic-config/entity-links/:repository_id/signals", newrelicConfigHandler.ListSignals)
+		orgGroup.GET("/newrelic-signals/report", newrelicConfigHandler.GetNewRelicSignalsReport)
+	}
+
 	// Teams bot configuration within org context (self-hosted only)
 	if !s.deploymentConfig.IsCloud {
 		teamsConfigHandler := NewTeamsConfigHandler(s.db, s.syncTeamsBotForOrg, s.removeTeamsBotForOrg)

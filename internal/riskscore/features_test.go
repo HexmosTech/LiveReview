@@ -23,14 +23,14 @@ func TestExtractFeaturesZeroSentryAggregateIsAllZero(t *testing.T) {
 		Files:       []string{"a.go", "b.go"},
 	}
 
-	withoutSentry := ExtractFeatures(br, nil, SentryAggregate{})
-	withSentryZero := ExtractFeatures(br, nil, SentryAggregate{})
+	withoutSentry := ExtractFeatures(br, nil, SentryAggregate{}, NewRelicAggregate{})
+	withSentryZero := ExtractFeatures(br, nil, SentryAggregate{}, NewRelicAggregate{})
 
 	if len(withoutSentry) != FeatureCount() {
 		t.Fatalf("expected feature vector of length %d, got %d", FeatureCount(), len(withoutSentry))
 	}
-	if FeatureCount() != 24 {
-		t.Fatalf("expected 24 features (19 pre-Sentry + 5 Sentry-signals), got %d - update this test's index assumptions if FeatureSpecs legitimately grew", FeatureCount())
+	if FeatureCount() != 32 {
+		t.Fatalf("expected 32 features (19 pre-Sentry + 5 Sentry-signals + 8 New-Relic-signals), got %d - update this test's index assumptions if FeatureSpecs legitimately grew", FeatureCount())
 	}
 
 	for i := 0; i < 19; i++ {
@@ -40,9 +40,9 @@ func TestExtractFeaturesZeroSentryAggregateIsAllZero(t *testing.T) {
 		}
 	}
 
-	for i := 19; i < 24; i++ {
+	for i := 19; i < 32; i++ {
 		if withSentryZero[i] != 0 {
-			t.Errorf("feature %d (%s) expected 0 for a zero SentryAggregate, got %v", i, FeatureSpecs[i].Name, withSentryZero[i])
+			t.Errorf("feature %d (%s) expected 0 for a zero SentryAggregate/NewRelicAggregate, got %v", i, FeatureSpecs[i].Name, withSentryZero[i])
 		}
 	}
 }
@@ -58,7 +58,7 @@ func TestExtractFeaturesNonZeroSentryAggregate(t *testing.T) {
 		SeerFixability:     0.8,
 		AvgBreadcrumbDepth: 6,
 	}
-	f := ExtractFeatures(BlastStats{}, nil, agg)
+	f := ExtractFeatures(BlastStats{}, nil, agg, NewRelicAggregate{})
 
 	if f[19] <= 0 {
 		t.Errorf("expected sentry_error_density > 0, got %v", f[19])
@@ -74,5 +74,48 @@ func TestExtractFeaturesNonZeroSentryAggregate(t *testing.T) {
 	}
 	if f[23] <= 0 {
 		t.Errorf("expected sentry_breadcrumb_depth > 0, got %v", f[23])
+	}
+}
+
+// TestExtractFeaturesNonZeroNewRelicAggregate sanity-checks that a
+// populated NewRelicAggregate actually reaches f[24]..f[31], so the
+// wiring between LoadNewRelicSignals and ExtractFeatures isn't silently
+// dropped.
+func TestExtractFeaturesNonZeroNewRelicAggregate(t *testing.T) {
+	agg := NewRelicAggregate{
+		ErrorDensity:         2.5,
+		ApdexDeficit:         0.6,
+		LatencyRegression:    7.0,
+		InfraSaturation:      4.0,
+		SyntheticFailureRate: 0.3,
+		DeployRegressionFlag: true,
+		AlertViolationCount:  1.2,
+		PerformanceRiskScore: 0.9,
+	}
+	f := ExtractFeatures(BlastStats{}, nil, SentryAggregate{}, agg)
+
+	if f[24] != agg.ErrorDensity {
+		t.Errorf("expected newrelic_error_density == %v, got %v", agg.ErrorDensity, f[24])
+	}
+	if f[25] != agg.ApdexDeficit {
+		t.Errorf("expected newrelic_apdex_deficit == %v, got %v", agg.ApdexDeficit, f[25])
+	}
+	if f[26] != agg.LatencyRegression {
+		t.Errorf("expected newrelic_latency_regression == %v, got %v", agg.LatencyRegression, f[26])
+	}
+	if f[27] != agg.InfraSaturation {
+		t.Errorf("expected newrelic_infra_saturation == %v, got %v", agg.InfraSaturation, f[27])
+	}
+	if f[28] != agg.SyntheticFailureRate {
+		t.Errorf("expected newrelic_synthetic_failure_rate == %v, got %v", agg.SyntheticFailureRate, f[28])
+	}
+	if f[29] != 1 {
+		t.Errorf("expected newrelic_deploy_regression_flag == 1, got %v", f[29])
+	}
+	if f[30] != agg.AlertViolationCount {
+		t.Errorf("expected newrelic_alert_violation_count == %v, got %v", agg.AlertViolationCount, f[30])
+	}
+	if f[31] != agg.PerformanceRiskScore {
+		t.Errorf("expected newrelic_performance_risk_score == %v, got %v", agg.PerformanceRiskScore, f[31])
 	}
 }
