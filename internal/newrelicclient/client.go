@@ -41,6 +41,7 @@ type Client struct {
 	endpoint   string
 	accountID  string
 	apiKey     string
+	region     Region
 }
 
 // NewClient returns a Client authenticated with a New Relic User API Key
@@ -51,7 +52,22 @@ func NewClient(accountID, apiKey string, region Region) *Client {
 		endpoint:   region.endpoint(),
 		accountID:  accountID,
 		apiKey:     apiKey,
+		region:     region,
 	}
+}
+
+// EntityURL returns New Relic's generic entity deep link, which resolves
+// to the right page for any entity type (APM overview, Browser summary,
+// Infra host, ...) without this client needing to know which. Confirmed
+// live against a real account via browser-control: /redirect/entity/<guid>
+// 302s to the entity's actual nr1-core page. one.eu.newrelic.com is EU's
+// matching UI host (api.eu.newrelic.com is the GraphQL counterpart).
+func (c *Client) EntityURL(entityGUID string) string {
+	host := "one.newrelic.com"
+	if c.region == RegionEU {
+		host = "one.eu.newrelic.com"
+	}
+	return fmt.Sprintf("https://%s/redirect/entity/%s", host, entityGUID)
 }
 
 // Entity is a New Relic entity (APM service, Browser app, Mobile app,
@@ -303,6 +319,7 @@ func (c *Client) ListErrorGroups(ctx context.Context, entityGUID, entityType str
 			FunctionName: function,
 			Value:        r.Count,
 			EventCount:   int(r.Count),
+			DetailURL:    c.EntityURL(entityGUID),
 		})
 	}
 	return out, nil
@@ -383,15 +400,16 @@ func (c *Client) GetApdexAndLatency(ctx context.Context, entityGUID string, sinc
 		return nil, err
 	}
 	out := make([]Signal, 0, len(rows)*2)
+	detailURL := c.EntityURL(entityGUID)
 	for _, r := range rows {
 		_, function := SplitTransactionName(r.Name)
 		p95 := r.P95["95"]
 		out = append(out,
-			Signal{SignalType: "apdex_deficit", FunctionName: function, Value: clamp01(1 - r.Apdex.Score)},
-			Signal{SignalType: "p95_latency_ms", FunctionName: function, Value: p95 * 1000},
+			Signal{SignalType: "apdex_deficit", FunctionName: function, Value: clamp01(1 - r.Apdex.Score), DetailURL: detailURL},
+			Signal{SignalType: "p95_latency_ms", FunctionName: function, Value: p95 * 1000, DetailURL: detailURL},
 		)
 		if r.DBTime > 0 {
-			out = append(out, Signal{SignalType: "db_query_time_ms", FunctionName: function, Value: r.DBTime * 1000})
+			out = append(out, Signal{SignalType: "db_query_time_ms", FunctionName: function, Value: r.DBTime * 1000, DetailURL: detailURL})
 		}
 	}
 	return out, nil
@@ -428,9 +446,10 @@ func (c *Client) GetSpanErrors(ctx context.Context, entityGUID string, since tim
 		return nil, err
 	}
 	out := make([]Signal, 0, len(rows))
+	detailURL := c.EntityURL(entityGUID)
 	for _, r := range rows {
 		_, function := SplitTransactionName(r.Name)
-		out = append(out, Signal{SignalType: "span_error_rate", FunctionName: function, Value: r.Count, EventCount: int(r.Count)})
+		out = append(out, Signal{SignalType: "span_error_rate", FunctionName: function, Value: r.Count, EventCount: int(r.Count), DetailURL: detailURL})
 	}
 	return out, nil
 }
@@ -455,9 +474,10 @@ func (c *Client) GetInfraSaturation(ctx context.Context, entityGUID string, sinc
 		return nil, err
 	}
 	r := rows[0]
+	detailURL := c.EntityURL(entityGUID)
 	return []Signal{
-		{SignalType: "host_cpu_saturation", Value: r.CPUPercent},
-		{SignalType: "host_memory_saturation", Value: r.MemPercent},
+		{SignalType: "host_cpu_saturation", Value: r.CPUPercent, DetailURL: detailURL},
+		{SignalType: "host_memory_saturation", Value: r.MemPercent, DetailURL: detailURL},
 	}, nil
 }
 
@@ -486,9 +506,10 @@ func (c *Client) GetKubernetesHealth(ctx context.Context, entityGUID string, sin
 	if len(oomRows) > 0 {
 		oom = oomRows[0].OOMKilled
 	}
+	detailURL := c.EntityURL(entityGUID)
 	return []Signal{
-		{SignalType: "pod_restart_count", Value: rows[0].Restarts, EventCount: int(rows[0].Restarts)},
-		{SignalType: "pod_oom_killed_count", Value: oom, EventCount: int(oom)},
+		{SignalType: "pod_restart_count", Value: rows[0].Restarts, EventCount: int(rows[0].Restarts), DetailURL: detailURL},
+		{SignalType: "pod_oom_killed_count", Value: oom, EventCount: int(oom), DetailURL: detailURL},
 	}, nil
 }
 
@@ -510,9 +531,10 @@ func (c *Client) GetSyntheticResults(ctx context.Context, entityGUID string, sin
 		return nil, err
 	}
 	r := rows[0]
+	detailURL := c.EntityURL(entityGUID)
 	return []Signal{
-		{SignalType: "synthetic_failure_rate", Value: clamp01(r.FailureRate)},
-		{SignalType: "synthetic_latency_ms", Value: r.AvgDuration * 1000},
+		{SignalType: "synthetic_failure_rate", Value: clamp01(r.FailureRate), DetailURL: detailURL},
+		{SignalType: "synthetic_latency_ms", Value: r.AvgDuration * 1000, DetailURL: detailURL},
 	}, nil
 }
 
@@ -537,12 +559,13 @@ func (c *Client) GetBrowserSignals(ctx context.Context, entityGUID string, since
 		entityGUID, sinceEpochSeconds(since),
 	)
 	vitalsRows, _ := nrqlQuery[browserRow](ctx, c, vitalsQ)
+	detailURL := c.EntityURL(entityGUID)
 	out := []Signal{}
 	if len(rows) > 0 {
-		out = append(out, Signal{SignalType: "browser_js_error_rate", Value: rows[0].JSErrorCount, EventCount: int(rows[0].JSErrorCount)})
+		out = append(out, Signal{SignalType: "browser_js_error_rate", Value: rows[0].JSErrorCount, EventCount: int(rows[0].JSErrorCount), DetailURL: detailURL})
 	}
 	if len(vitalsRows) > 0 && vitalsRows[0].WebVital > 0 {
-		out = append(out, Signal{SignalType: "core_web_vital_regression", Value: vitalsRows[0].WebVital})
+		out = append(out, Signal{SignalType: "core_web_vital_regression", Value: vitalsRows[0].WebVital, DetailURL: detailURL})
 	}
 	return out, nil
 }
@@ -564,7 +587,7 @@ func (c *Client) GetMobileSignals(ctx context.Context, entityGUID string, since 
 		return nil, err
 	}
 	return []Signal{
-		{SignalType: "mobile_crash_rate", Value: rows[0].CrashCount, EventCount: int(rows[0].CrashCount)},
+		{SignalType: "mobile_crash_rate", Value: rows[0].CrashCount, EventCount: int(rows[0].CrashCount), DetailURL: c.EntityURL(entityGUID)},
 	}, nil
 }
 
@@ -584,7 +607,7 @@ func (c *Client) GetLogErrorCounts(ctx context.Context, entityGUID string, since
 	if err != nil || len(rows) == 0 || rows[0].Count == 0 {
 		return nil, err
 	}
-	return []Signal{{SignalType: "log_error_count", Value: rows[0].Count, EventCount: int(rows[0].Count)}}, nil
+	return []Signal{{SignalType: "log_error_count", Value: rows[0].Count, EventCount: int(rows[0].Count), DetailURL: c.EntityURL(entityGUID)}}, nil
 }
 
 // --- Alerts (cross-cutting) ---
