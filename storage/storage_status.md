@@ -30,6 +30,7 @@ Latest milestone batch note (MF-LOC-007, MF-LOC-008, MF-PRORATION-003, MF-ATTRIB
 | jobqueue.GetWebhookRegistryID                          | moved   | [GetWebhookRegistryID](jobqueue/webhook_store.go#L52)                                 |
 | jobqueue.InsertWebhookRegistry                         | moved   | [InsertWebhookRegistry](jobqueue/webhook_store.go#L84)                                |
 | jobqueue.UpdateWebhookRegistryByID                     | moved   | [UpdateWebhookRegistryByID](jobqueue/webhook_store.go#L122)                           |
+| jobqueue.GetWebhookSetupStatus | added | [GetWebhookSetupStatus](jobqueue/webhook_setup_status.go#L22) |
 | jobqueue.GetConnectorMetadata                          | moved   | [GetConnectorMetadata](jobqueue/webhook_store.go#L145)                                |
 | license.GetLicenseState                                | moved   | [GetLicenseState](license/license_state_store.go#L41)                                 |
 | license.UpsertLicenseState                             | moved   | [UpsertLicenseState](license/license_state_store.go#L56)                              |

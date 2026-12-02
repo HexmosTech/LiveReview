@@ -27,7 +27,14 @@ gated by license (`LicenseUpgradeDialog`).
 - Add a new git provider connector (OAuth or token-based, per provider).
 - Edit or delete an existing connector.
 - View a connector's accessible repositories/projects and per-project
-  status.
+  status. Right after a connector is added, LiveReview installs its webhooks
+  in the background: the details page shows **Setting up webhooks… N of M
+  done** (each pending project says "Setting up") and updates by itself every
+  few seconds until it finishes, then shows the result (for example "2 manual
+  trigger"). The badge next to **Repository Access** reads Setting up webhooks,
+  Not Ready (some projects have no webhook) or Ready. If a webhook couldn't be
+  installed, the last setup error is shown under Webhook Status (for example
+  the token lacks permission to manage webhooks on that repository).
 - Enable/disable manual review triggering for all projects under a
   connector (`enableManualTriggerForAllProjects` /
   `disableManualTriggerForAllProjects`).

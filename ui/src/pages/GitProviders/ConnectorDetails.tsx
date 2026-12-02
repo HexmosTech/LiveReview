@@ -30,6 +30,8 @@ interface RepositoryAccessExtended {
     project_count: number;
     error?: string;
     updated_at: string;
+    webhook_setup_pending?: number;
+    webhook_setup_error?: string;
 }
 
 interface TreeNodeData {
@@ -56,6 +58,8 @@ const getProjectWebhookStatus = (
     }
 
     switch (project.webhook_status) {
+        case 'setting_up':
+            return { status: 'Setting up', icon: <Spinner size="sm" />, className: 'text-slate-300' };
         case 'automatic': // temporary remap to Manual
         case 'manual':
             return { status: 'Manual', icon: <Icons.Clock />, className: 'text-blue-500' };
@@ -295,6 +299,15 @@ const ConnectorDetails: React.FC = () => {
         return raw;
     }, [repositoryAccess?.projects_with_status]);
 
+    // Webhooks are installed by background jobs right after a connector is added. Until they finish, unconnected
+    // projects are "setting up", not "not connected", and the page polls (below) so the status updates by itself.
+    const setupPending = (repositoryAccess?.webhook_setup_pending || 0) > 0;
+    const displayProjectsWithStatus = useMemo(() => {
+        const list = repositoryAccess?.projects_with_status;
+        if (!list || !setupPending) return list;
+        return list.map(p => (p.webhook_status === 'unconnected' ? { ...p, webhook_status: 'setting_up' as const } : p));
+    }, [repositoryAccess?.projects_with_status, setupPending]);
+
     // Helper function for simple notifications
     const showNotification = (type: 'success' | 'error' | 'warning' | 'info', message: string) => {
         showToast(message, type);
@@ -463,10 +476,11 @@ const ConnectorDetails: React.FC = () => {
         initializeConnector();
     }, [connectorId, connectors]);
 
-    const fetchRepositoryAccess = async (connectorId: string, refresh?: boolean) => {
+    // silent: a background poll; no spinners.
+    const fetchRepositoryAccess = async (connectorId: string, refresh?: boolean, silent?: boolean) => {
         if (refresh) {
             setIsRefreshing(true);
-        } else {
+        } else if (!silent) {
             setIsLoadingRepos(true);
         }
         try {
@@ -480,6 +494,13 @@ const ConnectorDetails: React.FC = () => {
             setIsRefreshing(false);
         }
     };
+
+    // While webhooks are being installed, re-read the status every 5 seconds until they are done.
+    useEffect(() => {
+        if (!connectorId || !setupPending) return;
+        const timer = window.setInterval(() => fetchRepositoryAccess(connectorId, false, true), 5000);
+        return () => window.clearInterval(timer);
+    }, [connectorId, setupPending]);
 
     const handleRefreshRepositories = async () => {
         if (!connectorId) return;
@@ -942,10 +963,24 @@ const ConnectorDetails: React.FC = () => {
                                         {repositoryAccess.project_count} projects
                                     </Badge>
                                 )}
-                                <div className="flex items-center space-x-1 text-yellow-400">
-                                    <Icons.NotReady />
-                                    <span className="text-xs font-medium">Not Ready</span>
-                                </div>
+                                {repositoryAccess && !isLoadingRepos && (statusCounts.total > 0 || setupPending) && (
+                                    setupPending ? (
+                                        <div className="flex items-center space-x-1 text-slate-300">
+                                            <Spinner size="sm" />
+                                            <span className="text-xs font-medium">Setting up webhooks</span>
+                                        </div>
+                                    ) : statusCounts.unconnected > 0 ? (
+                                        <div className="flex items-center space-x-1 text-yellow-400">
+                                            <Icons.NotReady />
+                                            <span className="text-xs font-medium">Not Ready</span>
+                                        </div>
+                                    ) : (
+                                        <div className="flex items-center space-x-1 text-green-400">
+                                            <Icons.Success />
+                                            <span className="text-xs font-medium">Ready</span>
+                                        </div>
+                                    )
+                                )}
                             </div>
                             <div className="flex items-center space-x-4">
                                 <div className="flex items-center space-x-2 text-slate-400 text-xs">
@@ -1015,7 +1050,14 @@ const ConnectorDetails: React.FC = () => {
                                             Webhook Status
                                         </label>
                                         <div className="flex items-center space-x-2">
-                                            {statusCounts.unconnected > 0 ? (
+                                            {setupPending && statusCounts.unconnected > 0 ? (
+                                                <>
+                                                    <Spinner size="sm" />
+                                                    <span className="text-slate-300 text-sm font-medium">
+                                                        Setting up webhooks… {statusCounts.total - statusCounts.unconnected} of {statusCounts.total} done
+                                                    </span>
+                                                </>
+                                            ) : statusCounts.unconnected > 0 ? (
                                                 <>
                                                     <Icons.Error />
                                                     <span className="text-red-400 text-sm font-medium">
@@ -1038,6 +1080,11 @@ const ConnectorDetails: React.FC = () => {
                                                 </>
                                             )}
                                         </div>
+                                        {!setupPending && statusCounts.unconnected > 0 && repositoryAccess.webhook_setup_error && (
+                                            <p className="mt-1 text-xs text-slate-400 break-words">
+                                                Last setup error: {repositoryAccess.webhook_setup_error}
+                                            </p>
+                                        )}
                                     </div>
                                 </div>
 
@@ -1238,7 +1285,7 @@ const ConnectorDetails: React.FC = () => {
                                                         data={rootData}
                                                         level={0}
                                                         path=""
-                                                        projectsWithStatus={repositoryAccess?.projects_with_status}
+                                                        projectsWithStatus={displayProjectsWithStatus}
                                                     />
                                                 ))
                                         ) : (
@@ -1251,7 +1298,7 @@ const ConnectorDetails: React.FC = () => {
                                                 )
                                                 .sort()
                                                 .map((project) => {
-                                                    const webhookStatus = getProjectWebhookStatus(repositoryAccess?.projects_with_status, project);
+                                                    const webhookStatus = getProjectWebhookStatus(displayProjectsWithStatus, project);
                                                     return (
                                                         <div 
                                                             key={project} 
