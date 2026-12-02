@@ -83,3 +83,19 @@ func TestSyncRepositoriesAndQueueBackfill_GitHub(t *testing.T) {
 		t.Errorf("expected repository to be private")
 	}
 }
+
+func TestAutoWebhookInstallerIsPreparing(t *testing.T) {
+	var nilInstaller *AutoWebhookInstaller
+	if nilInstaller.IsPreparing(1) {
+		t.Fatal("a nil installer is never preparing")
+	}
+	awi := &AutoWebhookInstaller{}
+	awi.preparing.Store(7, struct{}{})
+	if !awi.IsPreparing(7) || awi.IsPreparing(8) {
+		t.Fatal("IsPreparing must report only connectors whose setup is running")
+	}
+	awi.preparing.Delete(7)
+	if awi.IsPreparing(7) {
+		t.Fatal("finished setup must not count as preparing")
+	}
+}

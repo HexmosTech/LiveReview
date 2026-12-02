@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/livereview/internal/providers/gitea"
 	"github.com/livereview/internal/providers/github"
 	"github.com/livereview/internal/providers/gitlab"
+	storagejobqueue "github.com/livereview/storage/jobqueue"
 	storagegithub "github.com/livereview/storage/providers/github"
 	"github.com/livereview/storage/providers/pullrequests"
 )
@@ -39,6 +41,11 @@ type RepositoryAccessResponse struct {
 	ProjectCount       int                 `json:"project_count"`
 	Error              string              `json:"error,omitempty"`
 	UpdatedAt          time.Time           `json:"updated_at"`
+	// WebhookSetupPending counts webhook installs still queued, running or retrying in the background (just after a
+	// connector is added). The page shows "Setting up webhooks" and polls instead of "not connected" meanwhile.
+	WebhookSetupPending int `json:"webhook_setup_pending"`
+	// WebhookSetupError is the latest install failure, shown next to projects that stay unconnected.
+	WebhookSetupError string `json:"webhook_setup_error,omitempty"`
 }
 
 // CachedProjectData represents the cached project data structure
@@ -382,5 +389,18 @@ func (s *Server) GetRepositoryAccess(c echo.Context) error {
 		})
 	}
 
-	return c.JSON(http.StatusOK, response)
+	// Live, never cached: it changes while the page is open.
+	out := *response
+	if setup, err := storagejobqueue.GetWebhookSetupStatus(c.Request().Context(), s.db, connectorID); err != nil {
+		log.Printf("[WARN] repository access: webhook setup status for connector %d: %v", connectorID, err)
+	} else {
+		out.WebhookSetupPending = setup.Pending
+		out.WebhookSetupError = setup.LastError
+	}
+	if s.autoWebhookInstaller.IsPreparing(connectorID) {
+		// Still listing repositories; its install jobs aren't queued yet.
+		out.WebhookSetupPending++
+	}
+
+	return c.JSON(http.StatusOK, out)
 }

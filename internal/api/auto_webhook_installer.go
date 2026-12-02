@@ -8,6 +8,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/livereview/internal/githubapp"
@@ -26,6 +27,21 @@ type AutoWebhookInstaller struct {
 	db       *sql.DB
 	server   *Server
 	jobQueue JobQueueInterface
+
+	// preparing holds connector IDs whose setup goroutine has not yet queued its webhook_install jobs (it is still
+	// listing repositories). The connector page counts these as "setting up" too. In memory only: it covers the
+	// seconds right after a connector is added, on the API process that added it.
+	preparing sync.Map
+}
+
+// IsPreparing reports whether connectorID's background setup is still discovering repositories, before any
+// webhook install job exists.
+func (awi *AutoWebhookInstaller) IsPreparing(connectorID int) bool {
+	if awi == nil {
+		return false
+	}
+	_, ok := awi.preparing.Load(connectorID)
+	return ok
 }
 
 // JobQueueInterface allows for easier testing and decoupling
@@ -49,7 +65,9 @@ func (awi *AutoWebhookInstaller) TriggerAutoInstallation(connectorID int) {
 	log.Printf("Starting background auto-installation for connector %d", connectorID)
 
 	// Start goroutine for background processing
+	awi.preparing.Store(connectorID, struct{}{})
 	go func() {
+		defer awi.preparing.Delete(connectorID)
 		ctx := context.Background()
 
 		// Add a small delay to ensure the connector creation transaction is fully committed
@@ -519,10 +537,14 @@ func (awi *AutoWebhookInstaller) recordAutoInstallationError(connectorID int, er
 		WHERE id = $2
 	`
 
-	errorJSON := fmt.Sprintf(`{"auto_installation_error": "%s", "auto_installation_time": "%s"}`,
-		err.Error(), time.Now().Format(time.RFC3339))
+	// json.Marshal, not Sprintf: an error message with quotes would otherwise produce invalid JSON and the update
+	// would fail.
+	errorJSON, _ := json.Marshal(map[string]string{
+		"auto_installation_error": err.Error(),
+		"auto_installation_time":  time.Now().Format(time.RFC3339),
+	})
 
-	_, updateErr := awi.db.Exec(query, errorJSON, connectorID)
+	_, updateErr := awi.db.Exec(query, string(errorJSON), connectorID)
 	if updateErr != nil {
 		log.Printf("Failed to record auto-installation error in metadata for connector %d: %v", connectorID, updateErr)
 	}

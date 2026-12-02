@@ -14,7 +14,9 @@ export interface WebhookStatusSummary {
 // Types for repository access
 export interface ProjectWithStatus {
   project_path: string;
-  webhook_status: 'unconnected' | 'manual' | 'automatic';
+  // 'setting_up' is never sent by the server: the connector page marks unconnected projects that way while
+  // webhook_setup_pending > 0.
+  webhook_status: 'unconnected' | 'manual' | 'automatic' | 'setting_up';
   last_verified?: string;
   webhook_id?: string;
   updated_at: string;
@@ -23,6 +25,10 @@ export interface ProjectWithStatus {
 export interface RepositoryAccess {
   projects_with_status: ProjectWithStatus[];
   projects?: string[]; // Legacy field, kept for backward compatibility
+  // Webhook installs still running in the background (right after a connector is added), and the latest
+  // install failure if any.
+  webhook_setup_pending?: number;
+  webhook_setup_error?: string;
 }
 
 export interface ConnectorResponse {
