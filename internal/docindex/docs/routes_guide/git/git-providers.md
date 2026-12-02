@@ -32,9 +32,10 @@ gated by license (`LicenseUpgradeDialog`).
   done** (each pending project says "Setting up") and updates by itself every
   few seconds until it finishes, then shows the result (for example "2 manual
   trigger"). The badge next to **Repository Access** reads Setting up webhooks,
-  Not Ready (some projects have no webhook) or Ready. If a webhook couldn't be
-  installed, the last setup error is shown under Webhook Status (for example
-  the token lacks permission to manage webhooks on that repository).
+  Not Ready (some projects have no webhook) or Ready. If a webhook install
+  fails, the error is shown under Webhook Status ("Retrying after an error"
+  while LiveReview retries it, then "Last setup error"), for example when the
+  token lacks permission to manage webhooks on that repository.
 - Enable/disable manual review triggering for all projects under a
   connector (`enableManualTriggerForAllProjects` /
   `disableManualTriggerForAllProjects`).

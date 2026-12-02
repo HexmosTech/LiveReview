@@ -1080,9 +1080,10 @@ const ConnectorDetails: React.FC = () => {
                                                 </>
                                             )}
                                         </div>
-                                        {!setupPending && statusCounts.unconnected > 0 && repositoryAccess.webhook_setup_error && (
+                                        {statusCounts.unconnected > 0 && repositoryAccess.webhook_setup_error && (
                                             <p className="mt-1 text-xs text-slate-400 break-words">
-                                                Last setup error: {repositoryAccess.webhook_setup_error}
+                                                {setupPending ? 'Retrying after an error: ' : 'Last setup error: '}
+                                                {repositoryAccess.webhook_setup_error}
                                             </p>
                                         )}
                                     </div>
