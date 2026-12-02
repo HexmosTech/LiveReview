@@ -1,6 +1,6 @@
 \restrict dbmate
 
--- Dumped from database version 18.6 (Debian 18.6-1.pgdg13+2)
+-- Dumped from database version 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
 -- Dumped by pg_dump version 18.6 (Ubuntu 18.6-1.pgdg24.04+2)
 
 SET statement_timeout = 0;
@@ -14,6 +14,13 @@ SET check_function_bodies = false;
 SET xmloption = content;
 SET client_min_messages = warning;
 SET row_security = off;
+
+--
+-- Name: public; Type: SCHEMA; Schema: -; Owner: -
+--
+
+-- *not* creating schema, since initdb creates it
+
 
 --
 -- Name: SCHEMA public; Type: COMMENT; Schema: -; Owner: -
@@ -347,7 +354,7 @@ CREATE TABLE public.ai_comments (
     line_number integer,
     created_at timestamp with time zone DEFAULT now(),
     org_id bigint DEFAULT 1 NOT NULL,
-    CONSTRAINT ai_comments_type_check CHECK (((comment_type)::text = ANY (ARRAY[('summary'::character varying)::text, ('line_comment'::character varying)::text, ('suggestion'::character varying)::text, ('general'::character varying)::text, ('file_comment'::character varying)::text])))
+    CONSTRAINT ai_comments_type_check CHECK (((comment_type)::text = ANY ((ARRAY['summary'::character varying, 'line_comment'::character varying, 'suggestion'::character varying, 'general'::character varying, 'file_comment'::character varying])::text[])))
 );
 
 
@@ -390,7 +397,7 @@ CREATE TABLE public.ai_connectors (
     role character varying(32) DEFAULT 'leader'::character varying NOT NULL,
     aws_access_key_id text,
     aws_region text,
-    CONSTRAINT ai_connectors_role_check CHECK (((role)::text = ANY (ARRAY[('leader'::character varying)::text, ('helper'::character varying)::text])))
+    CONSTRAINT ai_connectors_role_check CHECK (((role)::text = ANY ((ARRAY['leader'::character varying, 'helper'::character varying])::text[])))
 );
 
 
@@ -730,70 +737,34 @@ ALTER SEQUENCE public.audit_events_id_seq OWNED BY public.audit_events.id;
 
 
 --
--- Name: audit_events_2026_10; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.audit_events_2026_10 (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
-    actor_user_id bigint,
-    actor_email text,
-    actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
-    auth_method text,
-    api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
-    resource_type text,
-    resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
-    status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
-    ip inet,
-    user_agent text,
-    request_id text,
-    method text,
-    path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
-    legacy_id bigint,
-    seq bigint,
-    prev_hash text,
-    hash text
-);
-
-
---
 -- Name: audit_events_2026_11; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.audit_events_2026_11 (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id bigint NOT NULL,
     actor_user_id bigint,
     actor_email text,
     actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    actor_kind text DEFAULT 'system'::text NOT NULL,
+    actor_capacity text DEFAULT 'member'::text NOT NULL,
     auth_method text,
     api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    action text NOT NULL,
+    category text NOT NULL,
     resource_type text,
     resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    outcome text DEFAULT 'success'::text NOT NULL,
     status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    severity text DEFAULT 'info'::text NOT NULL,
     ip inet,
     user_agent text,
     request_id text,
     method text,
     path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source text DEFAULT 'api'::text NOT NULL,
     legacy_id bigint,
     seq bigint,
     prev_hash text,
@@ -806,30 +777,30 @@ CREATE TABLE public.audit_events_2026_11 (
 --
 
 CREATE TABLE public.audit_events_2026_12 (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id bigint NOT NULL,
     actor_user_id bigint,
     actor_email text,
     actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    actor_kind text DEFAULT 'system'::text NOT NULL,
+    actor_capacity text DEFAULT 'member'::text NOT NULL,
     auth_method text,
     api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    action text NOT NULL,
+    category text NOT NULL,
     resource_type text,
     resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    outcome text DEFAULT 'success'::text NOT NULL,
     status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    severity text DEFAULT 'info'::text NOT NULL,
     ip inet,
     user_agent text,
     request_id text,
     method text,
     path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source text DEFAULT 'api'::text NOT NULL,
     legacy_id bigint,
     seq bigint,
     prev_hash text,
@@ -842,30 +813,30 @@ CREATE TABLE public.audit_events_2026_12 (
 --
 
 CREATE TABLE public.audit_events_2027_01 (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id bigint NOT NULL,
     actor_user_id bigint,
     actor_email text,
     actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    actor_kind text DEFAULT 'system'::text NOT NULL,
+    actor_capacity text DEFAULT 'member'::text NOT NULL,
     auth_method text,
     api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    action text NOT NULL,
+    category text NOT NULL,
     resource_type text,
     resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    outcome text DEFAULT 'success'::text NOT NULL,
     status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    severity text DEFAULT 'info'::text NOT NULL,
     ip inet,
     user_agent text,
     request_id text,
     method text,
     path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source text DEFAULT 'api'::text NOT NULL,
     legacy_id bigint,
     seq bigint,
     prev_hash text,
@@ -878,30 +849,30 @@ CREATE TABLE public.audit_events_2027_01 (
 --
 
 CREATE TABLE public.audit_events_2027_02 (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id bigint NOT NULL,
     actor_user_id bigint,
     actor_email text,
     actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    actor_kind text DEFAULT 'system'::text NOT NULL,
+    actor_capacity text DEFAULT 'member'::text NOT NULL,
     auth_method text,
     api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    action text NOT NULL,
+    category text NOT NULL,
     resource_type text,
     resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    outcome text DEFAULT 'success'::text NOT NULL,
     status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    severity text DEFAULT 'info'::text NOT NULL,
     ip inet,
     user_agent text,
     request_id text,
     method text,
     path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source text DEFAULT 'api'::text NOT NULL,
     legacy_id bigint,
     seq bigint,
     prev_hash text,
@@ -914,30 +885,30 @@ CREATE TABLE public.audit_events_2027_02 (
 --
 
 CREATE TABLE public.audit_events_2027_03 (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id bigint NOT NULL,
     actor_user_id bigint,
     actor_email text,
     actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    actor_kind text DEFAULT 'system'::text NOT NULL,
+    actor_capacity text DEFAULT 'member'::text NOT NULL,
     auth_method text,
     api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    action text NOT NULL,
+    category text NOT NULL,
     resource_type text,
     resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    outcome text DEFAULT 'success'::text NOT NULL,
     status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    severity text DEFAULT 'info'::text NOT NULL,
     ip inet,
     user_agent text,
     request_id text,
     method text,
     path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source text DEFAULT 'api'::text NOT NULL,
     legacy_id bigint,
     seq bigint,
     prev_hash text,
@@ -950,30 +921,30 @@ CREATE TABLE public.audit_events_2027_03 (
 --
 
 CREATE TABLE public.audit_events_2027_04 (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id bigint NOT NULL,
     actor_user_id bigint,
     actor_email text,
     actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    actor_kind text DEFAULT 'system'::text NOT NULL,
+    actor_capacity text DEFAULT 'member'::text NOT NULL,
     auth_method text,
     api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    action text NOT NULL,
+    category text NOT NULL,
     resource_type text,
     resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    outcome text DEFAULT 'success'::text NOT NULL,
     status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    severity text DEFAULT 'info'::text NOT NULL,
     ip inet,
     user_agent text,
     request_id text,
     method text,
     path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source text DEFAULT 'api'::text NOT NULL,
     legacy_id bigint,
     seq bigint,
     prev_hash text,
@@ -986,30 +957,30 @@ CREATE TABLE public.audit_events_2027_04 (
 --
 
 CREATE TABLE public.audit_events_2027_05 (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id bigint NOT NULL,
     actor_user_id bigint,
     actor_email text,
     actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    actor_kind text DEFAULT 'system'::text NOT NULL,
+    actor_capacity text DEFAULT 'member'::text NOT NULL,
     auth_method text,
     api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    action text NOT NULL,
+    category text NOT NULL,
     resource_type text,
     resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    outcome text DEFAULT 'success'::text NOT NULL,
     status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    severity text DEFAULT 'info'::text NOT NULL,
     ip inet,
     user_agent text,
     request_id text,
     method text,
     path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source text DEFAULT 'api'::text NOT NULL,
     legacy_id bigint,
     seq bigint,
     prev_hash text,
@@ -1022,30 +993,30 @@ CREATE TABLE public.audit_events_2027_05 (
 --
 
 CREATE TABLE public.audit_events_2027_06 (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id bigint NOT NULL,
     actor_user_id bigint,
     actor_email text,
     actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    actor_kind text DEFAULT 'system'::text NOT NULL,
+    actor_capacity text DEFAULT 'member'::text NOT NULL,
     auth_method text,
     api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    action text NOT NULL,
+    category text NOT NULL,
     resource_type text,
     resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    outcome text DEFAULT 'success'::text NOT NULL,
     status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    severity text DEFAULT 'info'::text NOT NULL,
     ip inet,
     user_agent text,
     request_id text,
     method text,
     path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source text DEFAULT 'api'::text NOT NULL,
     legacy_id bigint,
     seq bigint,
     prev_hash text,
@@ -1058,30 +1029,30 @@ CREATE TABLE public.audit_events_2027_06 (
 --
 
 CREATE TABLE public.audit_events_2027_07 (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id bigint NOT NULL,
     actor_user_id bigint,
     actor_email text,
     actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    actor_kind text DEFAULT 'system'::text NOT NULL,
+    actor_capacity text DEFAULT 'member'::text NOT NULL,
     auth_method text,
     api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    action text NOT NULL,
+    category text NOT NULL,
     resource_type text,
     resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    outcome text DEFAULT 'success'::text NOT NULL,
     status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    severity text DEFAULT 'info'::text NOT NULL,
     ip inet,
     user_agent text,
     request_id text,
     method text,
     path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source text DEFAULT 'api'::text NOT NULL,
     legacy_id bigint,
     seq bigint,
     prev_hash text,
@@ -1094,30 +1065,30 @@ CREATE TABLE public.audit_events_2027_07 (
 --
 
 CREATE TABLE public.audit_events_2027_08 (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id bigint NOT NULL,
     actor_user_id bigint,
     actor_email text,
     actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    actor_kind text DEFAULT 'system'::text NOT NULL,
+    actor_capacity text DEFAULT 'member'::text NOT NULL,
     auth_method text,
     api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    action text NOT NULL,
+    category text NOT NULL,
     resource_type text,
     resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    outcome text DEFAULT 'success'::text NOT NULL,
     status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    severity text DEFAULT 'info'::text NOT NULL,
     ip inet,
     user_agent text,
     request_id text,
     method text,
     path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source text DEFAULT 'api'::text NOT NULL,
     legacy_id bigint,
     seq bigint,
     prev_hash text,
@@ -1130,30 +1101,30 @@ CREATE TABLE public.audit_events_2027_08 (
 --
 
 CREATE TABLE public.audit_events_2027_09 (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id bigint NOT NULL,
     actor_user_id bigint,
     actor_email text,
     actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    actor_kind text DEFAULT 'system'::text NOT NULL,
+    actor_capacity text DEFAULT 'member'::text NOT NULL,
     auth_method text,
     api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    action text NOT NULL,
+    category text NOT NULL,
     resource_type text,
     resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    outcome text DEFAULT 'success'::text NOT NULL,
     status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    severity text DEFAULT 'info'::text NOT NULL,
     ip inet,
     user_agent text,
     request_id text,
     method text,
     path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source text DEFAULT 'api'::text NOT NULL,
     legacy_id bigint,
     seq bigint,
     prev_hash text,
@@ -1166,30 +1137,30 @@ CREATE TABLE public.audit_events_2027_09 (
 --
 
 CREATE TABLE public.audit_events_2027_10 (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id bigint NOT NULL,
     actor_user_id bigint,
     actor_email text,
     actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    actor_kind text DEFAULT 'system'::text NOT NULL,
+    actor_capacity text DEFAULT 'member'::text NOT NULL,
     auth_method text,
     api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    action text NOT NULL,
+    category text NOT NULL,
     resource_type text,
     resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    outcome text DEFAULT 'success'::text NOT NULL,
     status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    severity text DEFAULT 'info'::text NOT NULL,
     ip inet,
     user_agent text,
     request_id text,
     method text,
     path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source text DEFAULT 'api'::text NOT NULL,
     legacy_id bigint,
     seq bigint,
     prev_hash text,
@@ -1202,30 +1173,30 @@ CREATE TABLE public.audit_events_2027_10 (
 --
 
 CREATE TABLE public.audit_events_2027_11 (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id bigint NOT NULL,
     actor_user_id bigint,
     actor_email text,
     actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    actor_kind text DEFAULT 'system'::text NOT NULL,
+    actor_capacity text DEFAULT 'member'::text NOT NULL,
     auth_method text,
     api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    action text NOT NULL,
+    category text NOT NULL,
     resource_type text,
     resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    outcome text DEFAULT 'success'::text NOT NULL,
     status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    severity text DEFAULT 'info'::text NOT NULL,
     ip inet,
     user_agent text,
     request_id text,
     method text,
     path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source text DEFAULT 'api'::text NOT NULL,
     legacy_id bigint,
     seq bigint,
     prev_hash text,
@@ -1238,30 +1209,30 @@ CREATE TABLE public.audit_events_2027_11 (
 --
 
 CREATE TABLE public.audit_events_2027_12 (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id bigint NOT NULL,
     actor_user_id bigint,
     actor_email text,
     actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    actor_kind text DEFAULT 'system'::text NOT NULL,
+    actor_capacity text DEFAULT 'member'::text NOT NULL,
     auth_method text,
     api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    action text NOT NULL,
+    category text NOT NULL,
     resource_type text,
     resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    outcome text DEFAULT 'success'::text NOT NULL,
     status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    severity text DEFAULT 'info'::text NOT NULL,
     ip inet,
     user_agent text,
     request_id text,
     method text,
     path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source text DEFAULT 'api'::text NOT NULL,
     legacy_id bigint,
     seq bigint,
     prev_hash text,
@@ -1274,30 +1245,30 @@ CREATE TABLE public.audit_events_2027_12 (
 --
 
 CREATE TABLE public.audit_events_2028_01 (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id bigint NOT NULL,
     actor_user_id bigint,
     actor_email text,
     actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    actor_kind text DEFAULT 'system'::text NOT NULL,
+    actor_capacity text DEFAULT 'member'::text NOT NULL,
     auth_method text,
     api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    action text NOT NULL,
+    category text NOT NULL,
     resource_type text,
     resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    outcome text DEFAULT 'success'::text NOT NULL,
     status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    severity text DEFAULT 'info'::text NOT NULL,
     ip inet,
     user_agent text,
     request_id text,
     method text,
     path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source text DEFAULT 'api'::text NOT NULL,
     legacy_id bigint,
     seq bigint,
     prev_hash text,
@@ -1310,30 +1281,30 @@ CREATE TABLE public.audit_events_2028_01 (
 --
 
 CREATE TABLE public.audit_events_default (
-    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) CONSTRAINT audit_events_id_not_null NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() CONSTRAINT audit_events_occurred_at_not_null NOT NULL,
-    org_id bigint CONSTRAINT audit_events_org_id_not_null NOT NULL,
+    id bigint DEFAULT nextval('public.audit_events_id_seq'::regclass) NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id bigint NOT NULL,
     actor_user_id bigint,
     actor_email text,
     actor_name text,
-    actor_kind text DEFAULT 'system'::text CONSTRAINT audit_events_actor_kind_not_null NOT NULL,
-    actor_capacity text DEFAULT 'member'::text CONSTRAINT audit_events_actor_capacity_not_null NOT NULL,
+    actor_kind text DEFAULT 'system'::text NOT NULL,
+    actor_capacity text DEFAULT 'member'::text NOT NULL,
     auth_method text,
     api_key_id bigint,
-    action text CONSTRAINT audit_events_action_not_null NOT NULL,
-    category text CONSTRAINT audit_events_category_not_null NOT NULL,
+    action text NOT NULL,
+    category text NOT NULL,
     resource_type text,
     resource_id text,
-    outcome text DEFAULT 'success'::text CONSTRAINT audit_events_outcome_not_null NOT NULL,
+    outcome text DEFAULT 'success'::text NOT NULL,
     status_code integer,
-    severity text DEFAULT 'info'::text CONSTRAINT audit_events_severity_not_null NOT NULL,
+    severity text DEFAULT 'info'::text NOT NULL,
     ip inet,
     user_agent text,
     request_id text,
     method text,
     path text,
-    details jsonb DEFAULT '{}'::jsonb CONSTRAINT audit_events_details_not_null NOT NULL,
-    source text DEFAULT 'api'::text CONSTRAINT audit_events_source_not_null NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source text DEFAULT 'api'::text NOT NULL,
     legacy_id bigint,
     seq bigint,
     prev_hash text,
@@ -1361,7 +1332,7 @@ CREATE TABLE public.auth_tokens (
     requests_this_hour integer DEFAULT 0,
     revoked_at timestamp with time zone,
     is_active boolean DEFAULT true NOT NULL,
-    CONSTRAINT auth_tokens_token_type_check CHECK (((token_type)::text = ANY (ARRAY[('session'::character varying)::text, ('refresh'::character varying)::text, ('api_key'::character varying)::text])))
+    CONSTRAINT auth_tokens_token_type_check CHECK (((token_type)::text = ANY ((ARRAY['session'::character varying, 'refresh'::character varying, 'api_key'::character varying])::text[])))
 );
 
 
@@ -1400,7 +1371,7 @@ CREATE TABLE public.auto_approve_policies (
     blocking_ruleset_ids bigint[] DEFAULT '{}'::bigint[] NOT NULL,
     landing_delay_seconds integer DEFAULT 0 NOT NULL,
     daily_approve_cap integer,
-    restrict_outcome_reporting_to_admins boolean DEFAULT false CONSTRAINT auto_approve_policies_restrict_outcome_reporting_to_ad_not_null NOT NULL,
+    restrict_outcome_reporting_to_admins boolean DEFAULT false NOT NULL,
     force_approve_min_level integer DEFAULT 3 NOT NULL,
     created_by bigint,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -1448,8 +1419,8 @@ CREATE TABLE public.billing_notification_outbox (
     sent_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT chk_billing_notification_outbox_channel CHECK (((channel)::text = ANY (ARRAY[('in_app'::character varying)::text, ('email'::character varying)::text]))),
-    CONSTRAINT chk_billing_notification_outbox_status CHECK (((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('processing'::character varying)::text, ('sent'::character varying)::text, ('failed'::character varying)::text, ('cancelled'::character varying)::text])))
+    CONSTRAINT chk_billing_notification_outbox_channel CHECK (((channel)::text = ANY ((ARRAY['in_app'::character varying, 'email'::character varying])::text[]))),
+    CONSTRAINT chk_billing_notification_outbox_status CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'processing'::character varying, 'sent'::character varying, 'failed'::character varying, 'cancelled'::character varying])::text[])))
 );
 
 
@@ -1487,7 +1458,7 @@ CREATE TABLE public.blast_radius_hunks (
     tier character varying(32) NOT NULL,
     math_mode jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT blast_radius_hunks_tier_check CHECK (((tier)::text = ANY (ARRAY[('blast-radius-none'::character varying)::text, ('blast-radius-low'::character varying)::text, ('blast-radius-medium'::character varying)::text, ('blast-radius-high'::character varying)::text])))
+    CONSTRAINT blast_radius_hunks_tier_check CHECK (((tier)::text = ANY ((ARRAY['blast-radius-none'::character varying, 'blast-radius-low'::character varying, 'blast-radius-medium'::character varying, 'blast-radius-high'::character varying])::text[])))
 );
 
 
@@ -1560,7 +1531,7 @@ CREATE TABLE public.chat_charts (
     vega_spec jsonb NOT NULL,
     raw_llm_output text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    context text[],
+    context jsonb,
     stats jsonb
 );
 
@@ -1599,7 +1570,7 @@ CREATE TABLE public.chat_conversations (
     deleted_at timestamp with time zone,
     search_vector tsvector,
     surface character varying(20) DEFAULT 'chat'::character varying NOT NULL,
-    CONSTRAINT chat_conversations_surface_check CHECK (((surface)::text = ANY (ARRAY[('chat'::character varying)::text, ('chat_debug'::character varying)::text])))
+    CONSTRAINT chat_conversations_surface_check CHECK (((surface)::text = ANY ((ARRAY['chat'::character varying, 'chat_debug'::character varying])::text[])))
 );
 
 
@@ -1639,7 +1610,7 @@ CREATE TABLE public.chat_files (
     rows integer,
     data bytea NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    context text[]
+    context jsonb
 );
 
 
@@ -1676,7 +1647,7 @@ CREATE TABLE public.chat_messages (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     search_vector tsvector,
     debug_artifacts jsonb,
-    CONSTRAINT chat_messages_role_check CHECK (((role)::text = ANY (ARRAY[('user'::character varying)::text, ('assistant'::character varying)::text])))
+    CONSTRAINT chat_messages_role_check CHECK (((role)::text = ANY ((ARRAY['user'::character varying, 'assistant'::character varying])::text[])))
 );
 
 
@@ -2067,13 +2038,13 @@ CREATE TABLE public.loc_usage_ledger (
     llm_cost_usd double precision,
     actor_kind character varying(16),
     actor_email_snapshot character varying(320),
-    CONSTRAINT chk_loc_usage_ledger_actor_kind CHECK (((actor_kind IS NULL) OR ((actor_kind)::text = ANY (ARRAY[('member'::character varying)::text, ('system'::character varying)::text, ('unknown'::character varying)::text])))),
+    CONSTRAINT chk_loc_usage_ledger_actor_kind CHECK (((actor_kind IS NULL) OR ((actor_kind)::text = ANY ((ARRAY['member'::character varying, 'system'::character varying, 'unknown'::character varying])::text[])))),
     CONSTRAINT chk_loc_usage_ledger_billable_positive CHECK ((billable_loc > 0)),
     CONSTRAINT chk_loc_usage_ledger_cost_non_negative CHECK (((llm_cost_usd IS NULL) OR (llm_cost_usd >= (0)::double precision))),
     CONSTRAINT chk_loc_usage_ledger_input_tokens_non_negative CHECK (((input_tokens IS NULL) OR (input_tokens >= 0))),
     CONSTRAINT chk_loc_usage_ledger_output_tokens_non_negative CHECK (((output_tokens IS NULL) OR (output_tokens >= 0))),
     CONSTRAINT chk_loc_usage_ledger_period_valid CHECK ((billing_period_end > billing_period_start)),
-    CONSTRAINT chk_loc_usage_ledger_status_valid CHECK (((status)::text = ANY (ARRAY[('accounted'::character varying)::text, ('ignored'::character varying)::text])))
+    CONSTRAINT chk_loc_usage_ledger_status_valid CHECK (((status)::text = ANY ((ARRAY['accounted'::character varying, 'ignored'::character varying])::text[])))
 );
 
 
@@ -2407,7 +2378,7 @@ CREATE TABLE public.org_review_ai_settings (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     preferred_max_concurrent_batches integer,
     preferred_review_timeout_seconds integer,
-    CONSTRAINT org_review_ai_settings_helper_mode_check CHECK (((helper_mode)::text = ANY (ARRAY[('concise_then_expand'::character varying)::text, ('polish_only'::character varying)::text]))),
+    CONSTRAINT org_review_ai_settings_helper_mode_check CHECK (((helper_mode)::text = ANY ((ARRAY['concise_then_expand'::character varying, 'polish_only'::character varying])::text[]))),
     CONSTRAINT org_review_ai_settings_preferred_max_concurrent_batches_check CHECK (((preferred_max_concurrent_batches IS NULL) OR (preferred_max_concurrent_batches > 0))),
     CONSTRAINT org_review_ai_settings_preferred_review_timeout_seconds_check CHECK (((preferred_review_timeout_seconds IS NULL) OR (preferred_review_timeout_seconds > 0)))
 );
@@ -2917,12 +2888,12 @@ CREATE TABLE public.quota_batch_settlements (
     context_tokens_batch bigint NOT NULL,
     allowed_context_tokens_batch bigint NOT NULL,
     extra_context_tokens_batch bigint NOT NULL,
-    provider_total_input_tokens_batch bigint CONSTRAINT quota_batch_settlements_provider_total_input_tokens_ba_not_null NOT NULL,
+    provider_total_input_tokens_batch bigint NOT NULL,
     output_tokens_batch bigint NOT NULL,
     input_cost_usd_batch double precision NOT NULL,
     output_cost_usd_batch double precision NOT NULL,
     total_cost_usd_batch double precision NOT NULL,
-    context_tokens_per_loc_allowance double precision CONSTRAINT quota_batch_settlements_context_tokens_per_loc_allowan_not_null NOT NULL,
+    context_tokens_per_loc_allowance double precision NOT NULL,
     accounted_at timestamp with time zone DEFAULT now() NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -2986,9 +2957,9 @@ CREATE TABLE public.quota_operation_aggregates (
     diff_input_tokens_total bigint NOT NULL,
     context_chars_total bigint NOT NULL,
     context_tokens_total bigint NOT NULL,
-    allowed_context_tokens_total bigint CONSTRAINT quota_operation_aggregates_allowed_context_tokens_tota_not_null NOT NULL,
+    allowed_context_tokens_total bigint NOT NULL,
     extra_context_tokens_total bigint NOT NULL,
-    provider_total_input_tokens_total bigint CONSTRAINT quota_operation_aggregates_provider_total_input_tokens_not_null NOT NULL,
+    provider_total_input_tokens_total bigint NOT NULL,
     output_tokens_total bigint NOT NULL,
     input_cost_usd_total double precision NOT NULL,
     output_cost_usd_total double precision NOT NULL,
@@ -3047,7 +3018,7 @@ CREATE TABLE public.quota_policy_catalog (
     context_budget_ratio double precision NOT NULL,
     ops_reserved_ratio double precision NOT NULL,
     input_cost_per_million_tokens_usd double precision NOT NULL,
-    output_cost_per_million_tokens_usd double precision CONSTRAINT quota_policy_catalog_output_cost_per_million_tokens_us_not_null NOT NULL,
+    output_cost_per_million_tokens_usd double precision NOT NULL,
     rounding_scale integer DEFAULT 6 NOT NULL,
     active boolean DEFAULT true NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -3313,22 +3284,10 @@ CREATE SEQUENCE public.review_events_id_seq
 
 
 --
--- Name: review_events_id_seq1; Type: SEQUENCE; Schema: public; Owner: -
+-- Name: review_events_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
 --
 
-CREATE SEQUENCE public.review_events_id_seq1
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: review_events_id_seq1; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.review_events_id_seq1 OWNED BY public.review_events.id;
+ALTER SEQUENCE public.review_events_id_seq OWNED BY public.review_events.id;
 
 
 --
@@ -3351,8 +3310,8 @@ CREATE TABLE public.review_feedback (
     lrc_version character varying(50),
     created_at timestamp with time zone DEFAULT now(),
     retracted_at timestamp with time zone,
-    CONSTRAINT review_feedback_source_check CHECK (((source_type)::text = ANY (ARRAY[('comment'::character varying)::text, ('pr_level'::character varying)::text, ('slideshow'::character varying)::text, ('general'::character varying)::text]))),
-    CONSTRAINT review_feedback_vote_check CHECK (((vote_type)::text = ANY (ARRAY[('up'::character varying)::text, ('down'::character varying)::text])))
+    CONSTRAINT review_feedback_source_check CHECK (((source_type)::text = ANY ((ARRAY['comment'::character varying, 'pr_level'::character varying, 'slideshow'::character varying, 'general'::character varying])::text[]))),
+    CONSTRAINT review_feedback_vote_check CHECK (((vote_type)::text = ANY ((ARRAY['up'::character varying, 'down'::character varying])::text[])))
 );
 
 
@@ -3508,7 +3467,7 @@ CREATE TABLE public.reviews (
     friendly_name text,
     pull_request_id bigint,
     first_finding_notified_at timestamp with time zone,
-    CONSTRAINT reviews_status_check CHECK (((status)::text = ANY (ARRAY[('created'::character varying)::text, ('in_progress'::character varying)::text, ('completed'::character varying)::text, ('failed'::character varying)::text])))
+    CONSTRAINT reviews_status_check CHECK (((status)::text = ANY ((ARRAY['created'::character varying, 'in_progress'::character varying, 'completed'::character varying, 'failed'::character varying])::text[])))
 );
 
 
@@ -3686,6 +3645,37 @@ CREATE UNLOGGED TABLE public.river_client_queue (
 
 
 --
+-- Name: river_job; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.river_job (
+    id bigint NOT NULL,
+    state public.river_job_state DEFAULT 'available'::public.river_job_state NOT NULL,
+    attempt smallint DEFAULT 0 NOT NULL,
+    max_attempts smallint NOT NULL,
+    attempted_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finalized_at timestamp with time zone,
+    scheduled_at timestamp with time zone DEFAULT now() NOT NULL,
+    priority smallint DEFAULT 1 NOT NULL,
+    args jsonb NOT NULL,
+    attempted_by text[],
+    errors jsonb[],
+    kind text NOT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
+    queue text DEFAULT 'default'::text NOT NULL,
+    tags character varying(255)[] DEFAULT '{}'::character varying[] NOT NULL,
+    unique_key bytea,
+    unique_states bit(8),
+    CONSTRAINT finalized_or_finalized_at_null CHECK ((((finalized_at IS NULL) AND (state <> ALL (ARRAY['cancelled'::public.river_job_state, 'completed'::public.river_job_state, 'discarded'::public.river_job_state]))) OR ((finalized_at IS NOT NULL) AND (state = ANY (ARRAY['cancelled'::public.river_job_state, 'completed'::public.river_job_state, 'discarded'::public.river_job_state]))))),
+    CONSTRAINT kind_length CHECK (((char_length(kind) > 0) AND (char_length(kind) < 128))),
+    CONSTRAINT max_attempts_is_positive CHECK ((max_attempts > 0)),
+    CONSTRAINT priority_in_range CHECK (((priority >= 1) AND (priority <= 4))),
+    CONSTRAINT queue_length CHECK (((char_length(queue) > 0) AND (char_length(queue) < 128)))
+);
+
+
+--
 -- Name: river_job_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
@@ -3698,29 +3688,10 @@ CREATE SEQUENCE public.river_job_id_seq
 
 
 --
--- Name: river_job; Type: TABLE; Schema: public; Owner: -
+-- Name: river_job_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
 --
 
-CREATE TABLE public.river_job (
-    id bigint DEFAULT nextval('public.river_job_id_seq'::regclass) NOT NULL,
-    args jsonb DEFAULT '{}'::jsonb NOT NULL,
-    attempt smallint DEFAULT 0 NOT NULL,
-    attempted_at timestamp with time zone,
-    attempted_by text[],
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    errors jsonb[],
-    finalized_at timestamp with time zone,
-    kind text NOT NULL,
-    max_attempts smallint DEFAULT 3 NOT NULL,
-    metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
-    priority smallint DEFAULT 1 NOT NULL,
-    queue text DEFAULT 'default'::text NOT NULL,
-    state public.river_job_state DEFAULT 'available'::public.river_job_state NOT NULL,
-    scheduled_at timestamp with time zone DEFAULT now() NOT NULL,
-    tags character varying(255)[] DEFAULT '{}'::character varying[],
-    unique_key bytea,
-    unique_states bit(8)
-);
+ALTER SEQUENCE public.river_job_id_seq OWNED BY public.river_job.id;
 
 
 --
@@ -4382,7 +4353,7 @@ CREATE TABLE public.upgrade_payment_attempts (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     upgrade_request_id character varying(36),
     CONSTRAINT chk_upgrade_payment_attempts_amount_non_negative CHECK ((amount_cents >= 0)),
-    CONSTRAINT chk_upgrade_payment_attempts_status CHECK (((status)::text = ANY (ARRAY[('prepared'::character varying)::text, ('payment_failed'::character varying)::text, ('payment_captured'::character varying)::text, ('execute_applied'::character varying)::text])))
+    CONSTRAINT chk_upgrade_payment_attempts_status CHECK (((status)::text = ANY ((ARRAY['prepared'::character varying, 'payment_failed'::character varying, 'payment_captured'::character varying, 'execute_applied'::character varying])::text[])))
 );
 
 
@@ -4415,14 +4386,14 @@ CREATE TABLE public.upgrade_replacement_cutovers (
     org_id bigint NOT NULL,
     owner_user_id bigint NOT NULL,
     old_local_subscription_id bigint NOT NULL,
-    old_razorpay_subscription_id character varying(255) CONSTRAINT upgrade_replacement_cutover_old_razorpay_subscription__not_null NOT NULL,
+    old_razorpay_subscription_id character varying(255) NOT NULL,
     replacement_local_subscription_id bigint,
     replacement_razorpay_subscription_id character varying(255),
     target_plan_code character varying(64) NOT NULL,
     target_quantity integer NOT NULL,
     currency character varying(16) NOT NULL,
     cutover_at timestamp with time zone NOT NULL,
-    old_cancellation_scheduled boolean DEFAULT false CONSTRAINT upgrade_replacement_cutover_old_cancellation_scheduled_not_null NOT NULL,
+    old_cancellation_scheduled boolean DEFAULT false NOT NULL,
     status character varying(64) DEFAULT 'pending_provisioning'::character varying NOT NULL,
     retry_count integer DEFAULT 0 NOT NULL,
     next_retry_at timestamp with time zone,
@@ -4432,7 +4403,7 @@ CREATE TABLE public.upgrade_replacement_cutovers (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT chk_upgrade_replacement_cutovers_retry_non_negative CHECK ((retry_count >= 0)),
-    CONSTRAINT chk_upgrade_replacement_cutovers_status CHECK (((status)::text = ANY (ARRAY[('pending_provisioning'::character varying)::text, ('replacement_created'::character varying)::text, ('old_cancellation_scheduled'::character varying)::text, ('retry_pending'::character varying)::text, ('manual_review_required'::character varying)::text, ('completed'::character varying)::text]))),
+    CONSTRAINT chk_upgrade_replacement_cutovers_status CHECK (((status)::text = ANY ((ARRAY['pending_provisioning'::character varying, 'replacement_created'::character varying, 'old_cancellation_scheduled'::character varying, 'retry_pending'::character varying, 'manual_review_required'::character varying, 'completed'::character varying])::text[]))),
     CONSTRAINT chk_upgrade_replacement_cutovers_target_quantity_positive CHECK ((target_quantity > 0))
 );
 
@@ -4457,6 +4428,24 @@ ALTER SEQUENCE public.upgrade_replacement_cutovers_id_seq OWNED BY public.upgrad
 
 
 --
+-- Name: upgrade_request_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.upgrade_request_events (
+    id bigint NOT NULL,
+    upgrade_request_id character varying(36) NOT NULL,
+    org_id bigint NOT NULL,
+    event_source character varying(64) NOT NULL,
+    event_type character varying(64) NOT NULL,
+    from_status character varying(64),
+    to_status character varying(64),
+    event_payload jsonb,
+    event_time timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: upgrade_request_events_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
@@ -4466,6 +4455,13 @@ CREATE SEQUENCE public.upgrade_request_events_id_seq
     NO MINVALUE
     NO MAXVALUE
     CACHE 1;
+
+
+--
+-- Name: upgrade_request_events_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.upgrade_request_events_id_seq OWNED BY public.upgrade_request_events.id;
 
 
 --
@@ -4503,8 +4499,8 @@ CREATE TABLE public.upgrade_requests (
     action_needed_at timestamp with time zone,
     last_customer_state_change_at timestamp with time zone,
     CONSTRAINT chk_upgrade_requests_amount_non_negative CHECK ((expected_amount_cents >= 0)),
-    CONSTRAINT chk_upgrade_requests_customer_state CHECK (((customer_state IS NULL) OR ((customer_state)::text = ANY (ARRAY[('processing'::character varying)::text, ('action_needed'::character varying)::text, ('resolved'::character varying)::text, ('failed'::character varying)::text])))),
-    CONSTRAINT chk_upgrade_requests_status CHECK (((current_status)::text = ANY (ARRAY[('created'::character varying)::text, ('payment_order_created'::character varying)::text, ('waiting_for_capture'::character varying)::text, ('payment_capture_confirmed'::character varying)::text, ('subscription_update_requested'::character varying)::text, ('waiting_for_subscription_confirm'::character varying)::text, ('subscription_change_confirmed'::character varying)::text, ('reconciliation_retrying'::character varying)::text, ('manual_review_required'::character varying)::text, ('resolved'::character varying)::text, ('failed'::character varying)::text])))
+    CONSTRAINT chk_upgrade_requests_customer_state CHECK (((customer_state IS NULL) OR ((customer_state)::text = ANY ((ARRAY['processing'::character varying, 'action_needed'::character varying, 'resolved'::character varying, 'failed'::character varying])::text[])))),
+    CONSTRAINT chk_upgrade_requests_status CHECK (((current_status)::text = ANY ((ARRAY['created'::character varying, 'payment_order_created'::character varying, 'waiting_for_capture'::character varying, 'payment_capture_confirmed'::character varying, 'subscription_update_requested'::character varying, 'waiting_for_subscription_confirm'::character varying, 'subscription_change_confirmed'::character varying, 'reconciliation_retrying'::character varying, 'manual_review_required'::character varying, 'resolved'::character varying, 'failed'::character varying])::text[])))
 );
 
 
@@ -4747,13 +4743,6 @@ CREATE SEQUENCE public.webhook_registry_id_seq
 --
 
 ALTER SEQUENCE public.webhook_registry_id_seq OWNED BY public.webhook_registry.id;
-
-
---
--- Name: audit_events_2026_10; Type: TABLE ATTACH; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.audit_events ATTACH PARTITION public.audit_events_2026_10 FOR VALUES FROM ('2026-10-01 00:00:00+00') TO ('2026-11-01 00:00:00+00');
 
 
 --
@@ -5187,7 +5176,7 @@ ALTER TABLE ONLY public.review_commits ALTER COLUMN id SET DEFAULT nextval('publ
 -- Name: review_events id; Type: DEFAULT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.review_events ALTER COLUMN id SET DEFAULT nextval('public.review_events_id_seq1'::regclass);
+ALTER TABLE ONLY public.review_events ALTER COLUMN id SET DEFAULT nextval('public.review_events_id_seq'::regclass);
 
 
 --
@@ -5244,6 +5233,13 @@ ALTER TABLE ONLY public.risk_feature_snapshots ALTER COLUMN id SET DEFAULT nextv
 --
 
 ALTER TABLE ONLY public.risk_model_versions ALTER COLUMN id SET DEFAULT nextval('public.risk_model_versions_id_seq'::regclass);
+
+
+--
+-- Name: river_job id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.river_job ALTER COLUMN id SET DEFAULT nextval('public.river_job_id_seq'::regclass);
 
 
 --
@@ -5335,6 +5331,13 @@ ALTER TABLE ONLY public.upgrade_payment_attempts ALTER COLUMN id SET DEFAULT nex
 --
 
 ALTER TABLE ONLY public.upgrade_replacement_cutovers ALTER COLUMN id SET DEFAULT nextval('public.upgrade_replacement_cutovers_id_seq'::regclass);
+
+
+--
+-- Name: upgrade_request_events id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.upgrade_request_events ALTER COLUMN id SET DEFAULT nextval('public.upgrade_request_events_id_seq'::regclass);
 
 
 --
@@ -5473,14 +5476,6 @@ ALTER TABLE ONLY public.audit_archives
 
 ALTER TABLE ONLY public.audit_events
     ADD CONSTRAINT audit_events_pkey PRIMARY KEY (id, occurred_at);
-
-
---
--- Name: audit_events_2026_10 audit_events_2026_10_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.audit_events_2026_10
-    ADD CONSTRAINT audit_events_2026_10_pkey PRIMARY KEY (id, occurred_at);
 
 
 --
@@ -6388,6 +6383,14 @@ ALTER TABLE ONLY public.upgrade_replacement_cutovers
 
 
 --
+-- Name: upgrade_request_events upgrade_request_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.upgrade_request_events
+    ADD CONSTRAINT upgrade_request_events_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: upgrade_requests upgrade_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6595,10 +6598,10 @@ CREATE INDEX idx_audit_events_id ON ONLY public.audit_events USING btree (id);
 
 
 --
--- Name: audit_events_2026_10_id_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2026_11_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2026_10_id_idx ON public.audit_events_2026_10 USING btree (id);
+CREATE INDEX audit_events_2026_11_id_idx ON public.audit_events_2026_11 USING btree (id);
 
 
 --
@@ -6609,10 +6612,10 @@ CREATE INDEX idx_audit_events_org_action_time ON ONLY public.audit_events USING 
 
 
 --
--- Name: audit_events_2026_10_org_id_action_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2026_11_org_id_action_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2026_10_org_id_action_occurred_at_idx ON public.audit_events_2026_10 USING btree (org_id, action, occurred_at DESC);
+CREATE INDEX audit_events_2026_11_org_id_action_occurred_at_idx ON public.audit_events_2026_11 USING btree (org_id, action, occurred_at DESC);
 
 
 --
@@ -6623,10 +6626,10 @@ CREATE INDEX idx_audit_events_org_actor_time ON ONLY public.audit_events USING b
 
 
 --
--- Name: audit_events_2026_10_org_id_actor_user_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2026_11_org_id_actor_user_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2026_10_org_id_actor_user_id_occurred_at_idx ON public.audit_events_2026_10 USING btree (org_id, actor_user_id, occurred_at DESC);
+CREATE INDEX audit_events_2026_11_org_id_actor_user_id_occurred_at_idx ON public.audit_events_2026_11 USING btree (org_id, actor_user_id, occurred_at DESC);
 
 
 --
@@ -6637,10 +6640,10 @@ CREATE INDEX idx_audit_events_org_category_time ON ONLY public.audit_events USIN
 
 
 --
--- Name: audit_events_2026_10_org_id_category_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2026_11_org_id_category_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2026_10_org_id_category_occurred_at_idx ON public.audit_events_2026_10 USING btree (org_id, category, occurred_at DESC);
+CREATE INDEX audit_events_2026_11_org_id_category_occurred_at_idx ON public.audit_events_2026_11 USING btree (org_id, category, occurred_at DESC);
 
 
 --
@@ -6651,10 +6654,10 @@ CREATE INDEX idx_audit_events_org_time ON ONLY public.audit_events USING btree (
 
 
 --
--- Name: audit_events_2026_10_org_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2026_11_org_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2026_10_org_id_occurred_at_id_idx ON public.audit_events_2026_10 USING btree (org_id, occurred_at DESC, id DESC);
+CREATE INDEX audit_events_2026_11_org_id_occurred_at_id_idx ON public.audit_events_2026_11 USING btree (org_id, occurred_at DESC, id DESC);
 
 
 --
@@ -6665,10 +6668,10 @@ CREATE INDEX idx_audit_events_org_outcome_time ON ONLY public.audit_events USING
 
 
 --
--- Name: audit_events_2026_10_org_id_outcome_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2026_11_org_id_outcome_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2026_10_org_id_outcome_occurred_at_idx ON public.audit_events_2026_10 USING btree (org_id, outcome, occurred_at DESC);
+CREATE INDEX audit_events_2026_11_org_id_outcome_occurred_at_idx ON public.audit_events_2026_11 USING btree (org_id, outcome, occurred_at DESC);
 
 
 --
@@ -6679,10 +6682,10 @@ CREATE INDEX idx_audit_events_org_seq ON ONLY public.audit_events USING btree (o
 
 
 --
--- Name: audit_events_2026_10_org_id_seq_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2026_11_org_id_seq_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2026_10_org_id_seq_idx ON public.audit_events_2026_10 USING btree (org_id, seq) WHERE (seq IS NOT NULL);
+CREATE INDEX audit_events_2026_11_org_id_seq_idx ON public.audit_events_2026_11 USING btree (org_id, seq) WHERE (seq IS NOT NULL);
 
 
 --
@@ -6693,10 +6696,10 @@ CREATE INDEX idx_audit_events_org_severity_time ON ONLY public.audit_events USIN
 
 
 --
--- Name: audit_events_2026_10_org_id_severity_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2026_11_org_id_severity_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2026_10_org_id_severity_occurred_at_idx ON public.audit_events_2026_10 USING btree (org_id, severity, occurred_at DESC);
+CREATE INDEX audit_events_2026_11_org_id_severity_occurred_at_idx ON public.audit_events_2026_11 USING btree (org_id, severity, occurred_at DESC);
 
 
 --
@@ -6704,69 +6707,6 @@ CREATE INDEX audit_events_2026_10_org_id_severity_occurred_at_idx ON public.audi
 --
 
 CREATE UNIQUE INDEX uq_audit_events_legacy ON ONLY public.audit_events USING btree (source, legacy_id, occurred_at) WHERE (legacy_id IS NOT NULL);
-
-
---
--- Name: audit_events_2026_10_source_legacy_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX audit_events_2026_10_source_legacy_id_occurred_at_idx ON public.audit_events_2026_10 USING btree (source, legacy_id, occurred_at) WHERE (legacy_id IS NOT NULL);
-
-
---
--- Name: audit_events_2026_11_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2026_11_id_idx ON public.audit_events_2026_11 USING btree (id);
-
-
---
--- Name: audit_events_2026_11_org_id_action_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2026_11_org_id_action_occurred_at_idx ON public.audit_events_2026_11 USING btree (org_id, action, occurred_at DESC);
-
-
---
--- Name: audit_events_2026_11_org_id_actor_user_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2026_11_org_id_actor_user_id_occurred_at_idx ON public.audit_events_2026_11 USING btree (org_id, actor_user_id, occurred_at DESC);
-
-
---
--- Name: audit_events_2026_11_org_id_category_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2026_11_org_id_category_occurred_at_idx ON public.audit_events_2026_11 USING btree (org_id, category, occurred_at DESC);
-
-
---
--- Name: audit_events_2026_11_org_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2026_11_org_id_occurred_at_id_idx ON public.audit_events_2026_11 USING btree (org_id, occurred_at DESC, id DESC);
-
-
---
--- Name: audit_events_2026_11_org_id_outcome_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2026_11_org_id_outcome_occurred_at_idx ON public.audit_events_2026_11 USING btree (org_id, outcome, occurred_at DESC);
-
-
---
--- Name: audit_events_2026_11_org_id_seq_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2026_11_org_id_seq_idx ON public.audit_events_2026_11 USING btree (org_id, seq) WHERE (seq IS NOT NULL);
-
-
---
--- Name: audit_events_2026_11_org_id_severity_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2026_11_org_id_severity_occurred_at_idx ON public.audit_events_2026_11 USING btree (org_id, severity, occurred_at DESC);
 
 
 --
@@ -7970,7 +7910,7 @@ CREATE INDEX idx_billing_notification_outbox_org_created ON public.billing_notif
 -- Name: idx_billing_notification_outbox_pending; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_billing_notification_outbox_pending ON public.billing_notification_outbox USING btree (status, send_after, created_at) WHERE ((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('failed'::character varying)::text]));
+CREATE INDEX idx_billing_notification_outbox_pending ON public.billing_notification_outbox USING btree (status, send_after, created_at) WHERE ((status)::text = ANY ((ARRAY['pending'::character varying, 'failed'::character varying])::text[]));
 
 
 --
@@ -8996,6 +8936,20 @@ CREATE INDEX idx_upgrade_replacement_cutovers_org_status ON public.upgrade_repla
 
 
 --
+-- Name: idx_upgrade_request_events_org_time; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_upgrade_request_events_org_time ON public.upgrade_request_events USING btree (org_id, event_time DESC);
+
+
+--
+-- Name: idx_upgrade_request_events_request_time; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_upgrade_request_events_request_time ON public.upgrade_request_events USING btree (upgrade_request_id, event_time DESC);
+
+
+--
 -- Name: idx_upgrade_requests_customer_state; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -9202,7 +9156,7 @@ CREATE INDEX idx_webhook_registry_provider_project ON public.webhook_registry US
 -- Name: river_job_args_index; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX river_job_args_index ON public.river_job USING gin (args jsonb_path_ops);
+CREATE INDEX river_job_args_index ON public.river_job USING gin (args);
 
 
 --
@@ -9213,17 +9167,17 @@ CREATE INDEX river_job_kind ON public.river_job USING btree (kind);
 
 
 --
+-- Name: river_job_metadata_index; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX river_job_metadata_index ON public.river_job USING gin (metadata);
+
+
+--
 -- Name: river_job_prioritized_fetching_index; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX river_job_prioritized_fetching_index ON public.river_job USING btree (state, queue, priority, scheduled_at, id);
-
-
---
--- Name: river_job_scheduled_at_index; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX river_job_scheduled_at_index ON public.river_job USING btree (scheduled_at) WHERE (state = 'scheduled'::public.river_job_state);
 
 
 --
@@ -9280,76 +9234,6 @@ CREATE UNIQUE INDEX uq_system_default_ai_configs_active_tier ON public.system_de
 --
 
 CREATE UNIQUE INDEX ux_license_state_singleton ON public.license_state USING btree (id);
-
-
---
--- Name: audit_events_2026_10_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.idx_audit_events_id ATTACH PARTITION public.audit_events_2026_10_id_idx;
-
-
---
--- Name: audit_events_2026_10_org_id_action_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.idx_audit_events_org_action_time ATTACH PARTITION public.audit_events_2026_10_org_id_action_occurred_at_idx;
-
-
---
--- Name: audit_events_2026_10_org_id_actor_user_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.idx_audit_events_org_actor_time ATTACH PARTITION public.audit_events_2026_10_org_id_actor_user_id_occurred_at_idx;
-
-
---
--- Name: audit_events_2026_10_org_id_category_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.idx_audit_events_org_category_time ATTACH PARTITION public.audit_events_2026_10_org_id_category_occurred_at_idx;
-
-
---
--- Name: audit_events_2026_10_org_id_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.idx_audit_events_org_time ATTACH PARTITION public.audit_events_2026_10_org_id_occurred_at_id_idx;
-
-
---
--- Name: audit_events_2026_10_org_id_outcome_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.idx_audit_events_org_outcome_time ATTACH PARTITION public.audit_events_2026_10_org_id_outcome_occurred_at_idx;
-
-
---
--- Name: audit_events_2026_10_org_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.idx_audit_events_org_seq ATTACH PARTITION public.audit_events_2026_10_org_id_seq_idx;
-
-
---
--- Name: audit_events_2026_10_org_id_severity_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.idx_audit_events_org_severity_time ATTACH PARTITION public.audit_events_2026_10_org_id_severity_occurred_at_idx;
-
-
---
--- Name: audit_events_2026_10_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2026_10_pkey;
-
-
---
--- Name: audit_events_2026_10_source_legacy_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.uq_audit_events_legacy ATTACH PARTITION public.audit_events_2026_10_source_legacy_id_occurred_at_idx;
 
 
 --
@@ -11582,6 +11466,22 @@ ALTER TABLE ONLY public.upgrade_replacement_cutovers
 
 ALTER TABLE ONLY public.upgrade_replacement_cutovers
     ADD CONSTRAINT upgrade_replacement_cutovers_upgrade_request_id_fkey FOREIGN KEY (upgrade_request_id) REFERENCES public.upgrade_requests(upgrade_request_id) ON DELETE CASCADE;
+
+
+--
+-- Name: upgrade_request_events upgrade_request_events_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.upgrade_request_events
+    ADD CONSTRAINT upgrade_request_events_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: upgrade_request_events upgrade_request_events_upgrade_request_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.upgrade_request_events
+    ADD CONSTRAINT upgrade_request_events_upgrade_request_id_fkey FOREIGN KEY (upgrade_request_id) REFERENCES public.upgrade_requests(upgrade_request_id) ON DELETE CASCADE;
 
 
 --
