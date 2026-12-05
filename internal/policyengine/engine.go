@@ -12,6 +12,7 @@ import (
 	"github.com/livereview/internal/blastradius"
 	"github.com/livereview/internal/blobstore"
 	"github.com/livereview/internal/canonicaldoc"
+	"github.com/livereview/internal/datadogclient"
 	"github.com/livereview/internal/riskscore"
 	storageblastradius "github.com/livereview/storage/blastradius"
 )
@@ -718,6 +719,8 @@ func (e *Engine) writeDatadogSignalsArtifact(ctx context.Context, orgID, reviewI
 
 	type fileMatch struct {
 		FilePath         string  `json:"file_path"`
+		ServiceName      string  `json:"service_name,omitempty"`
+		Environment      string  `json:"environment,omitempty"`
 		FunctionName     string  `json:"function_name,omitempty"`
 		SignalType       string  `json:"signal_type"`
 		Value            float64 `json:"value"`
@@ -728,20 +731,25 @@ func (e *Engine) writeDatadogSignalsArtifact(ctx context.Context, orgID, reviewI
 	type serviceSignal struct {
 		ServiceName      string  `json:"service_name"`
 		PeerService      string  `json:"peer_service,omitempty"`
+		Environment      string  `json:"environment,omitempty"`
 		SignalType       string  `json:"signal_type"`
 		Value            float64 `json:"value"`
 		EventCount       int     `json:"event_count"`
 		CorrelationLevel string  `json:"correlation_level"`
 		DetailURL        string  `json:"detail_url,omitempty"`
+		ServiceURL       string  `json:"service_url,omitempty"`
 	}
+
+	site := e.datadogSite(ctx, orgID)
+	envs := e.datadogServiceEnvironments(ctx, orgID, repositoryID)
 
 	var fileMatches []fileMatch
 	if len(files) > 0 {
 		rows, err := e.db.QueryContext(ctx, `
-			SELECT file_path, function_name, signal_type, value, event_count, correlation_level, detail_url
+			SELECT file_path, service_name, function_name, signal_type, value, event_count, correlation_level, detail_url
 			FROM (
 				SELECT DISTINCT ON (file_path, function_name, signal_type)
-					file_path, function_name, signal_type, value, event_count, correlation_level, detail_url
+					file_path, service_name, function_name, signal_type, value, event_count, correlation_level, detail_url
 				FROM datadog_signals
 				WHERE org_id = $1 AND repository_id = $2
 				  AND correlation_level = 'file' AND signal_type = ANY($3) AND file_path = ANY($4)
@@ -753,12 +761,17 @@ func (e *Engine) writeDatadogSignalsArtifact(ctx context.Context, orgID, reviewI
 			defer rows.Close()
 			for rows.Next() {
 				var m fileMatch
-				var functionName, detailURL sql.NullString
-				if scanErr := rows.Scan(&m.FilePath, &functionName, &m.SignalType, &m.Value, &m.EventCount, &m.CorrelationLevel, &detailURL); scanErr != nil {
+				var serviceName, functionName, detailURL sql.NullString
+				if scanErr := rows.Scan(&m.FilePath, &serviceName, &functionName, &m.SignalType, &m.Value, &m.EventCount, &m.CorrelationLevel, &detailURL); scanErr != nil {
 					continue
 				}
+				m.ServiceName = serviceName.String
 				m.FunctionName = functionName.String
-				m.DetailURL = detailURL.String
+				m.Environment = envs[m.ServiceName]
+				m.DetailURL = datadogFileSignalURL(site, m.ServiceName, m.Environment, m.SignalType, m.FilePath, m.FunctionName)
+				if m.DetailURL == "" {
+					m.DetailURL = detailURL.String
+				}
 				fileMatches = append(fileMatches, m)
 			}
 		}
@@ -766,11 +779,11 @@ func (e *Engine) writeDatadogSignalsArtifact(ctx context.Context, orgID, reviewI
 
 	var serviceSignals []serviceSignal
 	if rows, err := e.db.QueryContext(ctx, `
-		SELECT DISTINCT ON (service_name, signal_type)
+		SELECT DISTINCT ON (service_name, signal_type, COALESCE(peer_service, ''))
 			service_name, peer_service, signal_type, value, event_count, correlation_level, detail_url
 		FROM datadog_signals
 		WHERE org_id = $1 AND repository_id = $2 AND correlation_level IN ('service', 'dependency')
-		ORDER BY service_name, signal_type, window_start DESC
+		ORDER BY service_name, signal_type, COALESCE(peer_service, ''), window_start DESC
 		LIMIT 40`, orgID, repositoryID); err == nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -780,7 +793,12 @@ func (e *Engine) writeDatadogSignalsArtifact(ctx context.Context, orgID, reviewI
 				continue
 			}
 			s.PeerService = peer.String
+			s.Environment = envs[s.ServiceName]
+			s.ServiceURL = datadogclient.ServiceWebURL(site, s.ServiceName, s.Environment)
 			s.DetailURL = detailURL.String
+			if s.DetailURL == "" {
+				s.DetailURL = s.ServiceURL
+			}
 			serviceSignals = append(serviceSignals, s)
 		}
 	}
@@ -808,6 +826,62 @@ func (e *Engine) writeDatadogSignalsArtifact(ctx context.Context, orgID, reviewI
 	}
 }
 
+// datadogSite returns the org's configured Datadog site, defaulting to US1
+// so every link we render is well-formed even before an org has fully saved
+// its integration settings.
+func (e *Engine) datadogSite(ctx context.Context, orgID int64) string {
+	var site string
+	err := e.db.QueryRowContext(ctx,
+		`SELECT site FROM org_datadog_configs WHERE org_id = $1 AND enabled`, orgID).Scan(&site)
+	if err != nil || strings.TrimSpace(site) == "" {
+		return string(datadogclient.SiteUS1)
+	}
+	return site
+}
+
+// datadogServiceEnvironments maps each linked service to the environment its
+// datadog_service_links row targets, so per-signal links can carry env:<env>
+// instead of only the service name.
+func (e *Engine) datadogServiceEnvironments(ctx context.Context, orgID, repositoryID int64) map[string]string {
+	envs := map[string]string{}
+	rows, err := e.db.QueryContext(ctx,
+		`SELECT service_name, environment FROM datadog_service_links
+		 WHERE org_id = $1 AND repository_id = $2 AND enabled`, orgID, repositoryID)
+	if err != nil {
+		return envs
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var service string
+		var env sql.NullString
+		if err := rows.Scan(&service, &env); err != nil {
+			continue
+		}
+		if service != "" && env.String != "" {
+			envs[service] = env.String
+		}
+	}
+	return envs
+}
+
+// datadogFileSignalURL is the most specific Datadog destination available for
+// one file-attributable signal: Error Tracking narrowed to the code location
+// for error counts, the trace explorer for span latency, and the APM service
+// page as the always-valid fallback.
+func datadogFileSignalURL(site, service, env, signalType, filePath, functionName string) string {
+	if service == "" {
+		return ""
+	}
+	switch signalType {
+	case "datadog_error_count":
+		return datadogclient.ErrorTrackingWebURL(site, service, env, filePath, functionName)
+	case "datadog_p95_latency_ms":
+		return datadogclient.TraceWebURL(site, service, env, filePath, functionName)
+	default:
+		return datadogclient.ServiceWebURL(site, service, env)
+	}
+}
+
 // enrichBlastRadiusWithDatadog folds each touched file's file-correlation
 // Datadog evidence into the review's already-uploaded blast-radius report
 // via blastradius.RecordDatadogSignal, then renormalizes. Service- and
@@ -820,7 +894,7 @@ func (e *Engine) enrichBlastRadiusWithDatadog(ctx context.Context, orgID, review
 	}
 
 	rows, err := e.db.QueryContext(ctx, `
-		SELECT file_path, function_name, signal_type, event_count, value, detail_url
+		SELECT file_path, service_name, function_name, signal_type, event_count, value, detail_url
 		FROM datadog_signals
 		WHERE org_id = $1 AND repository_id = $2
 		  AND correlation_level = 'file' AND signal_type = ANY($3) AND file_path = ANY($4)`,
@@ -830,6 +904,7 @@ func (e *Engine) enrichBlastRadiusWithDatadog(ctx context.Context, orgID, review
 	}
 	type ddRow struct {
 		FilePath     string
+		ServiceName  sql.NullString
 		FunctionName sql.NullString
 		SignalType   string
 		EventCount   int
@@ -839,7 +914,7 @@ func (e *Engine) enrichBlastRadiusWithDatadog(ctx context.Context, orgID, review
 	var ddRows []ddRow
 	for rows.Next() {
 		var r ddRow
-		if scanErr := rows.Scan(&r.FilePath, &r.FunctionName, &r.SignalType, &r.EventCount, &r.Value, &r.DetailURL); scanErr != nil {
+		if scanErr := rows.Scan(&r.FilePath, &r.ServiceName, &r.FunctionName, &r.SignalType, &r.EventCount, &r.Value, &r.DetailURL); scanErr != nil {
 			continue
 		}
 		ddRows = append(ddRows, r)
@@ -848,6 +923,9 @@ func (e *Engine) enrichBlastRadiusWithDatadog(ctx context.Context, orgID, review
 	if len(ddRows) == 0 {
 		return
 	}
+
+	site := e.datadogSite(ctx, orgID)
+	envs := e.datadogServiceEnvironments(ctx, orgID, repositoryID)
 
 	payload, err := blobstore.ReadArtifact(ctx, e.db, orgID, reviewID, blobstore.ArtifactBlastRadius)
 	if err != nil || len(payload) == 0 {
@@ -860,7 +938,11 @@ func (e *Engine) enrichBlastRadiusWithDatadog(ctx context.Context, orgID, review
 
 	changed := false
 	for _, r := range ddRows {
-		if blastradius.RecordDatadogSignal(&report, r.FilePath, r.FunctionName.String, r.SignalType, r.EventCount, r.Value, r.DetailURL.String) {
+		detailURL := datadogFileSignalURL(site, r.ServiceName.String, envs[r.ServiceName.String], r.SignalType, r.FilePath, r.FunctionName.String)
+		if detailURL == "" {
+			detailURL = r.DetailURL.String
+		}
+		if blastradius.RecordDatadogSignal(&report, r.FilePath, r.FunctionName.String, r.SignalType, r.EventCount, r.Value, detailURL) {
 			changed = true
 		}
 	}

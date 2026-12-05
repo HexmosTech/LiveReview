@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -123,19 +124,90 @@ func truncate(s string, n int) string {
 	return s[:n]
 }
 
-// ServiceURL is Datadog's APM service page, used as the detail link for
-// every signal pulled for a service. It resolves for any environment.
-func (c *Client) ServiceURL(service, env string) string {
-	u := fmt.Sprintf("%s/apm/services/%s", c.appBase, url.PathEscape(service))
+// WebAppBase returns the Datadog web application base for a site
+// ("datadoghq.com" -> "https://app.datadoghq.com"). An empty or unknown
+// site falls back to US1 so a link is always renderable.
+func WebAppBase(site string) string { return Site(site).appBase() }
+
+// ServiceWebURL is Datadog's APM service page for one service + environment.
+// Used as the stable "where does this service live" link, distinct from the
+// per-signal links that narrow further into Error Tracking or the trace
+// explorer.
+func ServiceWebURL(site, service, env string) string {
+	u := fmt.Sprintf("%s/apm/services/%s", WebAppBase(site), url.PathEscape(service))
 	if env != "" {
 		u += "?env=" + url.QueryEscape(env)
 	}
 	return u
 }
 
+// ErrorTrackingWebURL is an Error Tracking view filtered to a service,
+// environment and (when known) the code location Datadog attributed the
+// errors to. Error Tracking's query language has no stable cross-SDK
+// file/function facet, so the code location is added as a free-text term -
+// still far narrower than the whole-service view an unfiltered link gives.
+func ErrorTrackingWebURL(site, service, env, filePath, functionName string) string {
+	parts := []string{"service:" + service}
+	if env != "" {
+		parts = append(parts, "env:"+env)
+	}
+	if term := codeLocationTerm(filePath, functionName); term != "" {
+		parts = append(parts, strconv.Quote(term))
+	}
+	return fmt.Sprintf("%s/error-tracking?query=%s", WebAppBase(site), url.QueryEscape(strings.Join(parts, " ")))
+}
+
+// TraceWebURL is the APM trace explorer narrowed to one service and code
+// location. This is the honest destination for span-derived latency signals,
+// which have a file/function but no Error Tracking issue to point at.
+func TraceWebURL(site, service, env, filePath, functionName string) string {
+	parts := []string{"service:" + service}
+	if env != "" {
+		parts = append(parts, "env:"+env)
+	}
+	if filePath != "" {
+		parts = append(parts, "@code.filepath:"+filePath)
+	}
+	if functionName != "" {
+		parts = append(parts, "@code.function:"+functionName)
+	}
+	return fmt.Sprintf("%s/apm/traces?query=%s", WebAppBase(site), url.QueryEscape(strings.Join(parts, " ")))
+}
+
+// codeLocationTerm is the free-text search term that makes an Error Tracking
+// link specific to a code location: the function when Datadog reported one,
+// otherwise the file's base name (the part error issue titles are grouped by).
+func codeLocationTerm(filePath, functionName string) string {
+	if functionName != "" {
+		return functionName
+	}
+	if filePath == "" {
+		return ""
+	}
+	return path.Base(filePath)
+}
+
+// ServiceURL is Datadog's APM service page, used as the detail link for
+// every signal pulled for a service. It resolves for any environment.
+func (c *Client) ServiceURL(service, env string) string {
+	return ServiceWebURL(string(c.site), service, env)
+}
+
 // ErrorTrackingURL is a filtered Error Tracking view for one service.
 func (c *Client) ErrorTrackingURL(service string) string {
-	return fmt.Sprintf("%s/error-tracking?query=%s", c.appBase, url.QueryEscape("service:"+service))
+	return ErrorTrackingWebURL(string(c.site), service, "", "", "")
+}
+
+// ErrorTrackingURLFor narrows Error Tracking to a service, environment and
+// code location. Sync uses this so the stored detail_url is specific to the
+// file/function that produced the signal rather than the whole service.
+func (c *Client) ErrorTrackingURLFor(service, env, filePath, functionName string) string {
+	return ErrorTrackingWebURL(string(c.site), service, env, filePath, functionName)
+}
+
+// TraceURLFor narrows the trace explorer to a service and code location.
+func (c *Client) TraceURLFor(service, env, filePath, functionName string) string {
+	return TraceWebURL(string(c.site), service, env, filePath, functionName)
 }
 
 // TestConnection validates the API key against Datadog's validate

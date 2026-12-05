@@ -443,44 +443,55 @@ const ReviewDetail: React.FC = () => {
     // to miss on this exact page).
     useEffect(() => {
         let cancelled = false;
+        let retryTimer: ReturnType<typeof setTimeout> | undefined;
         if (!reviewId) {
             setSentrySignalsCount(null);
             setDatadogSignalsCount(null);
             setDatadogServiceSignalsCount(null);
             return;
         }
-        apiClient
-            .get<{ matches?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/sentry-signals`)
-            .then((artifact) => {
-                if (!cancelled) setSentrySignalsCount(artifact?.matches?.length || 0);
-            })
-            .catch(() => {
-                if (!cancelled) setSentrySignalsCount(0);
-            });
-        apiClient
-            .get<{ matches?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/newrelic-signals`)
-            .then((artifact) => {
-                if (!cancelled) setNewrelicSignalsCount(artifact?.matches?.length || 0);
-            })
-            .catch(() => {
-                if (!cancelled) setNewrelicSignalsCount(0);
-            });
-        apiClient
-            .get<{ matches?: unknown[]; service_signals?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/datadog-signals`)
-            .then((artifact) => {
-                if (!cancelled) {
-                    setDatadogSignalsCount(artifact?.matches?.length || 0);
-                    setDatadogServiceSignalsCount(artifact?.service_signals?.length || 0);
-                }
-            })
-            .catch(() => {
-                if (!cancelled) {
-                    setDatadogSignalsCount(0);
-                    setDatadogServiceSignalsCount(0);
-                }
-            });
+        const loadSignals = () => {
+            apiClient
+                .get<{ matches?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/sentry-signals`)
+                .then((artifact) => {
+                    if (!cancelled) setSentrySignalsCount(artifact?.matches?.length || 0);
+                })
+                .catch(() => {
+                    if (!cancelled) setSentrySignalsCount(0);
+                });
+            apiClient
+                .get<{ matches?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/newrelic-signals`)
+                .then((artifact) => {
+                    if (!cancelled) setNewrelicSignalsCount(artifact?.matches?.length || 0);
+                })
+                .catch(() => {
+                    if (!cancelled) setNewrelicSignalsCount(0);
+                });
+            apiClient
+                .get<{ matches?: unknown[]; service_signals?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/datadog-signals`)
+                .then((artifact) => {
+                    if (!cancelled) {
+                        setDatadogSignalsCount(artifact?.matches?.length || 0);
+                        setDatadogServiceSignalsCount(artifact?.service_signals?.length || 0);
+                    }
+                })
+                .catch(() => {
+                    if (!cancelled) {
+                        setDatadogSignalsCount(0);
+                        setDatadogServiceSignalsCount(0);
+                    }
+                });
+        };
+        loadSignals();
+        // The status flips to completed a moment before the worker has
+        // written its artifacts, so a fetch on that transition can 404 across
+        // the board. One delayed retry closes that window without polling.
+        if (review?.status === 'completed') {
+            retryTimer = setTimeout(loadSignals, 2500);
+        }
         return () => {
             cancelled = true;
+            if (retryTimer) clearTimeout(retryTimer);
         };
         // Re-fetch when the review finishes: the artifacts don't exist yet
         // while it is running, so landing on the page mid-review would

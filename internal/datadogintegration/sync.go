@@ -296,7 +296,7 @@ func pullAndUpsert(ctx context.Context, db *sql.DB, client *datadogclient.Client
 				CorrelationLevel: level,
 				Value:            float64(issue.Count),
 				EventCount:       issue.Count,
-				DetailURL:        client.ErrorTrackingURL(svc),
+				DetailURL:        client.ErrorTrackingURLFor(svc, env, file, fn),
 			})
 		}
 	} else {
@@ -317,6 +317,7 @@ func pullAndUpsert(ctx context.Context, db *sql.DB, client *datadogclient.Client
 				CorrelationLevel: CorrelationFile,
 				Value:            float64(b.Count),
 				EventCount:       b.Count,
+				DetailURL:        client.ErrorTrackingURLFor(svc, env, normalizeFilePath(b.FilePath), normalizeFunction(b.FunctionName)),
 			})
 		}
 	}
@@ -331,6 +332,7 @@ func pullAndUpsert(ctx context.Context, db *sql.DB, client *datadogclient.Client
 				FunctionName:     normalizeFunction(b.FunctionName),
 				CorrelationLevel: CorrelationFile,
 				Value:            b.P95Ms,
+				DetailURL:        client.TraceURLFor(svc, env, normalizeFilePath(b.FilePath), normalizeFunction(b.FunctionName)),
 			})
 		}
 	}
@@ -366,6 +368,7 @@ func pullAndUpsert(ctx context.Context, db *sql.DB, client *datadogclient.Client
 				CorrelationLevel: CorrelationFile,
 				Value:            float64(b.Count),
 				EventCount:       b.Count,
+				DetailURL:        client.ErrorTrackingURLFor(svc, env, normalizeFilePath(b.FilePath), normalizeFunction(b.FunctionName)),
 			})
 		}
 	}

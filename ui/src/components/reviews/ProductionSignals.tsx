@@ -1,5 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import apiClient from '../../api/apiClient';
+import {
+  DATADOG_SERVICE_SIGNALS_PER_GROUP,
+  DatadogServiceSignal,
+  groupDatadogServiceSignals,
+} from '../../lib/datadogSignals';
 
 // Artifact shape produced server-side for a single review, distinct from the org-wide
 // SentryFileSignalRow shape in api/sentryIntegration.ts (that one is a paginated settings-page
@@ -39,21 +44,13 @@ interface NewRelicSignalsArtifact {
 // downstream peer, which must never be presented as an exact file finding.
 interface DatadogSignalFile {
   file_path: string;
+  service_name?: string;
+  environment?: string;
   function_name?: string;
   signal_type: string;
   value: number;
   event_count: number;
   correlation_level: 'file' | 'service' | 'dependency';
-  detail_url?: string;
-}
-
-interface DatadogServiceSignal {
-  service_name: string;
-  peer_service?: string;
-  signal_type: string;
-  value: number;
-  event_count: number;
-  correlation_level: 'service' | 'dependency';
   detail_url?: string;
 }
 
@@ -118,12 +115,14 @@ export const ProductionSignals: React.FC<{ reviewId: number }> = ({ reviewId }) 
   const [sentryArtifact, setSentryArtifact] = useState<SentrySignalsArtifact | null>(null);
   const [newrelicArtifact, setNewrelicArtifact] = useState<NewRelicSignalsArtifact | null>(null);
   const [datadogArtifact, setDatadogArtifact] = useState<DatadogSignalsArtifact | null>(null);
+  const [showAllDatadogServiceSignals, setShowAllDatadogServiceSignals] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     setSentryArtifact(null);
     setNewrelicArtifact(null);
     setDatadogArtifact(null);
+    setShowAllDatadogServiceSignals(false);
     apiClient
       .get<SentrySignalsArtifact>(`/api/v1/diff-review/${reviewId}/artifacts/sentry-signals`)
       .then((report) => {
@@ -158,10 +157,13 @@ export const ProductionSignals: React.FC<{ reviewId: number }> = ({ reviewId }) 
     .sort((a, b) => b.error_count - a.error_count)
     .slice(0, 3);
   const topNewRelicFiles = (newrelicArtifact?.matches || []).slice(0, 3);
-  const topDatadogFiles = (datadogArtifact?.matches || []).slice(0, 3);
-  const datadogServiceSignals = (datadogArtifact?.service_signals || []).slice(0, 6);
+  const topDatadogFiles = (datadogArtifact?.matches || []).slice(0, 5);
+  const datadogServiceGroups = useMemo(
+    () => groupDatadogServiceSignals(datadogArtifact?.service_signals || []),
+    [datadogArtifact]
+  );
 
-  if (topSentryFiles.length === 0 && topNewRelicFiles.length === 0 && topDatadogFiles.length === 0 && datadogServiceSignals.length === 0) {
+  if (topSentryFiles.length === 0 && topNewRelicFiles.length === 0 && topDatadogFiles.length === 0 && datadogServiceGroups.length === 0) {
     return null;
   }
 
@@ -233,19 +235,31 @@ export const ProductionSignals: React.FC<{ reviewId: number }> = ({ reviewId }) 
             <dt className="text-slate-400">File</dt>
             <dt className="text-slate-400">Signal</dt>
             {topDatadogFiles.map((f, i) => (
-              <React.Fragment key={`datadog-${f.file_path}-${f.signal_type}-${i}`}>
+              <React.Fragment key={`datadog-${f.file_path}-${f.service_name}-${f.signal_type}-${i}`}>
                 <dd
-                  className="text-white truncate font-mono"
-                  title={f.function_name ? `${f.file_path} (${f.function_name})` : f.file_path}
+                  className="min-w-0 text-white"
+                  title={`${f.file_path}${f.function_name ? ` (${f.function_name})` : ''}${f.service_name ? ` — ${f.service_name}` : ''}`}
                 >
-                  {f.detail_url ? (
-                    <a href={f.detail_url} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline">
-                      {f.file_path}
-                    </a>
-                  ) : (
-                    f.file_path
-                  )}
-                  {f.function_name && <span className="text-slate-400"> · {f.function_name}</span>}
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate font-mono">
+                      {f.detail_url ? (
+                        <a href={f.detail_url} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline">
+                          {f.file_path}
+                        </a>
+                      ) : (
+                        f.file_path
+                      )}
+                      {f.function_name && <span className="text-slate-400"> · {f.function_name}</span>}
+                    </span>
+                    {f.service_name && (
+                      <span
+                        className="shrink-0 rounded border border-purple-700/50 bg-purple-900/20 px-1 py-0.5 text-[9px] font-semibold text-purple-300"
+                        title={f.environment ? `${f.service_name} (${f.environment})` : f.service_name}
+                      >
+                        {f.service_name}
+                      </span>
+                    )}
+                  </span>
                 </dd>
                 <dd className="text-white">{describeDatadogSignal(f.signal_type, f.value, f.event_count)}</dd>
               </React.Fragment>
@@ -253,33 +267,96 @@ export const ProductionSignals: React.FC<{ reviewId: number }> = ({ reviewId }) 
           </dl>
         </div>
       )}
-      {datadogServiceSignals.length > 0 && (
+      {datadogServiceGroups.length > 0 && (
         <div>
-          <div className="text-[11px] font-semibold text-slate-400 mb-1">
-            Datadog <span className="font-normal text-amber-400">· service / dependency context (not line-level)</span>
+          <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
+            <span className="text-[11px] font-semibold text-slate-400">Datadog</span>
+            <span className="text-[10px] font-medium text-amber-400">service / dependency context</span>
+            <span className="text-[10px] text-slate-500">not line-level</span>
           </div>
-          <ul className="space-y-1 text-xs">
-            {datadogServiceSignals.map((s, i) => (
-              <li key={`datadog-svc-${s.service_name}-${s.signal_type}-${i}`} className="text-slate-300">
-                <span className="font-mono text-white">{s.service_name}</span>
-                {s.peer_service && <span className="text-slate-500"> → {s.peer_service}</span>}
-                <span className="text-slate-400"> — {describeDatadogSignal(s.signal_type, s.value, s.event_count)}</span>
-                <span className={`ml-2 rounded border px-1 py-0.5 text-[9px] font-semibold uppercase ${s.correlation_level === 'dependency' ? 'border-slate-600 text-slate-300' : 'border-amber-700/50 text-amber-300'}`}>
-                  {s.correlation_level}
-                </span>
-                {s.detail_url && (
-                  <a
-                    href={s.detail_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="ml-2 inline-flex items-center gap-0.5 whitespace-nowrap text-blue-400 underline decoration-blue-400/70 decoration-1 underline-offset-2 hover:text-blue-300"
-                  >
-                    View in Datadog
-                  </a>
-                )}
-              </li>
-            ))}
+          <ul className="space-y-2 text-xs">
+            {datadogServiceGroups.map((g) => {
+              const visibleRows = showAllDatadogServiceSignals
+                ? g.rows
+                : g.rows.slice(0, DATADOG_SERVICE_SIGNALS_PER_GROUP);
+              const hiddenCount = g.rows.length - visibleRows.length;
+              return (
+                <li key={`datadog-svc-${g.serviceName}`}>
+                  <div className="flex items-center gap-2">
+                    {g.serviceURL ? (
+                      <a
+                        href={g.serviceURL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono text-white underline decoration-slate-600 underline-offset-2 hover:text-blue-300"
+                      >
+                        {g.serviceName}
+                      </a>
+                    ) : (
+                      <span className="font-mono text-white">{g.serviceName}</span>
+                    )}
+                    <span
+                      className={`rounded border px-1 py-0.5 text-[9px] font-semibold uppercase ${
+                        g.level === 'dependency'
+                          ? 'border-slate-600 text-slate-300'
+                          : 'border-amber-700/50 text-amber-300'
+                      }`}
+                    >
+                      {g.level}
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      {g.rows.length} signal{g.rows.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  <ul className="mt-0.5 space-y-0.5 pl-3">
+                    {visibleRows.map((s, i) => (
+                      <li
+                        key={`datadog-svc-${g.serviceName}-${s.signal_type}-${s.peer_service || ''}-${i}`}
+                        className="flex items-baseline gap-1.5"
+                      >
+                        <span className="text-slate-300">
+                          {describeDatadogSignal(s.signal_type, s.value, s.event_count)}
+                        </span>
+                        {s.peer_service && (
+                          <span className="text-slate-500">→ {s.peer_service}</span>
+                        )}
+                        {s.detail_url && (
+                          <a
+                            href={s.detail_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-0.5 whitespace-nowrap text-blue-400 underline decoration-blue-400/70 decoration-1 underline-offset-2 hover:text-blue-300"
+                          >
+                            View in Datadog
+                          </a>
+                        )}
+                      </li>
+                    ))}
+                    {hiddenCount > 0 && (
+                      <li className="text-[10px] text-slate-500">
+                        <button
+                          type="button"
+                          className="hover:text-slate-300"
+                          onClick={() => setShowAllDatadogServiceSignals(true)}
+                        >
+                          +{hiddenCount} more signal{hiddenCount === 1 ? '' : 's'}
+                        </button>
+                      </li>
+                    )}
+                  </ul>
+                </li>
+              );
+            })}
           </ul>
+          {showAllDatadogServiceSignals && (
+            <button
+              type="button"
+              className="mt-1 text-[10px] text-slate-500 hover:text-slate-300"
+              onClick={() => setShowAllDatadogServiceSignals(false)}
+            >
+              Show fewer
+            </button>
+          )}
         </div>
       )}
     </div>
