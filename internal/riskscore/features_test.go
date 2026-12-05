@@ -77,6 +77,45 @@ func TestExtractFeaturesNonZeroSentryAggregate(t *testing.T) {
 	}
 }
 
+// TestExtractFeaturesNonZeroDatadogAggregate sanity-checks that a
+// populated DatadogAggregate actually reaches f[32]..f[40], so the wiring
+// between LoadDatadogSignals and ExtractFeatures isn't silently dropped.
+func TestExtractFeaturesNonZeroDatadogAggregate(t *testing.T) {
+	agg := DatadogAggregate{
+		ErrorDensity:         3.2,
+		ServiceErrorRate:     0.55,
+		LatencyRegression:    6.7,
+		ApdexDeficit:         0.2,
+		InfraSaturation:      2.9,
+		DeployRegressionFlag: true,
+		AlertViolationCount:  1.6,
+		SLOBurn:              0.75,
+		DependencyErrors:     2.1,
+	}
+	f := ExtractFeatures(BlastStats{}, nil, SentryAggregate{}, NewRelicAggregate{}, agg)
+
+	want := []struct {
+		index int
+		name  string
+		value float64
+	}{
+		{32, "datadog_error_density", agg.ErrorDensity},
+		{33, "datadog_service_error_rate", agg.ServiceErrorRate},
+		{34, "datadog_latency_regression", agg.LatencyRegression},
+		{35, "datadog_apdex_deficit", agg.ApdexDeficit},
+		{36, "datadog_infra_saturation", agg.InfraSaturation},
+		{37, "datadog_deploy_regression_flag", 1},
+		{38, "datadog_alert_violation_count", agg.AlertViolationCount},
+		{39, "datadog_slo_burn", agg.SLOBurn},
+		{40, "datadog_dependency_errors", agg.DependencyErrors},
+	}
+	for _, tc := range want {
+		if f[tc.index] != tc.value {
+			t.Errorf("expected %s == %v, got %v", tc.name, tc.value, f[tc.index])
+		}
+	}
+}
+
 // TestExtractFeaturesNonZeroNewRelicAggregate sanity-checks that a
 // populated NewRelicAggregate actually reaches f[24]..f[31], so the
 // wiring between LoadNewRelicSignals and ExtractFeatures isn't silently

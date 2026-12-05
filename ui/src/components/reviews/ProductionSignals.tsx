@@ -267,6 +267,16 @@ export const ProductionSignals: React.FC<{ reviewId: number }> = ({ reviewId }) 
                 <span className={`ml-2 rounded border px-1 py-0.5 text-[9px] font-semibold uppercase ${s.correlation_level === 'dependency' ? 'border-slate-600 text-slate-300' : 'border-amber-700/50 text-amber-300'}`}>
                   {s.correlation_level}
                 </span>
+                {s.detail_url && (
+                  <a
+                    href={s.detail_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ml-2 inline-flex items-center gap-0.5 whitespace-nowrap text-blue-400 underline decoration-blue-400/70 decoration-1 underline-offset-2 hover:text-blue-300"
+                  >
+                    View in Datadog
+                  </a>
+                )}
               </li>
             ))}
           </ul>

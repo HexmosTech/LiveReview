@@ -82,6 +82,7 @@ const ReviewDetail: React.FC = () => {
     const [sentrySignalsCount, setSentrySignalsCount] = useState<number | null>(null);
     const [newrelicSignalsCount, setNewrelicSignalsCount] = useState<number | null>(null);
     const [datadogSignalsCount, setDatadogSignalsCount] = useState<number | null>(null);
+    const [datadogServiceSignalsCount, setDatadogServiceSignalsCount] = useState<number | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [pollingEnabled, setPollingEnabled] = useState(true);
@@ -444,6 +445,8 @@ const ReviewDetail: React.FC = () => {
         let cancelled = false;
         if (!reviewId) {
             setSentrySignalsCount(null);
+            setDatadogSignalsCount(null);
+            setDatadogServiceSignalsCount(null);
             return;
         }
         apiClient
@@ -463,17 +466,26 @@ const ReviewDetail: React.FC = () => {
                 if (!cancelled) setNewrelicSignalsCount(0);
             });
         apiClient
-            .get<{ matches?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/datadog-signals`)
+            .get<{ matches?: unknown[]; service_signals?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/datadog-signals`)
             .then((artifact) => {
-                if (!cancelled) setDatadogSignalsCount(artifact?.matches?.length || 0);
+                if (!cancelled) {
+                    setDatadogSignalsCount(artifact?.matches?.length || 0);
+                    setDatadogServiceSignalsCount(artifact?.service_signals?.length || 0);
+                }
             })
             .catch(() => {
-                if (!cancelled) setDatadogSignalsCount(0);
+                if (!cancelled) {
+                    setDatadogSignalsCount(0);
+                    setDatadogServiceSignalsCount(0);
+                }
             });
         return () => {
             cancelled = true;
         };
-    }, [reviewId]);
+        // Re-fetch when the review finishes: the artifacts don't exist yet
+        // while it is running, so landing on the page mid-review would
+        // otherwise leave these header badges permanently at zero.
+    }, [reviewId, review?.status]);
 
     if (loading) {
         return (
@@ -697,13 +709,26 @@ const ReviewDetail: React.FC = () => {
                             className="!text-purple-400"
                         />
                     )}
-                    {!!datadogSignalsCount && (
-                        <HeaderStat
-                            label="Production signals"
-                            value={`${datadogSignalsCount} file${datadogSignalsCount === 1 ? '' : 's'} w/ Datadog signals`}
-                            className="!text-[#632CA6]"
-                        />
-                    )}
+                    {(() => {
+                        const files = datadogSignalsCount || 0;
+                        const services = datadogServiceSignalsCount || 0;
+                        if (!files && !services) return null;
+                        let value: string;
+                        if (files && services) {
+                            value = `${files} file${files === 1 ? '' : 's'} + ${services} service signal${services === 1 ? '' : 's'} (Datadog)`;
+                        } else if (files) {
+                            value = `${files} file${files === 1 ? '' : 's'} w/ Datadog signals`;
+                        } else {
+                            value = `${services} Datadog service signal${services === 1 ? '' : 's'}`;
+                        }
+                        return (
+                            <HeaderStat
+                                label="Production signals"
+                                value={value}
+                                className="!text-[#632CA6]"
+                            />
+                        );
+                    })()}
                     {commentCount !== undefined && <HeaderStat label="Comments" value={String(commentCount)} />}
                     {review.metadata?.pr_link_policy && (
                         <HeaderStat
