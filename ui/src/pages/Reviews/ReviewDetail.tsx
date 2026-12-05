@@ -44,6 +44,73 @@ const HeaderStat: React.FC<{ label: string; value: React.ReactNode; className?: 
     </div>
 );
 
+// One consolidated "Production signals" stat instead of one per integration:
+// a logo + total per provider keeps the header row scannable at a glance,
+// and the tooltip carries the exact per-provider breakdown (including
+// Datadog's file/service split) for anyone who wants the numbers spelled out.
+const ProductionSignalsHeaderStat: React.FC<{
+    sentryFiles: number | null;
+    newrelicFiles: number | null;
+    datadogFiles: number | null;
+    datadogServices: number | null;
+}> = ({ sentryFiles, newrelicFiles, datadogFiles, datadogServices }) => {
+    const sentry = sentryFiles || 0;
+    const newrelic = newrelicFiles || 0;
+    const datadogFilesCount = datadogFiles || 0;
+    const datadogServicesCount = datadogServices || 0;
+    const datadog = datadogFilesCount + datadogServicesCount;
+
+    if (!sentry && !newrelic && !datadog) return null;
+
+    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    const detail: string[] = [];
+    if (sentry) detail.push(`Sentry — ${plural(sentry, 'file')} with production errors`);
+    if (newrelic) detail.push(`New Relic — ${plural(newrelic, 'file')} with production signals`);
+    if (datadog) {
+        const parts: string[] = [];
+        if (datadogFilesCount) parts.push(`${plural(datadogFilesCount, 'exact-file signal')}`);
+        if (datadogServicesCount) parts.push(`${plural(datadogServicesCount, 'service/dependency signal')}`);
+        detail.push(`Datadog — ${parts.join(' + ')}`);
+    }
+
+    return (
+        <div className="shrink-0">
+            <p className="text-[11px] text-slate-400 whitespace-nowrap">Production signals</p>
+            <Tooltip
+                position="bottom-left"
+                content={
+                    <div className="space-y-0.5 text-left">
+                        {detail.map((line) => (
+                            <div key={line}>{line}</div>
+                        ))}
+                    </div>
+                }
+            >
+                <span className="flex items-center gap-2.5 text-sm text-white whitespace-nowrap">
+                    {sentry > 0 && (
+                        <span className="inline-flex items-center gap-1" title={`Sentry — ${plural(sentry, 'file')}`}>
+                            <Icons.Sentry className="w-4 h-4 text-white" />
+                            <span>{sentry}</span>
+                        </span>
+                    )}
+                    {newrelic > 0 && (
+                        <span className="inline-flex items-center gap-1" title={`New Relic — ${plural(newrelic, 'file')}`}>
+                            <Icons.NewRelic className="w-4 h-4" />
+                            <span>{newrelic}</span>
+                        </span>
+                    )}
+                    {datadog > 0 && (
+                        <span className="inline-flex items-center gap-1" title={`Datadog — ${plural(datadog, 'signal')}`}>
+                            <Icons.Datadog className="w-4 h-4 text-[#A98BDE]" />
+                            <span>{datadog}</span>
+                        </span>
+                    )}
+                </span>
+            </Tooltip>
+        </div>
+    );
+};
+
 const hasAccountingDetails = (value: ReviewAccounting | null): boolean => {
         if (!value) {
                 return false;
@@ -706,40 +773,12 @@ const ReviewDetail: React.FC = () => {
                     {elapsed && <HeaderStat label="Elapsed" value={elapsed} />}
                     <HeaderStat label="Events" value={eventCount !== undefined && eventCount > 0 ? String(eventCount) : String(Object.values(summary?.eventCounts || {}).reduce((a: number, b: number) => a + b, 0))} />
                     <HeaderStat label="Risk assessment" value={risk.value} className={risk.tone} />
-                    {!!sentrySignalsCount && (
-                        <HeaderStat
-                            label="Production signals"
-                            value={`${sentrySignalsCount} file${sentrySignalsCount === 1 ? '' : 's'} w/ Sentry errors`}
-                            className="!text-orange-400"
-                        />
-                    )}
-                    {!!newrelicSignalsCount && (
-                        <HeaderStat
-                            label="Production signals"
-                            value={`${newrelicSignalsCount} file${newrelicSignalsCount === 1 ? '' : 's'} w/ New Relic signals`}
-                            className="!text-purple-400"
-                        />
-                    )}
-                    {(() => {
-                        const files = datadogSignalsCount || 0;
-                        const services = datadogServiceSignalsCount || 0;
-                        if (!files && !services) return null;
-                        let value: string;
-                        if (files && services) {
-                            value = `${files} file${files === 1 ? '' : 's'} + ${services} service signal${services === 1 ? '' : 's'} (Datadog)`;
-                        } else if (files) {
-                            value = `${files} file${files === 1 ? '' : 's'} w/ Datadog signals`;
-                        } else {
-                            value = `${services} Datadog service signal${services === 1 ? '' : 's'}`;
-                        }
-                        return (
-                            <HeaderStat
-                                label="Production signals"
-                                value={value}
-                                className="!text-[#632CA6]"
-                            />
-                        );
-                    })()}
+                    <ProductionSignalsHeaderStat
+                        sentryFiles={sentrySignalsCount}
+                        newrelicFiles={newrelicSignalsCount}
+                        datadogFiles={datadogSignalsCount}
+                        datadogServices={datadogServiceSignalsCount}
+                    />
                     {commentCount !== undefined && <HeaderStat label="Comments" value={String(commentCount)} />}
                     {review.metadata?.pr_link_policy && (
                         <HeaderStat
