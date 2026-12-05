@@ -813,14 +813,15 @@ const ToolsTomlEditor: React.FC<ToolsTomlEditorProps> = ({
   const isInvalid = Boolean(effectiveError);
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      <div className={quickHelpOpen ? 'lg:col-span-2 space-y-5' : 'lg:col-span-3 space-y-5'}>
-        {/* Editor block — matches CiRulesetEditor visual structure */}
-        <div>
-          <label className="block text-sm font-medium text-slate-300 mb-1.5">
-            SAST tools configuration
-          </label>
-          <div className="flex items-center gap-2 bg-slate-900/80 border border-slate-700 border-b-0 rounded-t-lg px-3 py-2 flex-wrap">
+    <div>
+      <label className="block text-sm font-medium text-slate-300 mb-1.5">
+        SAST tools configuration
+      </label>
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+        <div className={quickHelpOpen ? 'lg:col-span-2 space-y-5' : 'lg:col-span-3 space-y-5'}>
+          {/* Editor block — matches CiRulesetEditor visual structure */}
+          <div>
+            <div className="flex items-center gap-2 bg-slate-900/80 border border-slate-700 border-b-0 rounded-t-lg px-3 py-2 flex-wrap">
             <button
               type="button"
               disabled={!canEdit || saving}
@@ -1195,26 +1196,15 @@ const ToolsTomlEditor: React.FC<ToolsTomlEditorProps> = ({
         </div>
       </div>
 
-      {/* Sticky Quick Help Sidebar (mirrors CiRulesetEditor) */}
+      {/* Sticky Quick Help Sidebar */}
       {quickHelpOpen && (
         <div className="lg:col-span-1">
           <div className="sticky top-4 bg-slate-800 border border-slate-700 rounded-lg max-h-[85vh] overflow-y-auto">
-            <div className="flex justify-end p-2">
-              <button
-                type="button"
-                onClick={() => setQuickHelpOpen(false)}
-                className="text-slate-400 hover:text-white"
-                aria-label="Close TOML quick help"
-              >
-                <Icons.Close />
-              </button>
-            </div>
-            <div className="-mt-10">
-              <ToolsTomlQuickHelp />
-            </div>
+            <ToolsTomlQuickHelp onClose={() => setQuickHelpOpen(false)} />
           </div>
         </div>
       )}
+    </div>
 
       {/* Popup UI for Category/Tool Search & Include/Exclude Configuration */}
       <ToolsFloatingPanel

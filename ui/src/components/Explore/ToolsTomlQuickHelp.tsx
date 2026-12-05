@@ -1,4 +1,5 @@
 import React from 'react';
+import { Icons } from '../UIPrimitives';
 
 // Quick-reference for per-repository static analysis tool rules (tools.toml).
 // Analogous to jqQuickHelp.tsx for CI/CD Gates.
@@ -48,10 +49,26 @@ const SECTIONS: Array<{ title: string; rows: Array<{ expr: string; note: string 
   },
 ];
 
-export const ToolsTomlQuickHelp: React.FC = () => (
+interface ToolsTomlQuickHelpProps {
+  onClose?: () => void;
+}
+
+export const ToolsTomlQuickHelp: React.FC<ToolsTomlQuickHelpProps> = ({ onClose }) => (
   <div className="p-4 space-y-5">
     <div>
-      <h3 className="text-sm font-semibold text-white">tools.toml quick help</h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-white">tools.toml quick help</h3>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-400 hover:text-white rounded p-0.5 hover:bg-slate-700/60 transition-colors cursor-pointer"
+            aria-label="Close TOML quick help"
+          >
+            <Icons.Close />
+          </button>
+        )}
+      </div>
       <p className="text-xs text-slate-400 mt-1">
         Configure which static tools run on pull request reviews and restrict them with{' '}
         <span className="text-slate-200 font-medium">include</span> /{' '}

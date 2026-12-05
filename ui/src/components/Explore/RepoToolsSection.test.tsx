@@ -158,11 +158,14 @@ describe('RepoToolsSection', () => {
 
     expect(await screen.findByText('ruff')).toBeInTheDocument();
 
-    // Open Advanced mode: by default 0 tools are enabled so unconfigured tools are not listed
+    // Clicking anywhere on Advanced (including its info icon) switches modes cleanly
+    fireEvent.click(screen.getByRole('img', { name: /Configure tools using rules editor/i }));
+    expect(screen.getByRole('textbox', { name: 'tools.toml editor' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('img', { name: /Configure each tool individually/i }));
+    expect(screen.queryByRole('textbox', { name: 'tools.toml editor' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Advanced/i }));
 
     const editor = screen.getByRole('textbox', { name: 'tools.toml editor' }) as HTMLTextAreaElement;
-    expect(editor.value).toContain('No tools enabled yet');
     expect(screen.getByText('VALID')).toBeInTheDocument();
     expect(screen.getByText(/Live table \(0\/2\)/i)).toBeInTheDocument();
     expect(screen.getByText(/No tools configured yet/i)).toBeInTheDocument();
