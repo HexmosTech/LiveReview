@@ -69,7 +69,7 @@ const ProductionSignalsHeaderStat: React.FC<{
     if (datadog) {
         const parts: string[] = [];
         if (datadogFilesCount) parts.push(`${plural(datadogFilesCount, 'exact-file signal')}`);
-        if (datadogServicesCount) parts.push(`${plural(datadogServicesCount, 'service/dependency signal')}`);
+        if (datadogServicesCount) parts.push(`${plural(datadogServicesCount, 'service signal')}`);
         detail.push(`Datadog — ${parts.join(' + ')}`);
     }
 
@@ -86,21 +86,29 @@ const ProductionSignalsHeaderStat: React.FC<{
                     </div>
                 }
             >
-                <span className="flex items-center gap-2.5 text-sm text-white whitespace-nowrap">
+                {/* No native title= on the individual marks: it would race the
+                    custom popover above and show a second, plain tooltip. The
+                    popover (with the per-provider breakdown) is the only
+                    hover affordance; aria-label keeps the counts readable to
+                    screen readers without a native tooltip. */}
+                <span
+                    className="flex items-center gap-2.5 text-sm text-white whitespace-nowrap"
+                    aria-label={detail.join('; ')}
+                >
                     {sentry > 0 && (
-                        <span className="inline-flex items-center gap-1" title={`Sentry — ${plural(sentry, 'file')}`}>
+                        <span className="inline-flex items-center gap-1">
                             <Icons.Sentry className="w-4 h-4 text-white" />
                             <span>{sentry}</span>
                         </span>
                     )}
                     {newrelic > 0 && (
-                        <span className="inline-flex items-center gap-1" title={`New Relic — ${plural(newrelic, 'file')}`}>
+                        <span className="inline-flex items-center gap-1">
                             <Icons.NewRelic className="w-4 h-4" />
                             <span>{newrelic}</span>
                         </span>
                     )}
                     {datadog > 0 && (
-                        <span className="inline-flex items-center gap-1" title={`Datadog — ${plural(datadog, 'signal')}`}>
+                        <span className="inline-flex items-center gap-1">
                             <Icons.Datadog className="w-4 h-4 text-[#A98BDE]" />
                             <span>{datadog}</span>
                         </span>
