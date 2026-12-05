@@ -52,6 +52,7 @@ const (
 	ArtifactBlastRadius      = "blast-radius"
 	ArtifactSentrySignals    = "sentry-signals"
 	ArtifactNewRelicSignals  = "newrelic-signals"
+	ArtifactDatadogSignals   = "datadog-signals"
 )
 
 // DefaultLocalDir is used when Backend is filesystem and LocalDir is unset.

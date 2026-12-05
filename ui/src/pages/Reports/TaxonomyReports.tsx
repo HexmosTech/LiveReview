@@ -1165,6 +1165,16 @@ const TaxonomyReports: React.FC = () => {
               </span>
               <span className="text-slate-500">&rarr;</span>
             </Link>
+            <Link
+              to="/reports/datadog-signals"
+              className="flex items-center justify-between gap-3 rounded-lg border border-slate-700 bg-slate-900/60 hover:bg-slate-900 hover:border-slate-600 transition-colors px-4 py-3"
+            >
+              <span>
+                <span className="block text-white text-sm font-medium">Datadog Signals Report</span>
+                <span className="block text-slate-400 text-xs mt-0.5">Production-outcome counts and risk-model retrain events</span>
+              </span>
+              <span className="text-slate-500">&rarr;</span>
+            </Link>
           </div>
         </div>
       )}

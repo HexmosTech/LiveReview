@@ -81,6 +81,7 @@ const ReviewDetail: React.FC = () => {
     const [commitsLoaded, setCommitsLoaded] = useState(false);
     const [sentrySignalsCount, setSentrySignalsCount] = useState<number | null>(null);
     const [newrelicSignalsCount, setNewrelicSignalsCount] = useState<number | null>(null);
+    const [datadogSignalsCount, setDatadogSignalsCount] = useState<number | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [pollingEnabled, setPollingEnabled] = useState(true);
@@ -461,6 +462,14 @@ const ReviewDetail: React.FC = () => {
             .catch(() => {
                 if (!cancelled) setNewrelicSignalsCount(0);
             });
+        apiClient
+            .get<{ matches?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/datadog-signals`)
+            .then((artifact) => {
+                if (!cancelled) setDatadogSignalsCount(artifact?.matches?.length || 0);
+            })
+            .catch(() => {
+                if (!cancelled) setDatadogSignalsCount(0);
+            });
         return () => {
             cancelled = true;
         };
@@ -686,6 +695,13 @@ const ReviewDetail: React.FC = () => {
                             label="Production signals"
                             value={`${newrelicSignalsCount} file${newrelicSignalsCount === 1 ? '' : 's'} w/ New Relic signals`}
                             className="!text-purple-400"
+                        />
+                    )}
+                    {!!datadogSignalsCount && (
+                        <HeaderStat
+                            label="Production signals"
+                            value={`${datadogSignalsCount} file${datadogSignalsCount === 1 ? '' : 's'} w/ Datadog signals`}
+                            className="!text-[#632CA6]"
                         />
                     )}
                     {commentCount !== undefined && <HeaderStat label="Comments" value={String(commentCount)} />}

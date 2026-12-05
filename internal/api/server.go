@@ -1617,6 +1617,23 @@ func (s *Server) setupRoutes() {
 		orgGroup.GET("/newrelic-signals/report", newrelicConfigHandler.GetNewRelicSignalsReport)
 	}
 
+	// Datadog production-signals integration within org context.
+	{
+		datadogConfigHandler := NewDatadogConfigHandler(s.db, s.jobQueue)
+		orgGroup.GET("/datadog-config", datadogConfigHandler.GetDatadogConfig)
+		orgGroup.PUT("/datadog-config", datadogConfigHandler.PutDatadogConfig)
+		orgGroup.POST("/datadog-config/test", datadogConfigHandler.TestDatadogConnection)
+		orgGroup.POST("/datadog-config/sync", datadogConfigHandler.SyncNow)
+		orgGroup.DELETE("/datadog-config", datadogConfigHandler.DeleteDatadogConfig)
+		orgGroup.GET("/datadog-config/service-links", datadogConfigHandler.ListAllServiceLinks)
+		orgGroup.GET("/datadog-config/service-links/:repository_id", datadogConfigHandler.ListServiceLinks)
+		orgGroup.PUT("/datadog-config/service-links/:repository_id", datadogConfigHandler.PutServiceLink)
+		orgGroup.DELETE("/datadog-config/service-links/:repository_id/:service_name/:environment", datadogConfigHandler.DeleteServiceLink)
+		orgGroup.POST("/datadog-config/service-links/:repository_id/:service_name/:environment/backfill", datadogConfigHandler.TriggerBackfill)
+		orgGroup.GET("/datadog-config/service-links/:repository_id/signals", datadogConfigHandler.ListSignals)
+		orgGroup.GET("/datadog-signals/report", datadogConfigHandler.GetDatadogSignalsReport)
+	}
+
 	// Teams bot configuration within org context (self-hosted only)
 	if !s.deploymentConfig.IsCloud {
 		teamsConfigHandler := NewTeamsConfigHandler(s.db, s.syncTeamsBotForOrg, s.removeTeamsBotForOrg)

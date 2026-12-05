@@ -97,6 +97,18 @@ func Prior() Weights {
 	w[30] = 0.40 // newrelic_deploy_regression_flag (bounded 0/1 - same weight class as sentry_regression_flag)
 	w[31] = 0.10 // newrelic_alert_violation_count, log1p'd (reference ~5 open violations)
 	w[32] = 0.05 // newrelic_performance_risk_score - sparse by default (paid "Advanced Compute" add-on), kept small since most orgs read 0
+	// Datadog production-signals features (docs/datadog-signals plan),
+	// appended strictly after w[32] - never touching the weights above.
+	// Same deliberately conservative posture as Sentry/New Relic.
+	w[33] = 0.30 // datadog_error_density, log1p'd (reference ~15 file-level errors across touched files)
+	w[34] = 0.25 // datadog_service_error_rate (already bounded 0-1)
+	w[35] = 0.20 // datadog_latency_regression, log1p'd (reference ~2000ms p95)
+	w[36] = 0.35 // datadog_apdex_deficit (already bounded 0-1)
+	w[37] = 0.15 // datadog_infra_saturation, log1p'd (reference ~90% CPU/mem or ~10 restarts)
+	w[38] = 0.40 // datadog_deploy_regression_flag (bounded 0/1 - same weight class as sentry/newrelic regression flags)
+	w[39] = 0.10 // datadog_alert_violation_count, log1p'd (reference ~5 alerts/incidents)
+	w[40] = 0.25 // datadog_slo_burn (already bounded 0-1)
+	w[41] = 0.10 // datadog_dependency_errors, log1p'd (Level-3 evidence, kept modest)
 	return w
 }
 

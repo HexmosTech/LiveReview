@@ -79,6 +79,23 @@ var FeatureSpecs = []FeatureSpec{
 	{"newrelic_deploy_regression_flag", "newrelic_signals"},
 	{"newrelic_alert_violation_count", "newrelic_signals"},
 	{"newrelic_performance_risk_score", "newrelic_signals"},
+	// Datadog production-signals features (docs/datadog-signals plan):
+	// derived from datadog_signals rows. Appended strictly after the New
+	// Relic block - old model_versions rows keep scoring correctly because
+	// Score/scoreRaw/OnlineStep stop at len(w), reading a historical,
+	// shorter weight vector as if these simply weren't there yet. The
+	// correlation level is carried on every signal row, not baked into a
+	// feature: service/dependency evidence contributes here, but only
+	// file-level rows are ever attached to a specific hunk.
+	{"datadog_error_density", "datadog_signals"},
+	{"datadog_service_error_rate", "datadog_signals"},
+	{"datadog_latency_regression", "datadog_signals"},
+	{"datadog_apdex_deficit", "datadog_signals"},
+	{"datadog_infra_saturation", "datadog_signals"},
+	{"datadog_deploy_regression_flag", "datadog_signals"},
+	{"datadog_alert_violation_count", "datadog_signals"},
+	{"datadog_slo_burn", "datadog_signals"},
+	{"datadog_dependency_errors", "datadog_signals"},
 }
 
 // OverrideCategories returns every distinct non-empty category string used by
@@ -174,7 +191,7 @@ func LoadBlastStats(ctx context.Context, db *sql.DB, orgID, reviewID int64) (Bla
 // stay raw because they're genuinely bounded (a MAX or a weighted AVERAGE of a
 // per-hunk score can't runaway the way a SUM or a COUNT can); llm_class_risk
 // stays raw because it's already a bounded ordinal (0/0.5/1).
-func ExtractFeatures(br BlastStats, doc *canonicaldoc.ReviewDoc, sentry SentryAggregate, newrelic NewRelicAggregate) []float64 {
+func ExtractFeatures(br BlastStats, doc *canonicaldoc.ReviewDoc, sentry SentryAggregate, newrelic NewRelicAggregate, datadog DatadogAggregate) []float64 {
 	f := make([]float64, FeatureCount())
 	f[0] = math.Log1p(br.Sum)
 	f[1] = br.Max
@@ -219,6 +236,17 @@ func ExtractFeatures(br BlastStats, doc *canonicaldoc.ReviewDoc, sentry SentryAg
 	}
 	f[30] = newrelic.AlertViolationCount
 	f[31] = newrelic.PerformanceRiskScore
+	f[32] = datadog.ErrorDensity
+	f[33] = datadog.ServiceErrorRate
+	f[34] = datadog.LatencyRegression
+	f[35] = datadog.ApdexDeficit
+	f[36] = datadog.InfraSaturation
+	if datadog.DeployRegressionFlag {
+		f[37] = 1
+	}
+	f[38] = datadog.AlertViolationCount
+	f[39] = datadog.SLOBurn
+	f[40] = datadog.DependencyErrors
 	return f
 }
 

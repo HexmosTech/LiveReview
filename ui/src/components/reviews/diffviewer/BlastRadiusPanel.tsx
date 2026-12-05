@@ -362,6 +362,7 @@ const linkLabelFor = (url: string): string => {
     const host = new URL(url).hostname;
     if (host.endsWith('sentry.io')) return 'View in Sentry';
     if (host.endsWith('newrelic.com')) return 'View in New Relic';
+    if (host.endsWith('datadoghq.com') || host.endsWith('datadoghq.eu')) return 'View in Datadog';
     return 'Open link';
   } catch {
     return 'Open link';

@@ -15,6 +15,7 @@ import {
   SiOpenrouter,
   SiSentry,
   SiNewrelic,
+  SiDatadog,
 } from 'react-icons/si';
 import { FaSlack, FaAws } from 'react-icons/fa6';
 import { TbUserPlus, TbUsersPlus } from 'react-icons/tb';
@@ -791,6 +792,7 @@ export const Icons = {
   Slack: ({ className = 'w-5 h-5 text-[#4A154B]' }: { className?: string } = {}) => <FaSlack className={className} />,
   Sentry: ({ className = 'w-5 h-5 text-[#362D59]' }: { className?: string } = {}) => <SiSentry className={className} />,
   NewRelic: ({ className = 'w-5 h-5 text-[#1CE783]' }: { className?: string } = {}) => <SiNewrelic className={className} />,
+  Datadog: ({ className = 'w-5 h-5 text-[#632CA6]' }: { className?: string } = {}) => <SiDatadog className={className} />,
   Aws: () => <FaAws className="w-5 h-5 text-[#FF9900]" />,
   // Not on Simple Icons / Font Awesome (removed or never added for these brands) — kept hand-drawn.
   AzureDevOps: () => (

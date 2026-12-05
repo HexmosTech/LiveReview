@@ -217,6 +217,7 @@ export const buildMegaMenuSections = (): MegaMenuSection[] => [
             link('Audit Log', React.createElement(Icons.List), '/reports/audit', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
             link('Sentry Signals', React.createElement(Icons.Sentry), '/reports/sentry-signals', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
             link('New Relic Signals', React.createElement(Icons.NewRelic), '/reports/newrelic-signals', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
+            link('Datadog Signals', React.createElement(Icons.Datadog), '/reports/datadog-signals', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
         ],
     },
     {
@@ -251,6 +252,7 @@ export const buildMegaMenuSections = (): MegaMenuSection[] => [
                 link('Discord', React.createElement(Icons.Discord), '/settings?section=discord#integrations', (ctx) => ctx.isSuperAdmin || ctx.hasOrg, true),
                 link('Sentry', React.createElement(Icons.Sentry), '/settings?section=sentry#integrations', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
                 link('New Relic', React.createElement(Icons.NewRelic), '/settings?section=newrelic#integrations', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
+                link('Datadog', React.createElement(Icons.Datadog), '/settings?section=datadog#integrations', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
                 link('SMTP', React.createElement(Icons.Email), '/settings#smtp', (ctx) => (ctx.isSuperAdmin || ctx.orgRole === 'owner') && !isCloudMode()),
             ], React.createElement(Icons.Grid)),
             group('Manage Billing', [

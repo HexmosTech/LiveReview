@@ -2461,6 +2461,8 @@ func NewJobQueue(databaseURL string, db *sql.DB) (*JobQueue, error) {
 	river.AddWorker(workers, &SentryBackfillWorker{db: db})
 	river.AddWorker(workers, &NewRelicSyncDispatchWorker{db: db})
 	river.AddWorker(workers, &NewRelicBackfillWorker{db: db})
+	river.AddWorker(workers, &DatadogSyncDispatchWorker{db: db})
+	river.AddWorker(workers, &DatadogBackfillWorker{db: db})
 	ssoJWTSecret := os.Getenv("JWT_SECRET")
 	if ssoJWTSecret == "" {
 		log.Printf("WARNING: JWT_SECRET not set - SSO reconciliation sweep will be a no-op for every org")
@@ -2610,6 +2612,19 @@ func NewJobQueue(databaseURL string, db *sql.DB) (*JobQueue, error) {
 					}
 				},
 				&river.PeriodicJobOpts{ID: "newrelic_sync_dispatch", RunOnStart: false},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(5*time.Minute),
+				func() (river.JobArgs, *river.InsertOpts) {
+					return DatadogSyncDispatchJobArgs{}, &river.InsertOpts{
+						Queue:       "repo_sync",
+						MaxAttempts: 3,
+						UniqueOpts: river.UniqueOpts{
+							ByPeriod: 4 * time.Minute,
+						},
+					}
+				},
+				&river.PeriodicJobOpts{ID: "datadog_sync_dispatch", RunOnStart: false},
 			),
 			river.NewPeriodicJob(
 				river.PeriodicInterval(15*time.Minute),

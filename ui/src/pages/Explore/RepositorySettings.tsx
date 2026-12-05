@@ -7,6 +7,7 @@ import RepoAutoApproveSection from '../../components/Explore/RepoAutoApproveSect
 import RelatedReposSection from '../../components/Explore/RelatedReposSection';
 import RepoSentrySection from '../../components/Explore/RepoSentrySection';
 import RepoNewRelicSection from '../../components/Explore/RepoNewRelicSection';
+import RepoDatadogSection from '../../components/Explore/RepoDatadogSection';
 import { getRepository } from '../../api/repositories';
 import { Repository } from '../../types/explore';
 
@@ -16,6 +17,7 @@ const SECTIONS = [
   { id: 'auto-approve', name: 'Auto Approve', icon: <Icons.Success /> },
   { id: 'sentry-project', name: 'Sentry', icon: <LuActivity className="w-4 h-4" /> },
   { id: 'newrelic-entities', name: 'New Relic', icon: <LuActivity className="w-4 h-4" /> },
+  { id: 'datadog-services', name: 'Datadog', icon: <LuActivity className="w-4 h-4" /> },
   { id: 'related-repos', name: 'Related Repos', icon: <LuLink className="w-4 h-4" /> },
 ];
 
@@ -80,6 +82,7 @@ const RepositorySettings: React.FC = () => {
             {active === 'auto-approve' && <RepoAutoApproveSection repositoryId={repo.id} />}
             {active === 'sentry-project' && <RepoSentrySection repo={repo} />}
             {active === 'newrelic-entities' && <RepoNewRelicSection repo={repo} />}
+            {active === 'datadog-services' && <RepoDatadogSection repo={repo} />}
             {active === 'related-repos' && <RelatedReposSection repo={repo} />}
           </Card>
         </div>

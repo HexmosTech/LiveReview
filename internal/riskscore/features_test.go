@@ -23,14 +23,14 @@ func TestExtractFeaturesZeroSentryAggregateIsAllZero(t *testing.T) {
 		Files:       []string{"a.go", "b.go"},
 	}
 
-	withoutSentry := ExtractFeatures(br, nil, SentryAggregate{}, NewRelicAggregate{})
-	withSentryZero := ExtractFeatures(br, nil, SentryAggregate{}, NewRelicAggregate{})
+	withoutSentry := ExtractFeatures(br, nil, SentryAggregate{}, NewRelicAggregate{}, DatadogAggregate{})
+	withSentryZero := ExtractFeatures(br, nil, SentryAggregate{}, NewRelicAggregate{}, DatadogAggregate{})
 
 	if len(withoutSentry) != FeatureCount() {
 		t.Fatalf("expected feature vector of length %d, got %d", FeatureCount(), len(withoutSentry))
 	}
-	if FeatureCount() != 32 {
-		t.Fatalf("expected 32 features (19 pre-Sentry + 5 Sentry-signals + 8 New-Relic-signals), got %d - update this test's index assumptions if FeatureSpecs legitimately grew", FeatureCount())
+	if FeatureCount() != 41 {
+		t.Fatalf("expected 41 features (19 pre-Sentry + 5 Sentry-signals + 8 New-Relic-signals + 9 Datadog-signals), got %d - update this test's index assumptions if FeatureSpecs legitimately grew", FeatureCount())
 	}
 
 	for i := 0; i < 19; i++ {
@@ -58,7 +58,7 @@ func TestExtractFeaturesNonZeroSentryAggregate(t *testing.T) {
 		SeerFixability:     0.8,
 		AvgBreadcrumbDepth: 6,
 	}
-	f := ExtractFeatures(BlastStats{}, nil, agg, NewRelicAggregate{})
+	f := ExtractFeatures(BlastStats{}, nil, agg, NewRelicAggregate{}, DatadogAggregate{})
 
 	if f[19] <= 0 {
 		t.Errorf("expected sentry_error_density > 0, got %v", f[19])
@@ -92,7 +92,7 @@ func TestExtractFeaturesNonZeroNewRelicAggregate(t *testing.T) {
 		AlertViolationCount:  1.2,
 		PerformanceRiskScore: 0.9,
 	}
-	f := ExtractFeatures(BlastStats{}, nil, SentryAggregate{}, agg)
+	f := ExtractFeatures(BlastStats{}, nil, SentryAggregate{}, agg, DatadogAggregate{})
 
 	if f[24] != agg.ErrorDensity {
 		t.Errorf("expected newrelic_error_density == %v, got %v", agg.ErrorDensity, f[24])
