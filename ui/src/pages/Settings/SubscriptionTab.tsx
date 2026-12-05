@@ -118,6 +118,7 @@ const cleanupRazorpayOverlay = () => {
 type BillingPlan = {
   plan_code: string;
   monthly_loc_limit: number;
+  monthly_tool_credits_limit?: number;
   monthly_price_usd: number;
   trial_days: number;
   prices?: Partial<Record<PurchaseCurrency, BillingPlanPrice>>;
@@ -145,6 +146,8 @@ type BillingStatusResponse = {
     billing_period_start: string;
     billing_period_end: string;
     loc_used_month: number;
+    tool_credits_used_month?: number;
+    tool_credits_limit_month?: number;
     trial_active?: boolean;
     trial_started_at?: string | null;
     trial_ends_at?: string | null;
@@ -1366,6 +1369,7 @@ const OverviewTab: React.FC<{ navigate: any; mode?: 'full' | 'breakdown' | 'cont
 
   const selectedFreeCheckoutPlan = billingStatus?.available_plans?.find((p) => p.plan_code === selectedUpgradePlan) || null;
   const selectedFreeCheckoutLoc = selectedFreeCheckoutPlan?.monthly_loc_limit || 0;
+  const selectedFreeCheckoutToolCredits = selectedFreeCheckoutPlan?.monthly_tool_credits_limit || 0;
   const selectedFreeCheckoutRecurringAmount = formatResolvedPlanRecurringAmount(selectedFreeCheckoutPlan, purchaseCurrency);
   const selectedFreeCheckoutPriceError = getResolvedPlanError(selectedFreeCheckoutPlan, purchaseCurrency);
   const activeRazorpayMode = String(billingStatus?.billing?.razorpay_mode || '').trim().toLowerCase();
@@ -1398,6 +1402,11 @@ const OverviewTab: React.FC<{ navigate: any; mode?: 'full' | 'breakdown' | 'cont
   const currentLocUsed = billingStatus?.billing?.loc_used_month || 0;
   const currentLocRemaining = Math.max(0, currentLocLimit - currentLocUsed);
   const currentLocUsagePercent = currentLocLimit > 0 ? Math.min(100, Math.round((currentLocUsed / currentLocLimit) * 100)) : 0;
+  const currentToolCreditsLimit = Number(
+    billingStatus?.billing?.tool_credits_limit_month ?? currentPlan?.monthly_tool_credits_limit ?? 0
+  );
+  const currentToolCreditsUsed = Number(billingStatus?.billing?.tool_credits_used_month ?? 0);
+  const showCurrentToolsBudget = isCloudMode() && !isFree && currentToolCreditsLimit > 0;
   const trialActive = Boolean(billingStatus?.billing?.trial_active);
   const trialStartsAt = billingStatus?.billing?.trial_started_at || null;
   const trialEndsAt = billingStatus?.billing?.trial_ends_at || quotaStatus?.envelope?.trial_ends_at || null;
@@ -1810,7 +1819,7 @@ const OverviewTab: React.FC<{ navigate: any; mode?: 'full' | 'breakdown' | 'cont
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-sm mb-4">
+          <div className={`grid grid-cols-1 ${showCurrentToolsBudget ? 'md:grid-cols-5' : 'md:grid-cols-4'} gap-3 text-sm mb-4`}>
             <div className="bg-slate-900/70 border border-slate-700 rounded p-3">
               <p className="text-slate-400">Plan Capacity</p>
               <p className="text-white font-semibold">{currentLocLimit.toLocaleString()} LOC/month</p>
@@ -1827,6 +1836,15 @@ const OverviewTab: React.FC<{ navigate: any; mode?: 'full' | 'breakdown' | 'cont
               <p className="text-slate-400">Remaining</p>
               <p className="text-white font-semibold">{currentLocRemaining.toLocaleString()} LOC</p>
             </div>
+            {showCurrentToolsBudget && (
+              <div className="bg-slate-900/70 border border-slate-700 rounded p-3">
+                <p className="text-slate-400">SAST Tools Credits</p>
+                <p className="text-white font-semibold tabular-nums">
+                  {currentToolCreditsUsed.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                  <span className="text-xs text-slate-400 font-normal"> / {currentToolCreditsLimit.toLocaleString()} credits</span>
+                </p>
+              </div>
+            )}
           </div>
 
           <div className="space-y-2 mb-4">
@@ -1908,7 +1926,7 @@ const OverviewTab: React.FC<{ navigate: any; mode?: 'full' | 'breakdown' | 'cont
             </div>
             {!isFree && isCloudMode() && (
               <div className="bg-slate-900/70 border border-slate-700 rounded p-3">
-                <p className="text-slate-400">Tool Credits</p>
+                <p className="text-slate-400">SAST Tools Credits</p>
                 <p className="text-white font-semibold">
                   {(usageSummary.tool_credits_used_month ?? 0).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
                   {usageSummary.tool_credits_limit_month ? (
@@ -2195,6 +2213,9 @@ const OverviewTab: React.FC<{ navigate: any; mode?: 'full' | 'breakdown' | 'cont
                             ) : null}
                           </div>
                           <p className="mt-2 text-sm text-slate-300">{plan.monthly_loc_limit.toLocaleString()} LOC / month</p>
+                          {isCloudMode() && Number(plan.monthly_tool_credits_limit || 0) > 0 && (
+                            <p className="text-sm text-slate-300 tabular-nums">{Number(plan.monthly_tool_credits_limit).toLocaleString()} SAST tools credits / month</p>
+                          )}
                           <p className="text-sm text-slate-300">{plan.monthly_price_usd <= 0 ? 'Free' : (resolvedPlanAmount || 'Provider price unavailable')}</p>
                           {resolvedPlanError && (
                             <p className="mt-2 text-xs text-amber-300">{resolvedPlanError}</p>
@@ -2218,6 +2239,9 @@ const OverviewTab: React.FC<{ navigate: any; mode?: 'full' | 'breakdown' | 'cont
                         <div className="relative z-10">
                           <p className="text-sm font-semibold text-white">{getPlanDisplayName(plan.plan_code)}</p>
                           <p className="mt-2 text-sm text-slate-300">{plan.monthly_loc_limit.toLocaleString()} LOC / month</p>
+                          {isCloudMode() && Number(plan.monthly_tool_credits_limit || 0) > 0 && (
+                            <p className="text-sm text-slate-300 tabular-nums">{Number(plan.monthly_tool_credits_limit).toLocaleString()} SAST tools credits / month</p>
+                          )}
                           <p className="text-sm text-slate-300">{resolvedPlanAmount || 'Provider price unavailable'}</p>
                           {resolvedPlanError && (
                             <p className="mt-2 text-xs text-amber-300">{resolvedPlanError}</p>
@@ -2379,6 +2403,9 @@ const OverviewTab: React.FC<{ navigate: any; mode?: 'full' | 'breakdown' | 'cont
                               <p className="text-sm font-semibold text-white">{getPlanDisplayName(plan.plan_code)}</p>
                             </div>
                             <p className="text-sm text-slate-300">{plan.monthly_loc_limit.toLocaleString()} LOC / month</p>
+                            {isCloudMode() && Number(plan.monthly_tool_credits_limit || 0) > 0 && (
+                              <p className="text-sm text-slate-300 tabular-nums">{Number(plan.monthly_tool_credits_limit).toLocaleString()} SAST tools credits / month</p>
+                            )}
                               <p className="text-sm text-slate-300">{formatResolvedPlanRecurringAmount(plan, effectivePlanDisplayCurrency) || 'Provider price unavailable'}</p>
                               {getResolvedPlanError(plan, effectivePlanDisplayCurrency) && (
                                 <p className="mt-2 text-xs text-amber-300">{getResolvedPlanError(plan, effectivePlanDisplayCurrency)}</p>
@@ -2498,6 +2525,11 @@ const OverviewTab: React.FC<{ navigate: any; mode?: 'full' | 'breakdown' | 'cont
                 <p>
                   Included LOC: <span className="text-white font-semibold">{selectedFreeCheckoutLoc.toLocaleString()} LOC/month</span>
                 </p>
+                {isCloudMode() && selectedFreeCheckoutToolCredits > 0 && (
+                  <p>
+                    Included SAST Tools Credits: <span className="text-white font-semibold tabular-nums">{selectedFreeCheckoutToolCredits.toLocaleString()} credits/month</span>
+                  </p>
+                )}
                 {selectedFreeCheckoutTrialDays > 0 && (
                   <p>
                     Trial policy: <span className="text-white font-semibold">{trialEligibleForFirstPaidPurchase ? `${selectedFreeCheckoutTrialDays} days before recurring billing` : 'Not available for this email'}</span>

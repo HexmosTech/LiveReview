@@ -274,10 +274,11 @@ func getSortedLOCPlansWithResolvedPricing(mode string, supportedCurrencies []str
 	items := make([]map[string]interface{}, 0, len(license.PlanDefinitions))
 	for code, limits := range license.PlanDefinitions {
 		item := map[string]interface{}{
-			"plan_code":         code.String(),
-			"monthly_loc_limit": limits.MonthlyLOCLimit,
-			"monthly_price_usd": limits.MonthlyPriceUSD,
-			"trial_days":        limits.TrialDays,
+			"plan_code":                  code.String(),
+			"monthly_loc_limit":          limits.MonthlyLOCLimit,
+			"monthly_tool_credits_limit": code.GetToolCreditsLimit(),
+			"monthly_price_usd":          limits.MonthlyPriceUSD,
+			"trial_days":                 limits.TrialDays,
 		}
 		if limits.MonthlyPriceUSD > 0 {
 			prices := make(map[string]interface{}, len(basePrices))
@@ -1515,6 +1516,7 @@ func (h *BillingActionsHandler) GetBillingStatus(c echo.Context) error {
 	if currentPlanCurrency != "" {
 		defaultPurchaseCurrency = currentPlanCurrency
 	}
+	toolCreditsUsed, toolCreditsLimit := queryOrgToolCreditsUsage(c.Request().Context(), h.db, orgID, state.CurrentPlanCode)
 	payload := map[string]interface{}{
 		"billing": map[string]interface{}{
 			"current_plan_code":             state.CurrentPlanCode,
@@ -1526,6 +1528,8 @@ func (h *BillingActionsHandler) GetBillingStatus(c echo.Context) error {
 			"billing_period_start":          state.BillingPeriodStart.Format(time.RFC3339),
 			"billing_period_end":            state.BillingPeriodEnd.Format(time.RFC3339),
 			"loc_used_month":                state.LOCUsedMonth,
+			"tool_credits_used_month":       toolCreditsUsed,
+			"tool_credits_limit_month":      toolCreditsLimit,
 			"trial_active":                  trialActive,
 			"trial_started_at":              nullTime(state.TrialStartedAt),
 			"trial_ends_at":                 nullTime(state.TrialEndsAt),
@@ -1952,6 +1956,33 @@ func applyDueScheduledPlanChangeWithRazorpay(ctx context.Context, db *sql.DB, st
 	return nil
 }
 
+// queryOrgToolCreditsUsage returns the current billing period's used and limit tool credits for orgID.
+func queryOrgToolCreditsUsage(ctx context.Context, db *sql.DB, orgID int64, fallbackPlanCode string) (float64, float64) {
+	var toolCreditsUsed float64
+	var storedLimit sql.NullFloat64
+	var planCode string
+	if db != nil {
+		err := db.QueryRowContext(ctx, `
+			SELECT COALESCE(current_plan_code, ''), COALESCE(tool_credits_used_month, 0), tool_credits_limit_month
+			FROM public.org_billing_state
+			WHERE org_id = $1
+		`, orgID).Scan(&planCode, &toolCreditsUsed, &storedLimit)
+		if err != nil && err != sql.ErrNoRows {
+			log.Printf("[WARN] Failed to query tool credits for org %d: %v", orgID, err)
+		}
+	}
+	if planCode == "" {
+		planCode = fallbackPlanCode
+	}
+	toolCreditsLimit := 0.0
+	if storedLimit.Valid {
+		toolCreditsLimit = storedLimit.Float64
+	} else if planCode != "" {
+		toolCreditsLimit = license.PlanType(planCode).GetToolCreditsLimit()
+	}
+	return toolCreditsUsed, toolCreditsLimit
+}
+
 func (h *BillingActionsHandler) GetUsageSummary(c echo.Context) error {
 	orgID, ok := auth.GetOrgIDFromContext(c)
 	if !ok || orgID <= 0 {
@@ -1969,25 +2000,7 @@ func (h *BillingActionsHandler) GetUsageSummary(c echo.Context) error {
 		return JSONErrorWithEnvelope(c, http.StatusInternalServerError, fmt.Sprintf("failed to load usage summary: %v", err))
 	}
 
-	var toolCreditsUsed float64
-	var storedLimit sql.NullFloat64
-	var planCode string
-	if h.db != nil {
-		err := h.db.QueryRowContext(c.Request().Context(), `
-			SELECT COALESCE(current_plan_code, ''), COALESCE(tool_credits_used_month, 0), tool_credits_limit_month
-			FROM public.org_billing_state
-			WHERE org_id = $1
-		`, orgID).Scan(&planCode, &toolCreditsUsed, &storedLimit)
-		if err != nil && err != sql.ErrNoRows {
-			log.Printf("[WARN] Failed to query tool credits for org %d: %v", orgID, err)
-		}
-	}
-	toolCreditsLimit := 0.0
-	if storedLimit.Valid {
-		toolCreditsLimit = storedLimit.Float64
-	} else if planCode != "" {
-		toolCreditsLimit = license.PlanType(planCode).GetToolCreditsLimit()
-	}
+	toolCreditsUsed, toolCreditsLimit := queryOrgToolCreditsUsage(c.Request().Context(), h.db, orgID, "")
 
 	payload := map[string]interface{}{
 		"period_start":              summary.PeriodStart.Format(time.RFC3339),
