@@ -251,19 +251,17 @@ const RepoToolsSection: React.FC<{ repo: Repository }> = ({ repo }) => {
               setViewMode('simple');
               setTomlValid(true);
             }}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
               viewMode === 'simple'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-slate-400 hover:text-white'
             }`}
           >
             <span>Simple</span>
-            <span className="relative group/simpleinfo inline-flex items-center" onClick={(e) => e.stopPropagation()}>
+            <span className="relative group/simpleinfo inline-flex items-center">
               <span
-                tabIndex={0}
                 role="img"
                 aria-label="Configure each tool individually using toggles"
-                title="Configure each tool individually using toggles"
                 className={`inline-flex h-4 w-4 items-center justify-center rounded-full border text-[10px] font-semibold ${
                   viewMode === 'simple'
                     ? 'border-white/40 text-white/90 bg-white/10'
@@ -272,7 +270,7 @@ const RepoToolsSection: React.FC<{ repo: Repository }> = ({ repo }) => {
               >
                 i
               </span>
-              <span className="pointer-events-none hidden group-hover/simpleinfo:block group-focus-within/simpleinfo:block absolute left-1/2 -translate-x-1/2 bottom-full mb-2 w-56 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-normal text-slate-200 shadow-xl z-30">
+              <span className="pointer-events-none hidden group-hover/simpleinfo:block group-focus-visible:block absolute left-1/2 -translate-x-1/2 bottom-full mb-3.5 w-56 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-normal text-slate-200 shadow-xl z-30">
                 Configure each tool individually with toggle switches.
               </span>
             </span>
@@ -281,19 +279,17 @@ const RepoToolsSection: React.FC<{ repo: Repository }> = ({ repo }) => {
           <button
             type="button"
             onClick={() => setViewMode('advanced')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
               viewMode === 'advanced'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-slate-400 hover:text-white'
             }`}
           >
             <span>Advanced</span>
-            <span className="relative group/advinfo inline-flex items-center" onClick={(e) => e.stopPropagation()}>
+            <span className="relative group/advinfo inline-flex items-center">
               <span
-                tabIndex={0}
                 role="img"
                 aria-label="Configure tools using rules editor with include/exclude path globs"
-                title="Configure tools using rules editor with include/exclude path globs"
                 className={`inline-flex h-4 w-4 items-center justify-center rounded-full border text-[10px] font-semibold ${
                   viewMode === 'advanced'
                     ? 'border-white/40 text-white/90 bg-white/10'
@@ -302,7 +298,7 @@ const RepoToolsSection: React.FC<{ repo: Repository }> = ({ repo }) => {
               >
                 i
               </span>
-              <span className="pointer-events-none hidden group-hover/advinfo:block group-focus-within/advinfo:block absolute left-1/2 -translate-x-1/2 bottom-full mb-2 w-64 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-normal text-slate-200 shadow-xl z-30">
+              <span className="pointer-events-none hidden group-hover/advinfo:block group-focus-visible:block absolute left-1/2 -translate-x-1/2 bottom-full mb-3.5 w-64 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-normal text-slate-200 shadow-xl z-30">
                 Write tools.toml rules with include/exclude globs, category search popup, and live preview table.
               </span>
             </span>

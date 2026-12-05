@@ -391,6 +391,7 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
   onToggleCategory, onToggleSubcategory, onToggleTool, onReset, onCopyVisibleIssues, copyStatus,
 }) => {
   const [isPinnedOpen, setIsPinnedOpen] = useState(false);
+  const [suppressHover, setSuppressHover] = useState(false);
   if (facets.total === 0) return null;
   const hasActiveFilters = hasActiveIssueFilters(filters);
   const filterLabel = facets.visible === facets.total ? `${facets.total} issues visible` : `${facets.visible} of ${facets.total} visible`;
@@ -402,9 +403,11 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
     // 0.5s after the pointer leaves rather than instantly.
     <div
       data-issue-filter-bar
+      onMouseLeave={() => setSuppressHover(false)}
       className={classNames(
         'issue-filter-bar sticky top-16 z-40 flex flex-col gap-2 rounded-md border border-slate-700 bg-slate-800/95 px-3 py-2 shadow-lg backdrop-blur',
-        isPinnedOpen && 'expanded'
+        isPinnedOpen && 'expanded',
+        suppressHover && 'suppress-hover'
       )}
     >
       <style>{`
@@ -424,8 +427,8 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
           padding-top: 0;
         }
 
-        .issue-filter-bar:hover .issue-filter-details,
-        .issue-filter-bar:focus-within .issue-filter-details,
+        .issue-filter-bar:not(.suppress-hover):hover .issue-filter-details,
+        .issue-filter-bar:not(.suppress-hover):focus-within .issue-filter-details,
         .issue-filter-bar.expanded .issue-filter-details {
           max-height: min(720px, calc(100vh - 170px));
           opacity: 1;
@@ -440,12 +443,13 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
           transition-delay: 0.3s;
         }
 
-        .issue-filter-bar.expanded .issue-filter-details {
+        .issue-filter-bar.expanded .issue-filter-details,
+        .issue-filter-bar.suppress-hover .issue-filter-details {
           transition-delay: 0s;
         }
 
-        .issue-filter-bar:hover,
-        .issue-filter-bar:focus-within,
+        .issue-filter-bar:not(.suppress-hover):hover,
+        .issue-filter-bar:not(.suppress-hover):focus-within,
         .issue-filter-bar.expanded {
           box-shadow: 0 14px 28px rgba(0, 0, 0, 0.28);
           outline: 1px solid rgba(148, 163, 184, 0.18);
@@ -459,7 +463,14 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <button
             type="button"
-            onClick={() => setIsPinnedOpen((v) => !v)}
+            onClick={(e) => {
+              const nextOpen = !isPinnedOpen;
+              setIsPinnedOpen(nextOpen);
+              setSuppressHover(!nextOpen);
+              if (!nextOpen) {
+                e.currentTarget.blur();
+              }
+            }}
             aria-expanded={isPinnedOpen}
             title={isPinnedOpen ? 'Hide filter options' : 'Open filter options'}
             className={classNames(

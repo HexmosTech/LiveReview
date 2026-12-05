@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import IssueFilterBar from './IssueFilterBar';
 import {
@@ -120,5 +120,47 @@ describe('IssueFilterBar chip styling', () => {
     const aiButton = screen.getByRole('button', { name: /AI Review/i });
     expect(aiButton).toHaveAttribute('aria-pressed', 'true');
     expect(aiButton).toHaveClass('focus:outline-none', 'bg-blue-500/[0.16]', 'text-blue-200');
+  });
+
+  it('toggles expanded state and suppresses hover lock when Hide Filters is clicked', () => {
+    const filters = createDefaultIssueFilters();
+    const facets = buildFilterFacets(mockFiles, filters);
+
+    const { container } = render(
+      <IssueFilterBar
+        reviewId={12557}
+        filters={filters}
+        facets={facets}
+        onToggleSeverity={jest.fn()}
+        onToggleConfidence={jest.fn()}
+        onToggleType={jest.fn()}
+        onToggleCategory={jest.fn()}
+        onToggleSubcategory={jest.fn()}
+        onToggleTool={jest.fn()}
+        onReset={jest.fn()}
+        onCopyVisibleIssues={jest.fn()}
+        copyStatus="idle"
+      />
+    );
+
+    const filterBar = container.querySelector('[data-issue-filter-bar]') as HTMLElement;
+    const toggleBtn = screen.getByRole('button', { name: /Open Filters/i });
+
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(filterBar).not.toHaveClass('expanded');
+    expect(filterBar).not.toHaveClass('suppress-hover');
+
+    fireEvent.click(toggleBtn);
+    expect(screen.getByRole('button', { name: /Hide Filters/i })).toHaveAttribute('aria-expanded', 'true');
+    expect(filterBar).toHaveClass('expanded');
+    expect(filterBar).not.toHaveClass('suppress-hover');
+
+    fireEvent.click(screen.getByRole('button', { name: /Hide Filters/i }));
+    expect(screen.getByRole('button', { name: /Open Filters/i })).toHaveAttribute('aria-expanded', 'false');
+    expect(filterBar).not.toHaveClass('expanded');
+    expect(filterBar).toHaveClass('suppress-hover');
+
+    fireEvent.mouseLeave(filterBar);
+    expect(filterBar).not.toHaveClass('suppress-hover');
   });
 });
