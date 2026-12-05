@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { SiSentry, SiNewrelic } from 'react-icons/si';
+import { SiSentry, SiNewrelic, SiDatadog } from 'react-icons/si';
 import { LuSearch, LuExternalLink } from 'react-icons/lu';
 import {
     ColumnDef,
@@ -51,6 +51,7 @@ import {
 import { getRepositories } from '../../api/repositories';
 import { Repository } from '../../types/explore';
 import { bestMatch } from '../../utils/fuzzyMatch';
+import DatadogIntegration from '../../components/DatadogIntegration';
 
 interface SlackConfig {
     configured: boolean;
@@ -88,6 +89,7 @@ const INTEGRATION_TABS = [
     { id: 'discord', label: 'Discord', icon: <Icons.Discord className="w-4 h-4" /> },
     { id: 'sentry', label: 'Sentry', icon: <Icons.Sentry className="w-4 h-4" /> },
     { id: 'newrelic', label: 'New Relic', icon: <Icons.NewRelic className="w-4 h-4" /> },
+    { id: 'datadog', label: 'Datadog', icon: <Icons.Datadog className="w-4 h-4" /> },
 ];
 
 const IntegrationsTab: React.FC = () => {
@@ -132,6 +134,7 @@ const IntegrationsTab: React.FC = () => {
             {activeTab === 'discord' && (isCloudMode() ? chatEnterpriseNotice('Discord') : <DiscordIntegration currentOrg={currentOrg} />)}
             {activeTab === 'sentry' && <SentryIntegration currentOrg={currentOrg} />}
             {activeTab === 'newrelic' && <NewRelicIntegration currentOrg={currentOrg} />}
+            {activeTab === 'datadog' && <DatadogIntegration />}
         </div>
     );
 };

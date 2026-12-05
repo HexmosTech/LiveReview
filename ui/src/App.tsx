@@ -48,6 +48,7 @@ const AutoApproveReport = React.lazy(() => import('./pages/Reports/AutoApproveRe
 const AuditLog = React.lazy(() => import('./pages/Reports/AuditLog'));
 const SentrySignalsReport = React.lazy(() => import('./pages/Reports/SentrySignalsReport'));
 const NewRelicSignalsReport = React.lazy(() => import('./pages/Reports/NewRelicSignalsReport'));
+const DatadogSignalsReport = React.lazy(() => import('./pages/Reports/DatadogSignalsReport'));
 const ChatbotRoutes = React.lazy(() => import('./pages/Chatbot/ChatbotRoutes'));
 const ChatDebugRoutes = React.lazy(() => import('./pages/Chatbot/ChatDebugRoutes'));
 const CiRulesetsRoutes = React.lazy(() => import('./pages/CiRulesets/CiRulesetsRoutes'));
@@ -361,6 +362,7 @@ const AppContent: React.FC = () => {
                             <Route path="/reports/audit" element={<AuditLog />} />
                             <Route path="/reports/sentry-signals" element={<SentrySignalsReport />} />
                             <Route path="/reports/newrelic-signals" element={<NewRelicSignalsReport />} />
+                            <Route path="/reports/datadog-signals" element={<DatadogSignalsReport />} />
                             <Route path="/reports/*" element={<TaxonomyReports />} />
                             <Route path="/ci-rulesets/*" element={<CiRulesetsRoutes />} />
                             <Route path="/chat/*" element={<ChatbotRoutes />} />

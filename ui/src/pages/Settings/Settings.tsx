@@ -272,7 +272,14 @@ const Settings = () => {
     const location = useLocation();
     const navigate = useNavigate();
     const { domain } = useAppSelector((state) => state.Settings);
-    const { isSuperAdmin, canManageCurrentOrg, currentOrg, isFreePlan } = useOrgContext();
+    const { isSuperAdmin, canManageCurrentOrg, currentOrg, isFreePlan, userOrganizations } = useOrgContext();
+    // The tab list below depends on currentOrg (org-scoped tabs like Integrations are only
+    // added once it is known). On a hard refresh the org context loads asynchronously, so for
+    // the first render(s) a perfectly valid deep link - e.g. /settings?section=datadog#integrations
+    // - looks like a link to a removed tab and the redirect effects below bounce it to the
+    // first tab (#account), losing ?section=datadog. Don't judge a tab as invalid until the
+    // org context has actually resolved.
+    const orgContextReady = isSuperAdmin || !!currentOrg || (userOrganizations?.length ?? 0) > 0;
     const canAccessPrompts = isSuperAdmin || (currentOrg && ['owner', 'member'].includes(currentOrg.role));
     // Instance-wide config (production URL, blob storage): self-hosted owners may manage it,
     // but in cloud it's shared across every tenant, so it stays super-admin-only there
@@ -351,6 +358,8 @@ const Settings = () => {
                 { id: 'teams', label: 'Microsoft Teams' },
                 { id: 'discord', label: 'Discord' },
                 { id: 'sentry', label: 'Sentry' },
+                { id: 'newrelic', label: 'New Relic' },
+                { id: 'datadog', label: 'Datadog' },
             ],
         }] : []),
         // MCP integration tab visible to all org members
@@ -533,8 +542,11 @@ const Settings = () => {
         window.scrollTo({ top: 0, behavior: 'smooth' });
     }, [activeTab, location.search]);
 
-    // Ensure a valid default tab if hash missing or removed (but not for subscription sub-routes)
+    // Ensure a valid default tab if hash missing or removed (but not for subscription sub-routes).
+    // Wait for the org context: on a refresh the tab list is still incomplete, and reacting to
+    // that would rewrite a good deep link before the org-scoped tabs exist.
     useEffect(() => {
+        if (!orgContextReady) return;
         if (location.hash === '#compaction') {
             navigate('#storage', { replace: true });
             return;
@@ -542,14 +554,15 @@ const Settings = () => {
         if (!isSubscriptionRoute && !location.hash && firstTab) {
             navigate(`#${firstTab}`, { replace: true });
         }
-    }, [location.hash, firstTab, navigate, isSubscriptionRoute]);
+    }, [orgContextReady, location.hash, firstTab, navigate, isSubscriptionRoute]);
 
     // Redirect if current hash points to a hidden/removed tab (but not for subscription sub-routes)
     useEffect(() => {
+        if (!orgContextReady) return;
         if (!isSubscriptionRoute && activeTab && !tabIds.includes(activeTab) && firstTab) {
             navigate(`#${firstTab}`, { replace: true });
         }
-    }, [activeTab, tabIds.join(':'), firstTab, navigate, isSubscriptionRoute]);
+    }, [orgContextReady, activeTab, tabIds.join(':'), firstTab, navigate, isSubscriptionRoute]);
 
     // Redirect away from prompts tab if user loses permission or navigates manually
     useEffect(() => {

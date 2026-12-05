@@ -12,6 +12,7 @@ import (
 	"github.com/livereview/internal/blastradius"
 	"github.com/livereview/internal/blobstore"
 	"github.com/livereview/internal/canonicaldoc"
+	"github.com/livereview/internal/datadogclient"
 	"github.com/livereview/internal/riskscore"
 	storageblastradius "github.com/livereview/storage/blastradius"
 )
@@ -325,7 +326,11 @@ func (e *Engine) riskStage(ctx context.Context, orgID, reviewID int64, p *Policy
 	if err != nil {
 		newrelicAgg = riskscore.NewRelicAggregate{}
 	}
-	features := riskscore.ExtractFeatures(br, doc, sentryAgg, newrelicAgg)
+	datadogAgg, err := riskscore.LoadDatadogSignals(ctx, e.db, orgID, repoID, br.Files)
+	if err != nil {
+		datadogAgg = riskscore.DatadogAggregate{}
+	}
+	features := riskscore.ExtractFeatures(br, doc, sentryAgg, newrelicAgg, datadogAgg)
 	score, err := e.scorer.ScoreFor(ctx, orgID, features)
 	if err != nil {
 		return riskStageResult{StageResult: StageResult{Stage: StageRisk, Verdict: VerdictFail,
@@ -346,6 +351,8 @@ func (e *Engine) riskStage(ctx context.Context, orgID, reviewID int64, p *Policy
 		e.enrichBlastRadiusWithSentry(ctx, orgID, reviewID, repoID, br.Files)
 		e.writeNewRelicSignalsArtifact(ctx, orgID, reviewID, repoID, br.Files)
 		e.enrichBlastRadiusWithNewRelic(ctx, orgID, reviewID, repoID, br.Files)
+		e.writeDatadogSignalsArtifact(ctx, orgID, reviewID, repoID, br.Files)
+		e.enrichBlastRadiusWithDatadog(ctx, orgID, reviewID, repoID, br.Files)
 	}
 
 	detail := map[string]interface{}{
@@ -697,9 +704,269 @@ func (e *Engine) enrichBlastRadiusWithNewRelic(ctx context.Context, orgID, revie
 	}
 }
 
+// writeDatadogSignalsArtifact stores touched-file Datadog matches plus
+// every service- and dependency-scoped signal for this review's repository
+// as a best-effort diff-review artifact (blobstore.ArtifactDatadogSignals),
+// for the diff viewer's "production signals" panel. Mirrors
+// writeNewRelicSignalsArtifact's fire-and-forget convention: never affects
+// the funnel's verdict, any failure is swallowed. The artifact keeps the
+// three correlation levels in separate blocks so the UI can present
+// service/dependency evidence as context, never as an exact file finding.
+func (e *Engine) writeDatadogSignalsArtifact(ctx context.Context, orgID, reviewID, repositoryID int64, files []string) {
+	if repositoryID == 0 {
+		return
+	}
+
+	type fileMatch struct {
+		FilePath         string  `json:"file_path"`
+		ServiceName      string  `json:"service_name,omitempty"`
+		Environment      string  `json:"environment,omitempty"`
+		FunctionName     string  `json:"function_name,omitempty"`
+		SignalType       string  `json:"signal_type"`
+		Value            float64 `json:"value"`
+		EventCount       int     `json:"event_count"`
+		CorrelationLevel string  `json:"correlation_level"`
+		DetailURL        string  `json:"detail_url,omitempty"`
+	}
+	type serviceSignal struct {
+		ServiceName      string  `json:"service_name"`
+		PeerService      string  `json:"peer_service,omitempty"`
+		Environment      string  `json:"environment,omitempty"`
+		SignalType       string  `json:"signal_type"`
+		Value            float64 `json:"value"`
+		EventCount       int     `json:"event_count"`
+		CorrelationLevel string  `json:"correlation_level"`
+		DetailURL        string  `json:"detail_url,omitempty"`
+		ServiceURL       string  `json:"service_url,omitempty"`
+	}
+
+	site := e.datadogSite(ctx, orgID)
+	envs := e.datadogServiceEnvironments(ctx, orgID, repositoryID)
+
+	var fileMatches []fileMatch
+	if len(files) > 0 {
+		rows, err := e.db.QueryContext(ctx, `
+			SELECT file_path, service_name, function_name, signal_type, value, event_count, correlation_level, detail_url
+			FROM (
+				SELECT DISTINCT ON (file_path, function_name, signal_type)
+					file_path, service_name, function_name, signal_type, value, event_count, correlation_level, detail_url
+				FROM datadog_signals
+				WHERE org_id = $1 AND repository_id = $2
+				  AND correlation_level = 'file' AND signal_type = ANY($3) AND file_path = ANY($4)
+				ORDER BY file_path, function_name, signal_type, window_start DESC
+			) latest
+			ORDER BY value DESC
+			LIMIT 5`, orgID, repositoryID, riskscore.FileAttributableDatadogSignalTypes, files)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var m fileMatch
+				var serviceName, functionName, detailURL sql.NullString
+				if scanErr := rows.Scan(&m.FilePath, &serviceName, &functionName, &m.SignalType, &m.Value, &m.EventCount, &m.CorrelationLevel, &detailURL); scanErr != nil {
+					continue
+				}
+				m.ServiceName = serviceName.String
+				m.FunctionName = functionName.String
+				m.Environment = envs[m.ServiceName]
+				m.DetailURL = datadogFileSignalURL(site, m.ServiceName, m.Environment, m.SignalType, m.FilePath, m.FunctionName)
+				if m.DetailURL == "" {
+					m.DetailURL = detailURL.String
+				}
+				fileMatches = append(fileMatches, m)
+			}
+		}
+	}
+
+	var serviceSignals []serviceSignal
+	if rows, err := e.db.QueryContext(ctx, `
+		SELECT DISTINCT ON (service_name, signal_type, COALESCE(peer_service, ''))
+			service_name, peer_service, signal_type, value, event_count, correlation_level, detail_url
+		FROM datadog_signals
+		WHERE org_id = $1 AND repository_id = $2 AND correlation_level IN ('service', 'dependency')
+		ORDER BY service_name, signal_type, COALESCE(peer_service, ''), window_start DESC
+		LIMIT 40`, orgID, repositoryID); err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var s serviceSignal
+			var peer, detailURL sql.NullString
+			if scanErr := rows.Scan(&s.ServiceName, &peer, &s.SignalType, &s.Value, &s.EventCount, &s.CorrelationLevel, &detailURL); scanErr != nil {
+				continue
+			}
+			s.PeerService = peer.String
+			s.Environment = envs[s.ServiceName]
+			s.ServiceURL = datadogclient.ServiceWebURL(site, s.ServiceName, s.Environment)
+			s.DetailURL = detailURL.String
+			if s.DetailURL == "" {
+				s.DetailURL = s.ServiceURL
+			}
+			serviceSignals = append(serviceSignals, s)
+		}
+	}
+
+	if len(fileMatches) == 0 && len(serviceSignals) == 0 {
+		return
+	}
+
+	payload, err := json.Marshal(map[string]interface{}{
+		"matches":         fileMatches,
+		"service_signals": serviceSignals,
+	})
+	if err != nil {
+		return
+	}
+
+	bucket, err := blobstore.OpenBucketFromDB(ctx, e.db)
+	if err != nil {
+		return
+	}
+	defer bucket.Close()
+
+	if err := blobstore.SaveArtifactWithBucket(ctx, bucket, orgID, reviewID, blobstore.ArtifactDatadogSignals, payload); err != nil {
+		log.Printf("[WARN] policyengine: failed to write datadog-signals artifact for review %d: %v", reviewID, err)
+	}
+}
+
+// datadogSite returns the org's configured Datadog site, defaulting to US1
+// so every link we render is well-formed even before an org has fully saved
+// its integration settings.
+func (e *Engine) datadogSite(ctx context.Context, orgID int64) string {
+	var site string
+	err := e.db.QueryRowContext(ctx,
+		`SELECT site FROM org_datadog_configs WHERE org_id = $1 AND enabled`, orgID).Scan(&site)
+	if err != nil || strings.TrimSpace(site) == "" {
+		return string(datadogclient.SiteUS1)
+	}
+	return site
+}
+
+// datadogServiceEnvironments maps each linked service to the environment its
+// datadog_service_links row targets, so per-signal links can carry env:<env>
+// instead of only the service name.
+func (e *Engine) datadogServiceEnvironments(ctx context.Context, orgID, repositoryID int64) map[string]string {
+	envs := map[string]string{}
+	rows, err := e.db.QueryContext(ctx,
+		`SELECT service_name, environment FROM datadog_service_links
+		 WHERE org_id = $1 AND repository_id = $2 AND enabled`, orgID, repositoryID)
+	if err != nil {
+		return envs
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var service string
+		var env sql.NullString
+		if err := rows.Scan(&service, &env); err != nil {
+			continue
+		}
+		if service != "" && env.String != "" {
+			envs[service] = env.String
+		}
+	}
+	return envs
+}
+
+// datadogFileSignalURL is the most specific Datadog destination available for
+// one file-attributable signal: Error Tracking narrowed to the code location
+// for error counts, the trace explorer for span latency, and the APM service
+// page as the always-valid fallback.
+func datadogFileSignalURL(site, service, env, signalType, filePath, functionName string) string {
+	if service == "" {
+		return ""
+	}
+	switch signalType {
+	case "datadog_error_count":
+		return datadogclient.ErrorTrackingWebURL(site, service, env, filePath, functionName)
+	case "datadog_p95_latency_ms":
+		return datadogclient.TraceWebURL(site, service, env, filePath, functionName)
+	default:
+		return datadogclient.ServiceWebURL(site, service, env)
+	}
+}
+
+// enrichBlastRadiusWithDatadog folds each touched file's file-correlation
+// Datadog evidence into the review's already-uploaded blast-radius report
+// via blastradius.RecordDatadogSignal, then renormalizes. Service- and
+// dependency-scoped signals never reach here: they have no file_path to
+// enrich a hunk with, and presenting them as file findings would be exactly
+// the correlation dishonesty this integration is built to avoid.
+func (e *Engine) enrichBlastRadiusWithDatadog(ctx context.Context, orgID, reviewID, repositoryID int64, files []string) {
+	if repositoryID == 0 || len(files) == 0 {
+		return
+	}
+
+	rows, err := e.db.QueryContext(ctx, `
+		SELECT file_path, service_name, function_name, signal_type, event_count, value, detail_url
+		FROM datadog_signals
+		WHERE org_id = $1 AND repository_id = $2
+		  AND correlation_level = 'file' AND signal_type = ANY($3) AND file_path = ANY($4)`,
+		orgID, repositoryID, riskscore.FileAttributableDatadogSignalTypes, files)
+	if err != nil {
+		return
+	}
+	type ddRow struct {
+		FilePath     string
+		ServiceName  sql.NullString
+		FunctionName sql.NullString
+		SignalType   string
+		EventCount   int
+		Value        float64
+		DetailURL    sql.NullString
+	}
+	var ddRows []ddRow
+	for rows.Next() {
+		var r ddRow
+		if scanErr := rows.Scan(&r.FilePath, &r.ServiceName, &r.FunctionName, &r.SignalType, &r.EventCount, &r.Value, &r.DetailURL); scanErr != nil {
+			continue
+		}
+		ddRows = append(ddRows, r)
+	}
+	rows.Close()
+	if len(ddRows) == 0 {
+		return
+	}
+
+	site := e.datadogSite(ctx, orgID)
+	envs := e.datadogServiceEnvironments(ctx, orgID, repositoryID)
+
+	payload, err := blobstore.ReadArtifact(ctx, e.db, orgID, reviewID, blobstore.ArtifactBlastRadius)
+	if err != nil || len(payload) == 0 {
+		return
+	}
+	var report blastradius.Report
+	if err := json.Unmarshal(payload, &report); err != nil || report.Project == "" {
+		return
+	}
+
+	changed := false
+	for _, r := range ddRows {
+		detailURL := datadogFileSignalURL(site, r.ServiceName.String, envs[r.ServiceName.String], r.SignalType, r.FilePath, r.FunctionName.String)
+		if detailURL == "" {
+			detailURL = r.DetailURL.String
+		}
+		if blastradius.RecordDatadogSignal(&report, r.FilePath, r.FunctionName.String, r.SignalType, r.EventCount, r.Value, detailURL) {
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	blastradius.Renormalize(&report)
+
+	enriched, err := json.Marshal(&report)
+	if err != nil {
+		log.Printf("[WARN] policyengine: encoding datadog-enriched blast-radius report failed for review %d: %v", reviewID, err)
+		return
+	}
+	if err := blobstore.SaveArtifact(ctx, e.db, orgID, reviewID, blobstore.ArtifactBlastRadius, enriched); err != nil {
+		log.Printf("[WARN] policyengine: saving datadog-enriched blast-radius report failed for review %d: %v", reviewID, err)
+		return
+	}
+	if err := storageblastradius.NewStore(e.db).ReplaceFromReport(ctx, orgID, reviewID, enriched); err != nil {
+		log.Printf("[WARN] policyengine: Postgres replication of datadog-enriched blast-radius report failed for review %d: %v", reviewID, err)
+	}
+}
+
 // riskReason builds the risk stage message. P numbers only mean something
 // when there are past scores to rank against, so they're left out otherwise.
-//
 // Both P-labels must answer the same question — the value's actual rank in
 // the org's historical score distribution, via PercentileOf — rather than
 // mixing "actual rank" for the score with "configured policy knob" for the

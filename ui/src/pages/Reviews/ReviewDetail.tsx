@@ -44,6 +44,81 @@ const HeaderStat: React.FC<{ label: string; value: React.ReactNode; className?: 
     </div>
 );
 
+// One consolidated "Production signals" stat instead of one per integration:
+// a logo + total per provider keeps the header row scannable at a glance,
+// and the tooltip carries the exact per-provider breakdown (including
+// Datadog's file/service split) for anyone who wants the numbers spelled out.
+const ProductionSignalsHeaderStat: React.FC<{
+    sentryFiles: number | null;
+    newrelicFiles: number | null;
+    datadogFiles: number | null;
+    datadogServices: number | null;
+}> = ({ sentryFiles, newrelicFiles, datadogFiles, datadogServices }) => {
+    const sentry = sentryFiles || 0;
+    const newrelic = newrelicFiles || 0;
+    const datadogFilesCount = datadogFiles || 0;
+    const datadogServicesCount = datadogServices || 0;
+    const datadog = datadogFilesCount + datadogServicesCount;
+
+    if (!sentry && !newrelic && !datadog) return null;
+
+    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    const detail: string[] = [];
+    if (sentry) detail.push(`Sentry — ${plural(sentry, 'file')} with production errors`);
+    if (newrelic) detail.push(`New Relic — ${plural(newrelic, 'file')} with production signals`);
+    if (datadog) {
+        const parts: string[] = [];
+        if (datadogFilesCount) parts.push(`${plural(datadogFilesCount, 'exact-file signal')}`);
+        if (datadogServicesCount) parts.push(`${plural(datadogServicesCount, 'service signal')}`);
+        detail.push(`Datadog — ${parts.join(' + ')}`);
+    }
+
+    return (
+        <div className="shrink-0">
+            <p className="text-[11px] text-slate-400 whitespace-nowrap">Production signals</p>
+            <Tooltip
+                position="bottom-left"
+                content={
+                    <div className="space-y-0.5 text-left">
+                        {detail.map((line) => (
+                            <div key={line}>{line}</div>
+                        ))}
+                    </div>
+                }
+            >
+                {/* No native title= on the individual marks: it would race the
+                    custom popover above and show a second, plain tooltip. The
+                    popover (with the per-provider breakdown) is the only
+                    hover affordance; aria-label keeps the counts readable to
+                    screen readers without a native tooltip. */}
+                <span
+                    className="flex items-center gap-2.5 text-sm text-white whitespace-nowrap"
+                    aria-label={detail.join('; ')}
+                >
+                    {sentry > 0 && (
+                        <span className="inline-flex items-center gap-1">
+                            <Icons.Sentry className="w-4 h-4 text-white" />
+                            <span>{sentry}</span>
+                        </span>
+                    )}
+                    {newrelic > 0 && (
+                        <span className="inline-flex items-center gap-1">
+                            <Icons.NewRelic className="w-4 h-4" />
+                            <span>{newrelic}</span>
+                        </span>
+                    )}
+                    {datadog > 0 && (
+                        <span className="inline-flex items-center gap-1">
+                            <Icons.Datadog className="w-4 h-4 text-[#A98BDE]" />
+                            <span>{datadog}</span>
+                        </span>
+                    )}
+                </span>
+            </Tooltip>
+        </div>
+    );
+};
+
 const hasAccountingDetails = (value: ReviewAccounting | null): boolean => {
         if (!value) {
                 return false;
@@ -81,6 +156,8 @@ const ReviewDetail: React.FC = () => {
     const [commitsLoaded, setCommitsLoaded] = useState(false);
     const [sentrySignalsCount, setSentrySignalsCount] = useState<number | null>(null);
     const [newrelicSignalsCount, setNewrelicSignalsCount] = useState<number | null>(null);
+    const [datadogSignalsCount, setDatadogSignalsCount] = useState<number | null>(null);
+    const [datadogServiceSignalsCount, setDatadogServiceSignalsCount] = useState<number | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [pollingEnabled, setPollingEnabled] = useState(true);
@@ -441,30 +518,60 @@ const ReviewDetail: React.FC = () => {
     // to miss on this exact page).
     useEffect(() => {
         let cancelled = false;
+        let retryTimer: ReturnType<typeof setTimeout> | undefined;
         if (!reviewId) {
             setSentrySignalsCount(null);
+            setDatadogSignalsCount(null);
+            setDatadogServiceSignalsCount(null);
             return;
         }
-        apiClient
-            .get<{ matches?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/sentry-signals`)
-            .then((artifact) => {
-                if (!cancelled) setSentrySignalsCount(artifact?.matches?.length || 0);
-            })
-            .catch(() => {
-                if (!cancelled) setSentrySignalsCount(0);
-            });
-        apiClient
-            .get<{ matches?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/newrelic-signals`)
-            .then((artifact) => {
-                if (!cancelled) setNewrelicSignalsCount(artifact?.matches?.length || 0);
-            })
-            .catch(() => {
-                if (!cancelled) setNewrelicSignalsCount(0);
-            });
+        const loadSignals = () => {
+            apiClient
+                .get<{ matches?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/sentry-signals`)
+                .then((artifact) => {
+                    if (!cancelled) setSentrySignalsCount(artifact?.matches?.length || 0);
+                })
+                .catch(() => {
+                    if (!cancelled) setSentrySignalsCount(0);
+                });
+            apiClient
+                .get<{ matches?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/newrelic-signals`)
+                .then((artifact) => {
+                    if (!cancelled) setNewrelicSignalsCount(artifact?.matches?.length || 0);
+                })
+                .catch(() => {
+                    if (!cancelled) setNewrelicSignalsCount(0);
+                });
+            apiClient
+                .get<{ matches?: unknown[]; service_signals?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/datadog-signals`)
+                .then((artifact) => {
+                    if (!cancelled) {
+                        setDatadogSignalsCount(artifact?.matches?.length || 0);
+                        setDatadogServiceSignalsCount(artifact?.service_signals?.length || 0);
+                    }
+                })
+                .catch(() => {
+                    if (!cancelled) {
+                        setDatadogSignalsCount(0);
+                        setDatadogServiceSignalsCount(0);
+                    }
+                });
+        };
+        loadSignals();
+        // The status flips to completed a moment before the worker has
+        // written its artifacts, so a fetch on that transition can 404 across
+        // the board. One delayed retry closes that window without polling.
+        if (review?.status === 'completed') {
+            retryTimer = setTimeout(loadSignals, 2500);
+        }
         return () => {
             cancelled = true;
+            if (retryTimer) clearTimeout(retryTimer);
         };
-    }, [reviewId]);
+        // Re-fetch when the review finishes: the artifacts don't exist yet
+        // while it is running, so landing on the page mid-review would
+        // otherwise leave these header badges permanently at zero.
+    }, [reviewId, review?.status]);
 
     if (loading) {
         return (
@@ -674,20 +781,12 @@ const ReviewDetail: React.FC = () => {
                     {elapsed && <HeaderStat label="Elapsed" value={elapsed} />}
                     <HeaderStat label="Events" value={eventCount !== undefined && eventCount > 0 ? String(eventCount) : String(Object.values(summary?.eventCounts || {}).reduce((a: number, b: number) => a + b, 0))} />
                     <HeaderStat label="Risk assessment" value={risk.value} className={risk.tone} />
-                    {!!sentrySignalsCount && (
-                        <HeaderStat
-                            label="Production signals"
-                            value={`${sentrySignalsCount} file${sentrySignalsCount === 1 ? '' : 's'} w/ Sentry errors`}
-                            className="!text-orange-400"
-                        />
-                    )}
-                    {!!newrelicSignalsCount && (
-                        <HeaderStat
-                            label="Production signals"
-                            value={`${newrelicSignalsCount} file${newrelicSignalsCount === 1 ? '' : 's'} w/ New Relic signals`}
-                            className="!text-purple-400"
-                        />
-                    )}
+                    <ProductionSignalsHeaderStat
+                        sentryFiles={sentrySignalsCount}
+                        newrelicFiles={newrelicSignalsCount}
+                        datadogFiles={datadogSignalsCount}
+                        datadogServices={datadogServiceSignalsCount}
+                    />
                     {commentCount !== undefined && <HeaderStat label="Comments" value={String(commentCount)} />}
                     {review.metadata?.pr_link_policy && (
                         <HeaderStat
