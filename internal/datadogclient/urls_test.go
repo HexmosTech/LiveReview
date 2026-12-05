@@ -64,3 +64,33 @@ func TestServiceWebURL_DefaultsToUS1AndEncodesService(t *testing.T) {
 		t.Fatalf("ServiceWebURL = %q", got)
 	}
 }
+
+// Site bases must be fixed literals, never interpolated from the configured
+// site, so an unvalidated value cannot redirect authenticated Datadog
+// requests (and their API keys) at an arbitrary host.
+func TestSiteBasesAreFixedHosts(t *testing.T) {
+	cases := map[Site]struct{ api, app string }{
+		SiteUS1: {"https://api.datadoghq.com", "https://app.datadoghq.com"},
+		SiteEU:  {"https://api.datadoghq.eu", "https://app.datadoghq.eu"},
+		SiteUS3: {"https://api.us3.datadoghq.com", "https://app.us3.datadoghq.com"},
+		SiteUS5: {"https://api.us5.datadoghq.com", "https://app.us5.datadoghq.com"},
+		SiteAP1: {"https://api.ap1.datadoghq.com", "https://app.ap1.datadoghq.com"},
+	}
+	for site, want := range cases {
+		if got := site.apiBase(); got != want.api {
+			t.Errorf("%q apiBase = %q, want %q", site, got, want.api)
+		}
+		if got := site.appBase(); got != want.app {
+			t.Errorf("%q appBase = %q, want %q", site, got, want.app)
+		}
+	}
+
+	for _, arbitrary := range []Site{"", "evil.example.com", "datadoghq.com.evil.example.com"} {
+		if got := arbitrary.apiBase(); got != "https://api.datadoghq.com" {
+			t.Errorf("%q apiBase = %q, want US1 fallback", arbitrary, got)
+		}
+		if got := arbitrary.appBase(); got != "https://app.datadoghq.com" {
+			t.Errorf("%q appBase = %q, want US1 fallback", arbitrary, got)
+		}
+	}
+}

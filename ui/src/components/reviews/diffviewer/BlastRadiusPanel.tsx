@@ -357,12 +357,20 @@ const renderLinkedRepoText = (text: string, impacts?: BlastRadiusCrossRepoImpact
 // renderLinkedRepoText turning a plain repo name into a navigable link.
 const URL_SPLIT = /(https?:\/\/\S+)/g;
 
+// Matches the exact domain or a subdomain of it. A plain endsWith would also
+// match attacker-controlled hosts such as evil-datadoghq.com, which would
+// then masquerade as a trusted "View in Datadog" link.
+const hostMatchesDomain = (host: string, domain: string): boolean =>
+  host === domain || host.endsWith(`.${domain}`);
+
 const linkLabelFor = (url: string): string => {
   try {
-    const host = new URL(url).hostname;
-    if (host.endsWith('sentry.io')) return 'View in Sentry';
-    if (host.endsWith('newrelic.com')) return 'View in New Relic';
-    if (host.endsWith('datadoghq.com') || host.endsWith('datadoghq.eu')) return 'View in Datadog';
+    const host = new URL(url).hostname.toLowerCase();
+    if (hostMatchesDomain(host, 'sentry.io')) return 'View in Sentry';
+    if (hostMatchesDomain(host, 'newrelic.com')) return 'View in New Relic';
+    if (hostMatchesDomain(host, 'datadoghq.com') || hostMatchesDomain(host, 'datadoghq.eu')) {
+      return 'View in Datadog';
+    }
     return 'Open link';
   } catch {
     return 'Open link';

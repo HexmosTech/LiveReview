@@ -42,8 +42,40 @@ func (s Site) normalized() Site {
 	return s
 }
 
-func (s Site) apiBase() string { return "https://api." + string(s.normalized()) }
-func (s Site) appBase() string { return "https://app." + string(s.normalized()) }
+// apiBase and appBase map a site to a fixed, literal host. Returning the
+// literals directly (instead of concatenating a caller-supplied site into a
+// URL) keeps an unvalidated site from ever steering a request at an arbitrary
+// host - the org-config handler already allowlists sites, and this makes the
+// client independently safe even if a future caller forgets to.
+func (s Site) apiBase() string {
+	switch s {
+	case SiteEU:
+		return "https://api.datadoghq.eu"
+	case SiteUS3:
+		return "https://api.us3.datadoghq.com"
+	case SiteUS5:
+		return "https://api.us5.datadoghq.com"
+	case SiteAP1:
+		return "https://api.ap1.datadoghq.com"
+	default:
+		return "https://api.datadoghq.com"
+	}
+}
+
+func (s Site) appBase() string {
+	switch s {
+	case SiteEU:
+		return "https://app.datadoghq.eu"
+	case SiteUS3:
+		return "https://app.us3.datadoghq.com"
+	case SiteUS5:
+		return "https://app.us5.datadoghq.com"
+	case SiteAP1:
+		return "https://app.ap1.datadoghq.com"
+	default:
+		return "https://app.datadoghq.com"
+	}
+}
 
 // Client is a thin, synchronous Datadog REST client scoped to one org's
 // credentials.

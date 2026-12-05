@@ -107,6 +107,33 @@ describe('BlastRadiusPanel cross-repo rendering', () => {
   });
 });
 
+describe('BlastRadiusPanel external link labelling', () => {
+  const withSignalDetail = (detailText: string) => makeDetail({
+    Symbols: [{
+      QualifiedName: 'svc.f',
+      Name: 'f',
+      Label: 'Function',
+      Method: 'calls',
+      Signals: [{ Name: 'Production errors', Detail: detailText, Points: 5, Category: 'production' }],
+      BlastRadiusRaw: 1,
+      ReviewPriorityRaw: 0,
+      DirectCount: 0,
+      TransitiveCount: 0,
+    }],
+  });
+
+  it('labels a genuine Datadog link', () => {
+    render(<MemoryRouter><BlastRadiusPanel detail={withSignalDetail('2 errors https://app.datadoghq.com/error-tracking?query=x')} /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: /View in Datadog/ })).toHaveAttribute('href', 'https://app.datadoghq.com/error-tracking?query=x');
+  });
+
+  it('does not label a lookalike host as Datadog', () => {
+    render(<MemoryRouter><BlastRadiusPanel detail={withSignalDetail('2 errors https://evil-datadoghq.com/error-tracking?query=x')} /></MemoryRouter>);
+    expect(screen.queryByRole('link', { name: /View in Datadog/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Open link/ })).toHaveAttribute('href', 'https://evil-datadoghq.com/error-tracking?query=x');
+  });
+});
+
 describe('BlastRadiusPanel Math Mode formula rendering', () => {
   const signal = (category: string, points: number) => ({ Name: 'Signal', Points: points, Category: category });
 
