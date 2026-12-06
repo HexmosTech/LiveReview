@@ -16,7 +16,7 @@ const ENDPOINT = '/api/v1/admin/settings/ai-review-performance';
 // governed by a self-tuning limiter (see internal/llm/adaptivelimiter) that
 // discovers the AI provider's real rate limit on its own. This page just
 // sets the outer bounds that limiter - and any org's own soft preference in
-// AI Providers → Review AI Settings - can never exceed.
+// Settings → Review Performance - can never exceed.
 const AIReviewPerformanceSettingsTab: React.FC = () => {
     const [settings, setSettings] = useState<AIReviewPerformanceSettings | null>(null);
     const [isSaving, setIsSaving] = useState(false);

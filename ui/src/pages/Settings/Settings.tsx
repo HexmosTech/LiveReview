@@ -14,6 +14,7 @@ import StorageSettingsTab from './StorageSettingsTab';
 import ManagedAITab from './ManagedAITab';
 import CompactionSettingsTab from './CompactionSettingsTab';
 import AutoApprovePolicyTab from './AutoApprovePolicyTab';
+import ReviewPerformanceTab from './ReviewPerformanceTab';
 import AccountTab from './AccountTab';
 import NotificationsTab from './NotificationsTab';
 import { UserManagement } from '../../components/UserManagement';
@@ -341,6 +342,8 @@ const Settings = () => {
         // Learnings tab visible to all org members
         ...((isSuperAdmin || currentOrg) ? [{ id: 'learnings', name: 'Learnings', icon: <Icons.List />, group: 'review' }] : []),
         ...(canAccessPrompts ? [{ id: 'prompts', name: 'Prompts', icon: <Icons.AI />, group: 'review' }] : []),
+        // The org's own concurrency/timeout preferences (clamped to the instance ceiling in Storage → AI Review Performance)
+        ...((isSuperAdmin || currentOrg) ? [{ id: 'review-performance', name: 'Review Performance', icon: <Icons.Clock />, group: 'review' }] : []),
 
         // Integrations tab: visible in both modes; cloud mode shows an Enterprise "not available" notice instead of the connect options
         ...((isSuperAdmin || currentOrg) ? [{
@@ -1034,6 +1037,10 @@ const Settings = () => {
                         <Card>
                             <LearningsTab />
                         </Card>
+                    )}
+
+                    {activeTab === 'review-performance' && (isSuperAdmin || currentOrg) && (
+                        <ReviewPerformanceTab />
                     )}
 
                     {activeTab === 'auto-approve' && canManageCurrentOrg && (
