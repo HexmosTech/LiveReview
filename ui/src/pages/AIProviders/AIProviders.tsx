@@ -629,57 +629,6 @@ const AIProviders: React.FC = () => {
                             </>
                         )}
 
-                        <Card
-                            title="Review Performance"
-                            badge={helperSettings.effective_max_concurrent_batches ? `${helperSettings.effective_max_concurrent_batches} concurrent batches` : undefined}
-                        >
-                            <div className="space-y-4">
-                                <p className="text-sm text-slate-400">
-                                    Optional. Leave blank to use the instance default. Your value is always clamped to what the instance allows - you can turn these down, never above the instance ceiling.
-                                </p>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                    <div>
-                                        <label className="block text-sm font-medium text-slate-300 mb-2">
-                                            Preferred concurrent batches
-                                        </label>
-                                        <input
-                                            type="number"
-                                            min={1}
-                                            placeholder={helperSettings.effective_max_concurrent_batches ? `Default: ${helperSettings.effective_max_concurrent_batches}` : 'Instance default'}
-                                            value={helperSettings.preferred_max_concurrent_batches ?? ''}
-                                            onChange={(e) => setHelperSettings((prev) => ({
-                                                ...prev,
-                                                preferred_max_concurrent_batches: e.target.value === '' ? null : (parseInt(e.target.value, 10) || null)
-                                            }))}
-                                            className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-sm font-medium text-slate-300 mb-2">
-                                            Preferred review timeout (seconds)
-                                        </label>
-                                        <input
-                                            type="number"
-                                            min={1}
-                                            placeholder={helperSettings.effective_review_timeout_seconds ? `Default: ${helperSettings.effective_review_timeout_seconds}` : 'Instance default'}
-                                            value={helperSettings.preferred_review_timeout_seconds ?? ''}
-                                            onChange={(e) => setHelperSettings((prev) => ({
-                                                ...prev,
-                                                preferred_review_timeout_seconds: e.target.value === '' ? null : (parseInt(e.target.value, 10) || null)
-                                            }))}
-                                            className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white"
-                                        />
-                                    </div>
-                                </div>
-                                <div className="flex items-center gap-3">
-                                    <Button variant="primary" size="sm" onClick={handleSaveHelperSettings}>
-                                        Save Performance Settings
-                                    </Button>
-                                    {helperSettingsSaved && <span className="text-sm text-emerald-400">Saved</span>}
-                                </div>
-                            </div>
-                        </Card>
-
                         {/* Connector Form - Only show when actively adding/editing */}
                         {(formData.name || formData.apiKey || isEditing) && (
                             <>

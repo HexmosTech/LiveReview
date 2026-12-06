@@ -24,6 +24,7 @@ tabs. Which tabs are visible depends on the user's role
 | Prompts | `prompts` | super_admin, or org owner/member |
 | Auto Approve | `auto-approve` | org owner (or super_admin) |
 | Learnings | `learnings` | any org member |
+| Review Performance | `review-performance` | any org member |
 | API Keys | `api-keys` | any org member |
 | MCP Integration | `mcp` | any org member |
 | User Management | `users` | any org member (read-only for non-owners) |
@@ -40,7 +41,7 @@ the `subscriptions` tab.
 Each tab has its own file in this folder: [Account](account.md), [Notifications](notifications.md), [Instance](instance.md),
 [SMTP](smtp.md), [Storage](storage.md), [Deployment](deployment.md),
 [License](license.md), [SSO](sso.md), [Managed AI](managed-ai.md), [Prompts](prompts.md), [Auto Approve](auto-approve.md),
-[Learnings](learnings.md),
+[Learnings](learnings.md), [Review Performance](review-performance.md),
 [API Keys](api-keys.md), [MCP Integration](mcp-integration.md),
 [User Management](user-management.md), [Integrations](integrations.md),
 [Plan & Usage](plan-and-usage.md).
