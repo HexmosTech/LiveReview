@@ -18,6 +18,7 @@ import { getDiffReview, getReviewEvents } from '../../../api/reviews';
 import { getGitHubAppInstallCheck, startGitHubAppConnect } from '../../../api/githubApp';
 import { showRedirectOverlay } from '../../../utils/redirectOverlay';
 import { notify } from '../../../utils/notify';
+import { isProviderOverloadError, ProviderIssue } from '../../../utils/aiProviderErrors';
 import { BlastRadiusReport, DiffReviewComment, DiffReviewFile, DiffReviewStatusResponse } from '../../../types/reviews';
 import {
   appendStreamedCommentsToFiles,
@@ -63,6 +64,11 @@ interface DiffViewerPanelProps {
   // "Elapsed"/"time to first comment" baseline so it reflects when the review
   // actually started rather than resetting to "now" on every page refresh.
   reviewStartedAt?: string;
+  // Whether the review failed because its AI provider was overloaded (found in its error events), and what to call
+  // its model. The page computes it from the events it already has.
+  providerIssue?: ProviderIssue;
+  // Opens the Events tab on the failure (the "Click here to view detail." link of a failed review).
+  onViewFailureDetail?: () => void;
 }
 
 // Translates a wall-clock timestamp into the same domain as getPerformanceNow()
@@ -142,7 +148,28 @@ interface DiffNavTarget {
   file?: string;
 }
 
-const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({ reviewId, blastReport, onRiskScores, onCommentCount, reviewStartedAt }) => {
+const ViewDetailLink: React.FC<{ onViewFailureDetail?: () => void }> = ({ onViewFailureDetail }) =>
+  onViewFailureDetail ? (
+    <button
+      type="button"
+      onClick={onViewFailureDetail}
+      className="font-medium underline underline-offset-2 hover:text-white"
+    >
+      Click here to view detail.
+    </button>
+  ) : (
+    <>The Events tab has the full detail.</>
+  );
+
+const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
+  reviewId,
+  blastReport,
+  onRiskScores,
+  onCommentCount,
+  reviewStartedAt,
+  providerIssue,
+  onViewFailureDetail,
+}) => {
   const [data, setData] = useState<DiffReviewStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -448,12 +475,25 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({ reviewId, blastReport
   // partway through a batch still has real findings worth keeping visible
   // (handled below, alongside the in-progress case) rather than discarding
   // them behind this empty state.
+  // When the AI provider failed the review, say so (and which model), so it isn't taken for a LiveReview fault.
+  // The detail, and the way to switch models, are on the Events tab.
+  const providerFailed = data.status === 'failed' && (!!providerIssue?.overloaded || isProviderOverloadError(data.message));
+  const modelLabel = providerIssue?.modelLabel || 'your AI model';
+  const failureText = providerFailed
+    ? `The AI provider returned an error for ${modelLabel}, so this review couldn't finish.`
+    : data.message || 'The review did not complete.';
+
   if (data.status === 'failed' && files.length === 0) {
     return (
       <EmptyState
         icon={<Icons.Error />}
         title="This review failed"
-        description={data.message || 'The review did not complete, so there are no findings to show. The Events tab has the details.'}
+        description={failureText}
+        action={(
+          <div className="text-sm text-slate-300">
+            <ViewDetailLink onViewFailureDetail={onViewFailureDetail} />
+          </div>
+        )}
       />
     );
   }
@@ -507,7 +547,9 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({ reviewId, blastReport
         {data.status === 'failed' && (
           <Alert variant="warning" title="This review failed before finishing" icon={<Icons.Warning />}>
             <p className="text-sm">
-              {data.message || 'The review did not complete.'} Showing the {navComments.length} finding(s) streamed in before it failed — the Events tab has the full detail.
+              {failureText}{' '}
+              {navComments.length > 0 && <>Showing the {navComments.length} finding(s) found before it failed. </>}
+              <ViewDetailLink onViewFailureDetail={onViewFailureDetail} />
             </p>
           </Alert>
         )}

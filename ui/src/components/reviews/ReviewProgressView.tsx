@@ -1,6 +1,11 @@
-import React, { useState, useEffect } from 'react';
-import { Card, Badge, Icons } from '../UIPrimitives';
+import React, { useState, useEffect, useRef } from 'react';
+import { Card, Badge, Button, Icons } from '../UIPrimitives';
 import { ReviewEvent } from './types';
+import { isProviderOverloadError } from '../../utils/aiProviderErrors';
+
+// How long a stage stays highlighted after "Click here to view detail.", and how long it then takes to fade.
+const FOCUS_HOLD_MS = 3000;
+const FOCUS_FADE_MS = 1500;
 
 interface ReviewProgressViewProps {
   reviewId: number;
@@ -15,6 +20,12 @@ interface ReviewProgressViewProps {
   // without ever emitting that exact marker, leaving the stage frozen
   // in-progress forever even though the review is done.
   reviewStatus?: string;
+  // Bumped by the Findings tab's "Click here to view detail." link: scroll to the failed stage and highlight it.
+  focusFailureToken?: number;
+  // What to call the review's model when its AI provider was overloaded.
+  modelLabel?: string;
+  // Opens the AI providers page, to switch to another model.
+  onConfigureAI?: () => void;
 }
 
 type StageStatus = 'pending' | 'in-progress' | 'completed' | 'failed';
@@ -156,8 +167,35 @@ function pushResiliencyEvent(
   });
 }
 
-export default function ReviewProgressView({ reviewId, events, isLive = false, className, reviewStatus }: ReviewProgressViewProps) {
+// The error text a stage's events carry: its own events', its batches' and their retries'.
+function stageErrorTexts(stage: Stage): string[] {
+  const fromEvent = (e: ReviewEvent) => [e.message, e.details?.errorMessage, e.details?.message].filter((t): t is string => !!t);
+  return [
+    ...stage.events.flatMap(fromEvent),
+    ...stage.substages.flatMap(sub => [...sub.events.flatMap(fromEvent), ...sub.resiliencyEvents.map(r => r.details)]),
+  ];
+}
+
+// A failed stage whose events show the AI provider was overloaded (e.g. Google's 503 "high demand").
+function isProviderOverloadedStage(stage: Stage): boolean {
+  return stage.status === 'failed' && stageErrorTexts(stage).some(t => isProviderOverloadError(t));
+}
+
+export default function ReviewProgressView({
+  reviewId,
+  events,
+  isLive = false,
+  className,
+  reviewStatus,
+  focusFailureToken = 0,
+  modelLabel = 'Your AI model',
+  onConfigureAI,
+}: ReviewProgressViewProps) {
   const [stages, setStages] = useState<Stage[]>([]);
+  // The stage "Click here to view detail." points at: highlighted ('on'), then fading out ('fading').
+  const [focus, setFocus] = useState<{ stageId: string; phase: 'on' | 'fading' } | null>(null);
+  const stageRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const handledFocusToken = useRef(0);
   const [expandedStages, setExpandedStages] = useState<Set<string>>(new Set(['stage-4'])); // Default expand "Processing Batches"
   const [expandedEvents, setExpandedEvents] = useState<Set<string>>(new Set()); // Track which stages have expanded events
   const [expandedResiliency, setExpandedResiliency] = useState<Set<string>>(new Set()); // Which grouped resiliency pills are expanded
@@ -191,6 +229,31 @@ export default function ReviewProgressView({ reviewId, events, isLive = false, c
     
     setStages(processedStages);
   }, [events, reviewStatus]);
+
+  // Once per click of "Click here to view detail.": scroll to the Review stage when the AI provider failed the review
+  // (else the first failed stage, else Review), highlight it for FOCUS_HOLD_MS, then fade it out. Waits for the
+  // stages to be built, since this view may mount with the token already set.
+  useEffect(() => {
+    if (focusFailureToken <= handledFocusToken.current || stages.length === 0) return;
+    handledFocusToken.current = focusFailureToken;
+    const target =
+      (stages.some(isProviderOverloadedStage) && stages.find(stage => stage.key === 'review')) ||
+      stages.find(stage => stage.status === 'failed') ||
+      stages.find(stage => stage.key === 'review');
+    if (!target) return;
+
+    setFocus({ stageId: target.id, phase: 'on' });
+    const scrollTimer = window.setTimeout(() => {
+      stageRefs.current.get(target.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 0);
+    const fadeTimer = window.setTimeout(() => setFocus({ stageId: target.id, phase: 'fading' }), FOCUS_HOLD_MS);
+    const clearTimer = window.setTimeout(() => setFocus(null), FOCUS_HOLD_MS + FOCUS_FADE_MS);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [focusFailureToken, stages]);
 
   const processEventsIntoStages = (events: ReviewEvent[]): Stage[] => {
     const stageMap = new Map<StageKey, Stage>();
@@ -433,8 +496,10 @@ export default function ReviewProgressView({ reviewId, events, isLive = false, c
         }
       };
 
-      const markFailed = () => {
-        if (substage.status === 'completed') {
+      // authoritative: an explicit batch "failed" status. It wins over an earlier loose "completed" match (e.g. the
+      // prompt artifact's "Generated: prompt", logged when the batch starts), which is not proof the batch succeeded.
+      const markFailed = (authoritative = false) => {
+        if (substage.status === 'completed' && !authoritative) {
           return;
         }
         substage.status = 'failed';
@@ -458,7 +523,7 @@ export default function ReviewProgressView({ reviewId, events, isLive = false, c
         } else if (statusValue === 'completed') {
           markCompleted(countFromDetails);
         } else if (statusValue === 'failed') {
-          markFailed();
+          markFailed(event.eventType === 'batch');
         }
       }
 
@@ -467,7 +532,8 @@ export default function ReviewProgressView({ reviewId, events, isLive = false, c
       }
 
       if (event.eventType === 'artifact') {
-        if (message.includes('generated') || message.includes('posted')) {
+        // The prompt artifact is saved when the batch starts, so its "Generated: prompt" says nothing about the result.
+        if ((message.includes('generated') || message.includes('posted')) && !message.includes('prompt')) {
           markCompleted(countFromDetails);
         }
       }
@@ -864,11 +930,33 @@ export default function ReviewProgressView({ reviewId, events, isLive = false, c
         {stages.map((stage, index) => {
           const isExpanded = expandedStages.has(stage.id);
           const duration = formatDuration(stage.startTime, stage.endTime);
+          // The AI call is the Review stage, so the provider's error is told there, wherever its events landed
+          // (batches are listed under Artifact Generation, a name customers don't know).
+          const providerOverloaded = stage.key === 'review' && stages.some(isProviderOverloadedStage);
+          const focusPhase = focus?.stageId === stage.id ? focus.phase : null;
           
           return (
             <div key={stage.id} className="relative mb-6">
               {/* Stage header */}
-              <div className={`ml-16 border-l-4 rounded-lg ${getStageColor(stage.status)}`}>
+              <div
+                ref={(el) => {
+                  if (el) stageRefs.current.set(stage.id, el);
+                  else stageRefs.current.delete(stage.id);
+                }}
+                className={`relative ml-16 border-l-4 rounded-lg ${getStageColor(stage.status)}`}
+              >
+                {/* "Click here to view detail." highlight: held, then faded out */}
+                {focusPhase && (
+                  <div
+                    aria-hidden="true"
+                    data-testid={`stage-focus-${stage.id}`}
+                    className="pointer-events-none absolute inset-0 rounded-lg bg-amber-400/20 ring-2 ring-amber-400"
+                    style={{
+                      opacity: focusPhase === 'on' ? 1 : 0,
+                      transition: focusPhase === 'on' ? 'none' : `opacity ${FOCUS_FADE_MS}ms ease-out`,
+                    }}
+                  />
+                )}
                 <div 
                   className="p-4 cursor-pointer hover:bg-slate-800/50 transition-colors"
                   onClick={() => toggleStage(stage.id)}
@@ -897,7 +985,28 @@ export default function ReviewProgressView({ reviewId, events, isLive = false, c
                     </div>
                   </div>
                   
-                  <p className="text-slate-400 text-sm mt-1">{getDynamicDescription(stage)}</p>
+                  {providerOverloaded ? (
+                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-amber-200">
+                      <span>
+                        <strong className="text-amber-100">{modelLabel}</strong> has higher traffic than usual. Click here to select a different model in settings.
+                      </span>
+                      {onConfigureAI && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          icon={<Icons.Settings />}
+                          onClick={(e) => {
+                            e.stopPropagation(); // don't toggle the stage
+                            onConfigureAI();
+                          }}
+                        >
+                          Configure AI providers
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-slate-400 text-sm mt-1">{getDynamicDescription(stage)}</p>
+                  )}
                 </div>
                 
                 {/* Expanded content */}

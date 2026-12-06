@@ -16,6 +16,12 @@ interface ReviewEventsPageProps {
   // so it can resolve stages stuck pending/in-progress once the review is
   // actually done. See ReviewProgressView's reviewStatus prop comment.
   reviewStatus?: string;
+  // Bumped by the Findings tab's "Click here to view detail.": show the progress view and highlight the failure.
+  focusFailureToken?: number;
+  // What to call the review's model when its AI provider was overloaded.
+  modelLabel?: string;
+  // Opens the AI providers page, to switch to another model.
+  onConfigureAI?: () => void;
 }
 
 type ViewMode = 'progress' | 'raw';
@@ -28,8 +34,15 @@ export default function ReviewEventsPage({
   pollingInterval = 5000,
   className,
   reviewStatus,
+  focusFailureToken = 0,
+  modelLabel,
+  onConfigureAI,
 }: ReviewEventsPageProps) {
   const [currentView, setCurrentView] = useState<ViewMode>('progress');
+  // The failure is highlighted in the progress view, so switch to it when asked to show the failure.
+  useEffect(() => {
+    if (focusFailureToken > 0) setCurrentView('progress');
+  }, [focusFailureToken]);
   const [events, setEvents] = useState<ReviewEvent[]>(initialEvents);
   // displayCount tracks original historical count from meta.count (restored from compaction marker)
   const [displayCount, setDisplayCount] = useState<number>(initialEventCount ?? initialEvents.length);
@@ -347,6 +360,9 @@ export default function ReviewEventsPage({
             events={events}
             isLive={isPolling}
             reviewStatus={reviewStatus}
+            focusFailureToken={focusFailureToken}
+            modelLabel={modelLabel}
+            onConfigureAI={onConfigureAI}
           />
         ) : isTailing ? (
           <div ref={tailContainerRef} className="max-h-[32rem] overflow-y-auto rounded-lg border border-slate-700">

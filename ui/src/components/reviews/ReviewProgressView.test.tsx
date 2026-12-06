@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import ReviewProgressView from './ReviewProgressView';
 import type { ReviewEvent } from './types';
@@ -175,5 +175,92 @@ describe('ReviewProgressView - stuck-stage truth once the review is actually don
     expect(screen.getByText('100%')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Finalization'));
     expect(screen.queryByText('in-progress')).not.toBeInTheDocument();
+  });
+});
+
+// Review 14801: Google answered every batch with a 503 "high demand", so the review failed. The Events tab must say
+// the AI provider was overloaded, and "Click here to view detail." must highlight the failed stage.
+describe('ReviewProgressView - AI provider overload', () => {
+  const overloadEvents: ReviewEvent[] = [
+    { ...batch6ProcessingEvent, details: { batchId: 'batch-1', status: 'processing', fileCount: 6 }, message: 'Batch batch-1 started: processing 6 files' },
+    {
+      id: 'err-503',
+      timestamp: '2026-12-06T06:20:00.000Z',
+      eventType: 'log',
+      message: 'ERROR in LLM call batch batch-1: error in stream mode: googleapi: Error 503: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later',
+      severity: 'error',
+    },
+    {
+      id: 'failed-503',
+      timestamp: '2026-12-06T06:21:00.000Z',
+      eventType: 'batch',
+      message: 'Batch batch-1 failed permanently: googleapi: Error 503: This model is currently experiencing high demand',
+      details: { batchId: 'batch-1', status: 'failed' },
+      severity: 'error',
+    },
+  ];
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    Element.prototype.scrollIntoView = jest.fn();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('names the overloaded model on the collapsed failed stage, with a link to the AI settings', () => {
+    const onConfigureAI = jest.fn();
+    render(
+      <ReviewProgressView reviewId={14801} events={overloadEvents} reviewStatus="failed" modelLabel="gemini-3-flash" onConfigureAI={onConfigureAI} />
+    );
+
+    // Once, and on the Review card - not under "Artifact Generation", where the batches are listed.
+    const line = screen.getByText(/has higher traffic than usual/);
+    const card = line.closest('.border-l-4') as HTMLElement;
+    expect(card).toHaveTextContent('Review');
+    expect(card).not.toHaveTextContent('Artifact Generation');
+    expect(screen.getByText('gemini-3-flash')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Configure AI providers'));
+    expect(onConfigureAI).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a batch that failed after its prompt artifact as Failed, not completed', () => {
+    render(
+      <ReviewProgressView
+        reviewId={14433}
+        events={[
+          overloadEvents[0],
+          {
+            id: 'prompt-artifact',
+            timestamp: '2026-12-06T06:19:00.000Z',
+            eventType: 'artifact',
+            message: 'Generated: prompt',
+            details: { batchId: 'batch-1' },
+            severity: 'info',
+          },
+          overloadEvents[1],
+          overloadEvents[2],
+        ]}
+        reviewStatus="failed"
+      />
+    );
+    expandReviewStage();
+    expect(screen.getByText('✗ Failed')).toBeInTheDocument();
+    expect(screen.queryByText(/1\/1 completed/)).not.toBeInTheDocument();
+  });
+
+  it('highlights the failed stage when asked, then fades the highlight away', () => {
+    const { rerender } = render(<ReviewProgressView reviewId={14801} events={overloadEvents} reviewStatus="failed" />);
+    expect(screen.queryByTestId(/^stage-focus-/)).not.toBeInTheDocument();
+
+    rerender(<ReviewProgressView reviewId={14801} events={overloadEvents} reviewStatus="failed" focusFailureToken={1} />);
+    const highlight = screen.getByTestId('stage-focus-stage-3'); // the Review stage
+    expect(highlight).toHaveStyle({ opacity: '1' });
+
+    act(() => { jest.advanceTimersByTime(3000); });
+    expect(screen.getByTestId(/^stage-focus-/)).toHaveStyle({ opacity: '0' });
+    act(() => { jest.advanceTimersByTime(1500); });
+    expect(screen.queryByTestId(/^stage-focus-/)).not.toBeInTheDocument();
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
   });
 });

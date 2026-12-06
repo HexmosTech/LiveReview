@@ -249,3 +249,67 @@ describe('DiffViewerPanel - findings streaming / disappearing-comments regressio
     expect(screen.getByText('— / 1')).toBeInTheDocument();
   });
 });
+
+describe('DiffViewerPanel - failed review notice', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGetReviewEvents.mockResolvedValue(eventsResponse([]));
+  });
+
+  function renderFailed(props: Partial<React.ComponentProps<typeof DiffViewerPanel>>) {
+    return render(
+      <MemoryRouter>
+        <DiffViewerPanel reviewId={1} {...props} />
+      </MemoryRouter>
+    );
+  }
+
+  it('says the AI provider returned an error for the model, and links to the detail', async () => {
+    mockGetDiffReview.mockResolvedValue({
+      status: 'failed',
+      review_id: '1',
+      files: [{ file_path: 'a.go', hunks: [], comments: [] }],
+    });
+    const onViewFailureDetail = jest.fn();
+    renderFailed({ providerIssue: { overloaded: true, modelLabel: 'gemini-4-hydrogen' }, onViewFailureDetail });
+
+    expect(await screen.findByText('This review failed before finishing')).toBeInTheDocument();
+    expect(screen.getByText(/The AI provider returned an error for gemini-4-hydrogen/)).toBeInTheDocument();
+    expect(screen.queryByText(/traffic/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Configure AI providers')).not.toBeInTheDocument();
+    expect(screen.queryByText(/finding\(s\)/)).not.toBeInTheDocument(); // nothing found, so nothing to count
+
+    screen.getByText('Click here to view detail.').click();
+    expect(onViewFailureDetail).toHaveBeenCalledTimes(1);
+  });
+
+  it('spots a provider error in the failure reason even without events', async () => {
+    mockGetDiffReview.mockResolvedValue({
+      status: 'failed',
+      review_id: '1',
+      message: 'googleapi: Error 503: This model is currently experiencing high demand',
+      files: [],
+    });
+    renderFailed({});
+
+    expect(await screen.findByText('This review failed')).toBeInTheDocument();
+    expect(screen.getByText(/The AI provider returned an error for your AI model/)).toBeInTheDocument();
+  });
+
+  it('shows the failure reason for other failures', async () => {
+    mockGetDiffReview.mockResolvedValue({
+      status: 'failed',
+      review_id: '1',
+      message: 'failed to parse model output',
+      files: [{ file_path: 'a.go', hunks: [], comments: [] }],
+    });
+    const onViewFailureDetail = jest.fn();
+    renderFailed({ providerIssue: { overloaded: false, modelLabel: 'gemini-4-hydrogen' }, onViewFailureDetail });
+
+    expect(await screen.findByText('This review failed before finishing')).toBeInTheDocument();
+    expect(screen.getByText(/failed to parse model output/)).toBeInTheDocument();
+    expect(screen.queryByText(/AI provider returned an error/)).not.toBeInTheDocument();
+    screen.getByText('Click here to view detail.').click();
+    expect(onViewFailureDetail).toHaveBeenCalledTimes(1);
+  });
+});
