@@ -41,11 +41,11 @@ func buildReviewAIMetadata(request *reviewpkg.ReviewRequest, result *reviewpkg.R
 		meta["stage_breakdown"] = stages
 	}
 
-	for k, v := range aiExecutionMetadataForRole("leader", request.AI.Config) {
+	for k, v := range aiExecutionMetadataForRole("leader", request.AI) {
 		meta[k] = v
 	}
 	if request.HelperAI != nil {
-		for k, v := range aiExecutionMetadataForRole("helper", request.HelperAI.Config) {
+		for k, v := range aiExecutionMetadataForRole("helper", *request.HelperAI) {
 			meta[k] = v
 		}
 	}
@@ -72,9 +72,11 @@ func stageUsageToMetadata(usage *reviewpkg.AIStageUsage) map[string]interface{} 
 	return meta
 }
 
-func aiExecutionMetadataForRole(role string, config map[string]interface{}) map[string]interface{} {
+// aiExecutionMetadataForRole records where a role's AI came from, and its model, as <role>_ai_* review metadata.
+func aiExecutionMetadataForRole(role string, ai reviewpkg.AIConfig) map[string]interface{} {
 	meta := map[string]interface{}{}
-	if len(config) == 0 {
+	config := ai.Config
+	if len(config) == 0 && strings.TrimSpace(ai.Model) == "" {
 		return meta
 	}
 	prefix := strings.TrimSpace(role)
@@ -94,6 +96,10 @@ func aiExecutionMetadataForRole(role string, config map[string]interface{}) map[
 	}
 	if connectorName, ok := config["connector_name"].(string); ok && strings.TrimSpace(connectorName) != "" {
 		meta[prefix+"_connector_name"] = strings.TrimSpace(connectorName)
+	}
+	// Shown to the user when the provider fails the review (e.g. "gemini-3-flash has higher traffic than usual").
+	if model := strings.TrimSpace(ai.Model); model != "" {
+		meta[prefix+"_model"] = model
 	}
 	return meta
 }
