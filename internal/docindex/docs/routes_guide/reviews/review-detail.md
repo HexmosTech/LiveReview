@@ -89,6 +89,25 @@ were posted. A review
 that fails for another reason (for example the AI step) says "This review
 failed" with the reason on its Findings tab, instead of "still in progress".
 
+## When a review fails
+
+A failed review's Findings tab says "This review failed before finishing" with
+the reason. **Click here to view detail.** opens the Events tab, scrolls to the
+stage that failed and highlights it for 3 seconds before the highlight fades.
+
+**When the AI provider returned an error.** If the AI provider rejected the
+review (for example Google's "Error 503: This model is currently experiencing
+high demand", a 429 rate limit, or a quota error), the Findings tab says "The
+AI provider returned an error for `<model>`, so this review couldn't finish",
+and the link highlights the **Review** stage on the Events tab. That card says
+"`<model>` has higher traffic than usual. Click here to select a different
+model in settings", even while it's collapsed, with a **Configure AI
+providers** button that opens AI Settings (`/ai`), where you can choose a
+different model or add another provider's key. Such errors are usually
+temporary, so re-running the review later also works. Reviews record their
+model when they start (`leader_ai_model`); reviews from before that show the
+connector or provider name instead.
+
 ## Auto Approve tab
 
 Reviews started from a PR/MR "Start a review" link show an **Auto Approve** tab
