@@ -761,15 +761,21 @@ func (s *Server) resolveOrgConnector(ctx context.Context, orgID int64) (*aiconne
 	if err != nil {
 		return nil, err
 	}
+	var lastErr error
 	for _, record := range connectors {
-		options := storage.GetConnectorOptions(ctx, record)
+		options, err := storage.ResolveConnectorOptions(ctx, record)
+		if err != nil {
+			lastErr = err
+			continue
+		}
 		c, err := aiconnectors.NewConnector(ctx, options)
 		if err != nil {
+			lastErr = err
 			continue
 		}
 		return c, nil
 	}
-	return nil, fmt.Errorf("all AI connectors failed to initialize")
+	return nil, fmt.Errorf("all AI connectors failed to initialize: %w", lastErr)
 }
 
 // appSumoConnectorOrder applies the AppSumo AI rules (see aiselection.ChatConnectors) to a connector list.

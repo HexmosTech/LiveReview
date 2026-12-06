@@ -756,7 +756,11 @@ func buildOrgSlackConfig(db *sql.DB, cfg slackbot.SlackConfig) (*slackbot.OrgCon
 
 	var connector *aiconnectors.Connector
 	for _, record := range connectors {
-		options := connectorStorage.GetConnectorOptions(context.Background(), record)
+		options, err := connectorStorage.ResolveConnectorOptions(context.Background(), record)
+		if err != nil {
+			log.Printf("org %d: connector %q (%s) has no usable model: %v — trying next", record.OrgID, record.ConnectorName, record.ProviderName, err)
+			continue
+		}
 		c, err := aiconnectors.NewConnector(context.Background(), options)
 		if err != nil {
 			log.Printf("Slack bot org %d: connector %q (%s) failed to init: %v — trying next", cfg.OrgID, record.ConnectorName, record.ProviderName, err)
@@ -1013,7 +1017,11 @@ func startOrgDiscordBots(db *sql.DB) (*discordbot.Bot, error) {
 
 		var connector *aiconnectors.Connector
 		for _, record := range connectors {
-			options := connectorStorage.GetConnectorOptions(context.Background(), record)
+			options, err := connectorStorage.ResolveConnectorOptions(context.Background(), record)
+			if err != nil {
+				log.Printf("org %d: connector %q (%s) has no usable model: %v — trying next", record.OrgID, record.ConnectorName, record.ProviderName, err)
+				continue
+			}
 			c, err := aiconnectors.NewConnector(context.Background(), options)
 			if err != nil {
 				log.Printf("Discord bot org %d: connector %q (%s) failed to init: %v — trying next", cfg.OrgID, record.ConnectorName, record.ProviderName, err)
@@ -1087,7 +1095,11 @@ func startOrgDiscordBots(db *sql.DB) (*discordbot.Bot, error) {
 					} else {
 						var connector *aiconnectors.Connector
 						for _, record := range connectors {
-							options := connectorStorage.GetConnectorOptions(context.Background(), record)
+							options, err := connectorStorage.ResolveConnectorOptions(context.Background(), record)
+							if err != nil {
+								log.Printf("org %d: connector %q (%s) has no usable model: %v — trying next", record.OrgID, record.ConnectorName, record.ProviderName, err)
+								continue
+							}
 							c, err := aiconnectors.NewConnector(context.Background(), options)
 							if err != nil {
 								log.Printf("Discord bot env org %d: connector %q failed to init: %v — trying next", envOrgID, record.ConnectorName, err)

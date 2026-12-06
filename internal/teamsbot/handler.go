@@ -138,7 +138,11 @@ func BuildOrgConfig(db *sql.DB, cfg TeamsConfig) (*BotConfig, error) {
 
 	var connector *aiconnectors.Connector
 	for _, record := range connectors {
-		options := connectorStorage.GetConnectorOptions(context.Background(), record)
+		options, err := connectorStorage.ResolveConnectorOptions(context.Background(), record)
+		if err != nil {
+			log.Printf("Teams bot org %d: connector %q has no usable model: %v", cfg.OrgID, record.ConnectorName, err)
+			continue
+		}
 		c, err := aiconnectors.NewConnector(context.Background(), options)
 		if err != nil {
 			log.Printf("Teams bot org %d: connector %q failed: %v", cfg.OrgID, record.ConnectorName, err)

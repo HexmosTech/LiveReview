@@ -411,6 +411,31 @@ func (s *Storage) GetConnectorOptions(ctx context.Context, r *ConnectorRecord) C
 	return options
 }
 
+// ManagedProviderName is the provider_name of an org's "LiveReview AI Model" connector (aidefault.ProviderName).
+const ManagedProviderName = "livereview-default-ai"
+
+// ResolveConnectorOptions is GetConnectorOptions for any connector, the "LiveReview AI Model" one included. That one
+// has no key or real provider of its own: its options come from the active managed configuration for its tier, the
+// same way reviews resolve it (aiselection.buildDefaultAIConfig). Chat and the chat bots build their connector through
+// this; GetConnectorOptions alone gives NewConnector the unsupported provider "livereview-default-ai".
+func (s *Storage) ResolveConnectorOptions(ctx context.Context, r *ConnectorRecord) (ConnectorOptions, error) {
+	if r.ProviderName != ManagedProviderName {
+		return s.GetConnectorOptions(ctx, r), nil
+	}
+	tier := r.GetSelectedModel()
+	if tier == "" {
+		tier = "default"
+	}
+	options, err := s.GetSystemManagedConfig(ctx, tier)
+	if err != nil {
+		return ConnectorOptions{}, fmt.Errorf("failed to resolve the LiveReview AI Model (tier %s): %w", tier, err)
+	}
+	if options.ModelConfig.Temperature == 0 {
+		options.ModelConfig.Temperature = 0.7 // as GetConnectorOptions defaults it
+	}
+	return options, nil
+}
+
 // GetProviderModels returns the available models for a provider
 func (s *Storage) GetProviderModels(ctx context.Context, provider Provider) []string {
 	if provider == ProviderOllama {
