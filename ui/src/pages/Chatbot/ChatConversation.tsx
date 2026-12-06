@@ -15,6 +15,7 @@ import { buildJsonExport, downloadJsonExport } from './jsonExport';
 import ProductionUrlWarning from '../../components/ProductionUrlWarning';
 import { ChatActionCard } from './ChatActionCard';
 import { ChatErrorBlockquote } from './ChatErrorHandling';
+import { isFreeAllowanceUsedError } from '../../utils/aiProviderErrors';
 
 const GRANULARITY_OPTIONS: { value: Granularity; label: string }[] = [
   { value: 'day', label: 'Day' },
@@ -803,6 +804,8 @@ export const ChatConversation: React.FC<{ surface: ChatSurface }> = ({ surface }
   // it. Keyed per chart instance since one message can carry several charts.
   const chartViewsRef = useRef<Map<string, View>>(new Map());
   const [showAISetup, setShowAISetup] = useState(false);
+  // Why chat needs an AI provider: none configured, or (AppSumo) the free LOC on our model is used up.
+  const [aiSetupReason, setAISetupReason] = useState<'missing' | 'allowance_used'>('missing');
   const [dismissedProdUrlWarning, setDismissedProdUrlWarning] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -991,7 +994,24 @@ export const ChatConversation: React.FC<{ surface: ChatSurface }> = ({ surface }
       setIsLoading(false);
     } catch (err: any) {
       const errMsg = err?.response?.data?.error || err?.message || 'Request failed';
+      // The free LOC on our model is used up and the org has no AI key of its own: show the server's own answer.
+      // It names no "AI connector", so without this it fell through to "Network Error".
+      if (isFreeAllowanceUsedError(errMsg)) {
+        setAISetupReason('allowance_used');
+        setShowAISetup(true);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: generateId(),
+            role: 'assistant',
+            text: errMsg,
+          },
+        ]);
+        setIsLoading(false);
+        return;
+      }
       if (errMsg.toLowerCase().includes('ai connector')) {
+        setAISetupReason('missing');
         setShowAISetup(true);
         setMessages((prev) => [
           ...prev,
@@ -1180,8 +1200,17 @@ export const ChatConversation: React.FC<{ surface: ChatSurface }> = ({ surface }
           {showAISetup && (
             <div className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-800 border border-slate-700 rounded-xl px-4 py-3">
               <div>
-                <p className="text-sm font-medium text-slate-200">No AI provider configured</p>
-                <p className="text-xs text-slate-400 mt-0.5">This chatbot needs an AI provider to work. Add one to start chatting.</p>
+                {aiSetupReason === 'allowance_used' ? (
+                  <>
+                    <p className="text-sm font-medium text-slate-200">Your free LOC on our model is used up</p>
+                    <p className="text-xs text-slate-400 mt-0.5">Add your own AI provider key to keep chatting with Livi.</p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-sm font-medium text-slate-200">No AI provider configured</p>
+                    <p className="text-xs text-slate-400 mt-0.5">This chatbot needs an AI provider to work. Add one to start chatting.</p>
+                  </>
+                )}
               </div>
               <button
                 onClick={() => navigate('/ai')}
