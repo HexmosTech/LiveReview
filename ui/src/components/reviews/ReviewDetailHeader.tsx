@@ -6,7 +6,7 @@ import { reviewStatusBadge, SourceIcon } from '../../utils/reviewDisplay';
 import { getStatusText } from '../../api/reviews';
 import { RelativeTime, Icons, Tooltip } from '../UIPrimitives';
 import { RiskAssessment, RiskAssessmentDetails } from './RiskAssessment';
-import { ProductionSignals } from './ProductionSignals';
+import { ProductionSignals, SentrySignalsArtifact, NewRelicSignalsArtifact, DatadogSignalsArtifact } from './ProductionSignals';
 import {
     COMMITS_PREVIEW_LIMIT,
     formatDuration,
@@ -88,6 +88,8 @@ const ProductionSignalsHeaderStat: React.FC<{
     );
 };
 
+export type HeaderDrawerPanel = 'details' | 'signals' | 'tools';
+
 export interface ReviewDetailHeaderProps {
     reviewId?: number;
     review: Review;
@@ -109,6 +111,13 @@ export interface ReviewDetailHeaderProps {
     securityHeaderStat?: React.ReactNode;
     repositoryBlock?: React.ReactNode;
     securityDetailsPanel?: React.ReactNode;
+    initialProductionSignals?: {
+        sentry?: SentrySignalsArtifact | null;
+        newrelic?: NewRelicSignalsArtifact | null;
+        datadog?: DatadogSignalsArtifact | null;
+    };
+    defaultDetailsExpanded?: boolean;
+    defaultExpandedPanel?: HeaderDrawerPanel | null;
 }
 
 export const ReviewDetailHeader: React.FC<ReviewDetailHeaderProps> = ({
@@ -132,10 +141,28 @@ export const ReviewDetailHeader: React.FC<ReviewDetailHeaderProps> = ({
     securityHeaderStat,
     repositoryBlock,
     securityDetailsPanel,
+    initialProductionSignals,
+    defaultDetailsExpanded = false,
+    defaultExpandedPanel = null,
 }) => {
-    const [detailsExpanded, setDetailsExpanded] = useState(false);
-    const [toolExpanded, setToolExpanded] = useState(false);
+    const [expandedPanel, setExpandedPanel] = useState<HeaderDrawerPanel | null>(
+        defaultExpandedPanel ?? (defaultDetailsExpanded ? 'details' : null)
+    );
     const [allCommitsShown, setAllCommitsShown] = useState(false);
+
+    const togglePanel = (panel: HeaderDrawerPanel) => {
+        setExpandedPanel((prev) => (prev === panel ? null : panel));
+    };
+
+    const detailsExpanded = expandedPanel === 'details';
+    const signalsExpanded = expandedPanel === 'signals';
+    const toolExpanded = expandedPanel === 'tools';
+
+    const hasProductionSignals =
+        (sentrySignalsCount || 0) +
+        (newrelicSignalsCount || 0) +
+        (datadogSignalsCount || 0) +
+        (datadogServiceSignalsCount || 0) > 0;
 
     const statusBadge = reviewStatusBadge(review.status);
     const toolsConfigSource = review.metadata?.tools_config_source as ToolsConfigSource | undefined;
@@ -148,6 +175,7 @@ export const ReviewDetailHeader: React.FC<ReviewDetailHeaderProps> = ({
     const toolsDrawerContainerClass = `border-t border-slate-700/50 bg-slate-900/30 flex flex-col ${
         hasToolPagination ? 'md:min-h-[344px]' : ''
     }`;
+    const signalsDrawerContainerClass = 'border-t border-slate-700/50 bg-slate-900/30 flex flex-col';
 
     return (
         <div className="mb-4 bg-slate-800/80 rounded-xl border border-slate-700/70 overflow-hidden">
@@ -200,19 +228,18 @@ export const ReviewDetailHeader: React.FC<ReviewDetailHeaderProps> = ({
 
                 {/* Details toggle */}
                 <div
-                    onClick={() => { setDetailsExpanded(v => !v); setToolExpanded(false); }}
+                    onClick={() => togglePanel('details')}
                     onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            setDetailsExpanded(v => !v);
-                            setToolExpanded(false);
+                            togglePanel('details');
                         }
                     }}
                     role="button"
                     tabIndex={0}
                     aria-expanded={detailsExpanded}
                     aria-label="Toggle review details"
-                    className="shrink-0 flex items-center gap-2.5 px-3.5 self-stretch cursor-pointer group select-none hover:bg-slate-700/30 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500/60"
+                    className={`shrink-0 flex items-center gap-2.5 px-3.5 self-stretch cursor-pointer group select-none transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-slate-500/60 ${detailsExpanded ? 'bg-slate-700/35' : 'hover:bg-slate-700/30'}`}
                     title="Toggle review details"
                 >
                     <p className="text-xs text-slate-300 whitespace-nowrap">
@@ -241,14 +268,6 @@ export const ReviewDetailHeader: React.FC<ReviewDetailHeaderProps> = ({
                     </div>
 
                     {securityHeaderStat}
-
-                    <ProductionSignalsHeaderStat
-                        sentryFiles={sentrySignalsCount}
-                        newrelicFiles={newrelicSignalsCount}
-                        datadogFiles={datadogSignalsCount}
-                        datadogServices={datadogServiceSignalsCount}
-                    />
-
                     {(review.metadata?.pr_link_policy || review.prMrUrl) && (
                         <div className="shrink-0 flex flex-col justify-center leading-tight">
                             <span className="text-[11px] text-slate-400 whitespace-nowrap">Auto-approve</span>
@@ -266,61 +285,94 @@ export const ReviewDetailHeader: React.FC<ReviewDetailHeaderProps> = ({
                     </svg>
                 </div>
 
-                {/* Static Analysis tools summary toggle */}
-                {showToolsDropdown && (
-                    <div
-                        onClick={() => { setToolExpanded(v => !v); setDetailsExpanded(false); }}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                setToolExpanded(v => !v);
-                                setDetailsExpanded(false);
-                            }
-                        }}
-                        role="button"
-                        tabIndex={0}
-                        aria-expanded={toolExpanded}
-                        aria-label="Toggle SAST tools"
-                        className="ml-auto shrink-0 flex items-center gap-2.5 px-3.5 self-stretch cursor-pointer group select-none hover:bg-slate-700/30 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-slate-500/60"
-                        title={toolsConfigTitle ? `Config: ${toolsConfigTitle}` : 'Toggle SAST tools'}
-                    >
-                        <p className="text-xs text-slate-300 whitespace-nowrap">
-                            <strong className="font-semibold text-slate-100">{effectiveToolAccounting?.toolsExecuted ?? effectiveToolAccounting?.toolBreakdown?.length ?? 0}</strong> Tools
-                            {effectiveToolAccounting?.toolBreakdown?.some(t => t.status === 'pending' || t.status === 'running') ? (
-                                <span className="text-blue-400 ml-1 animate-pulse">· running</span>
-                            ) : (effectiveToolAccounting?.totalCommentsGenerated ?? 0) > 0 ? (
-                                <span className="text-slate-500 ml-1">· {effectiveToolAccounting?.totalCommentsGenerated} findings</span>
-                            ) : (
-                                <span className="text-slate-500 ml-1">· clean</span>
-                            )}
-                        </p>
-
-                        <svg
-                            className={`w-3.5 h-3.5 text-slate-400 group-hover:text-slate-200 transition-all duration-200 ${toolExpanded ? 'rotate-180' : 'rotate-0'}`}
-                            fill="none" stroke="currentColor" viewBox="0 0 24 24"
+                {/* Right-side drawer toggles + status badge */}
+                <div className="ml-auto shrink-0 flex items-stretch">
+                    {/* Production Signals toggle */}
+                    {hasProductionSignals && (
+                        <div
+                            onClick={() => togglePanel('signals')}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    togglePanel('signals');
+                                }
+                            }}
+                            role="button"
+                            tabIndex={0}
+                            aria-expanded={signalsExpanded}
+                            aria-label="Toggle production signals"
+                            className={`shrink-0 flex items-center gap-2 px-3.5 self-stretch cursor-pointer group select-none border-l border-slate-700/40 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-slate-500/60 ${signalsExpanded ? 'bg-slate-700/35' : 'hover:bg-slate-700/30'}`}
                         >
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                        </svg>
-                    </div>
-                )}
-
-                {/* Status badge */}
-                <div className={`shrink-0 flex items-center px-3.5 self-stretch ${!showToolsDropdown ? 'ml-auto' : ''}`}>
-                    {(review.status as string) === 'partial' ? (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold leading-5 whitespace-nowrap bg-amber-950/40 text-amber-400 border border-amber-600/50">
-                            Partial
-                        </span>
-                    ) : (
-                        <span
-                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold leading-5 whitespace-nowrap"
-                            style={{ color: statusBadge.color, border: `1px solid ${statusBadge.borderColor}` }}
-                        >
-                            {review.status === 'in_progress' && (
-                                <svg className="animate-spin w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"/></svg>
-                            )}
-                            {getStatusText(review.status)}
-                        </span>
+                            <ProductionSignalsHeaderStat
+                                sentryFiles={sentrySignalsCount}
+                                newrelicFiles={newrelicSignalsCount}
+                                datadogFiles={datadogSignalsCount}
+                                datadogServices={datadogServiceSignalsCount}
+                            />
+                            <svg
+                                className={`w-3.5 h-3.5 text-slate-400 group-hover:text-slate-200 transition-all duration-200 ${signalsExpanded ? 'rotate-180' : 'rotate-0'}`}
+                                fill="none" stroke="currentColor" viewBox="0 0 24 24"
+                            >
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                            </svg>
+                        </div>
                     )}
+
+                    {/* Static Analysis tools summary toggle */}
+                    {showToolsDropdown && (
+                        <div
+                            onClick={() => togglePanel('tools')}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    togglePanel('tools');
+                                }
+                            }}
+                            role="button"
+                            tabIndex={0}
+                            aria-expanded={toolExpanded}
+                            aria-label="Toggle SAST tools"
+                            className={`shrink-0 flex items-center gap-2.5 px-3.5 self-stretch cursor-pointer group select-none border-l border-slate-700/40 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-slate-500/60 ${toolExpanded ? 'bg-slate-700/35' : 'hover:bg-slate-700/30'}`}
+                            title={toolsConfigTitle ? `Config: ${toolsConfigTitle}` : 'Toggle SAST tools'}
+                        >
+                            <p className="text-xs text-slate-300 whitespace-nowrap">
+                                <strong className="font-semibold text-slate-100">{effectiveToolAccounting?.toolsExecuted ?? effectiveToolAccounting?.toolBreakdown?.length ?? 0}</strong> Tools
+                                {effectiveToolAccounting?.toolBreakdown?.some(t => t.status === 'pending' || t.status === 'running') ? (
+                                    <span className="text-blue-400 ml-1 animate-pulse">· running</span>
+                                ) : (effectiveToolAccounting?.totalCommentsGenerated ?? 0) > 0 ? (
+                                    <span className="text-slate-500 ml-1">· {effectiveToolAccounting?.totalCommentsGenerated} findings</span>
+                                ) : (
+                                    <span className="text-slate-500 ml-1">· clean</span>
+                                )}
+                            </p>
+
+                            <svg
+                                className={`w-3.5 h-3.5 text-slate-400 group-hover:text-slate-200 transition-all duration-200 ${toolExpanded ? 'rotate-180' : 'rotate-0'}`}
+                                fill="none" stroke="currentColor" viewBox="0 0 24 24"
+                            >
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                            </svg>
+                        </div>
+                    )}
+
+                    {/* Status badge */}
+                    <div className="shrink-0 flex items-center px-3.5 self-stretch border-l border-slate-700/40">
+                        {(review.status as string) === 'partial' ? (
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold leading-5 whitespace-nowrap bg-amber-950/40 text-amber-400 border border-amber-600/50">
+                                Partial
+                            </span>
+                        ) : (
+                            <span
+                                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold leading-5 whitespace-nowrap"
+                                style={{ color: statusBadge.color, border: `1px solid ${statusBadge.borderColor}` }}
+                            >
+                                {review.status === 'in_progress' && (
+                                    <svg className="animate-spin w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"/></svg>
+                                )}
+                                {getStatusText(review.status)}
+                            </span>
+                        )}
+                    </div>
                 </div>
             </div>
 
@@ -478,11 +530,21 @@ export const ReviewDetailHeader: React.FC<ReviewDetailHeaderProps> = ({
                             </div>
                         </div>
 
-                        {/* Production signals */}
-                        <div className="md:col-span-12 bg-slate-900/60 border border-slate-700/50 rounded-lg p-3.5">
-                            <div className="text-xs">
-                                <ProductionSignals reviewId={reviewId ?? review.id} />
-                            </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Production Signals drawer */}
+            {signalsExpanded && hasProductionSignals && (
+                <div className={signalsDrawerContainerClass}>
+                    <div className="p-4 flex-1 flex flex-col">
+                        <div className="bg-slate-900/60 border border-slate-700/50 rounded-lg p-4 text-xs">
+                            <ProductionSignals
+                                reviewId={reviewId ?? review.id}
+                                initialSentryArtifact={initialProductionSignals?.sentry}
+                                initialNewRelicArtifact={initialProductionSignals?.newrelic}
+                                initialDatadogArtifact={initialProductionSignals?.datadog}
+                            />
                         </div>
 
                         {securityDetailsPanel && (

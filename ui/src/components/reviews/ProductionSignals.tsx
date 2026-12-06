@@ -17,7 +17,7 @@ interface ProductionSignalFile {
   sentry_issue_url?: string;
 }
 
-interface SentrySignalsArtifact {
+export interface SentrySignalsArtifact {
   matches: ProductionSignalFile[];
 }
 
@@ -34,7 +34,7 @@ interface NewRelicSignalFile {
   detail_url?: string;
 }
 
-interface NewRelicSignalsArtifact {
+export interface NewRelicSignalsArtifact {
   matches: NewRelicSignalFile[];
 }
 
@@ -54,7 +54,7 @@ interface DatadogSignalFile {
   detail_url?: string;
 }
 
-interface DatadogSignalsArtifact {
+export interface DatadogSignalsArtifact {
   matches: DatadogSignalFile[];
   service_signals: DatadogServiceSignal[];
 }
@@ -111,13 +111,36 @@ function describeNewRelicSignal(f: NewRelicSignalFile): string {
 // when none has data - no empty box, no error UI, since an org/repo with no production signals
 // connected is the common case, not an error state. The sources are shown as separate labeled
 // tables rather than merged, since their per-row metrics aren't directly comparable.
-export const ProductionSignals: React.FC<{ reviewId: number }> = ({ reviewId }) => {
-  const [sentryArtifact, setSentryArtifact] = useState<SentrySignalsArtifact | null>(null);
-  const [newrelicArtifact, setNewrelicArtifact] = useState<NewRelicSignalsArtifact | null>(null);
-  const [datadogArtifact, setDatadogArtifact] = useState<DatadogSignalsArtifact | null>(null);
+export interface ProductionSignalsProps {
+  reviewId: number;
+  initialSentryArtifact?: SentrySignalsArtifact | null;
+  initialNewRelicArtifact?: NewRelicSignalsArtifact | null;
+  initialDatadogArtifact?: DatadogSignalsArtifact | null;
+}
+
+export const ProductionSignals: React.FC<ProductionSignalsProps> = ({
+  reviewId,
+  initialSentryArtifact,
+  initialNewRelicArtifact,
+  initialDatadogArtifact,
+}) => {
+  const hasInitialArtifacts =
+    initialSentryArtifact !== undefined ||
+    initialNewRelicArtifact !== undefined ||
+    initialDatadogArtifact !== undefined;
+  const [sentryArtifact, setSentryArtifact] = useState<SentrySignalsArtifact | null>(initialSentryArtifact ?? null);
+  const [newrelicArtifact, setNewrelicArtifact] = useState<NewRelicSignalsArtifact | null>(initialNewRelicArtifact ?? null);
+  const [datadogArtifact, setDatadogArtifact] = useState<DatadogSignalsArtifact | null>(initialDatadogArtifact ?? null);
   const [showAllDatadogServiceSignals, setShowAllDatadogServiceSignals] = useState(false);
 
   useEffect(() => {
+    if (hasInitialArtifacts) {
+      setSentryArtifact(initialSentryArtifact ?? null);
+      setNewrelicArtifact(initialNewRelicArtifact ?? null);
+      setDatadogArtifact(initialDatadogArtifact ?? null);
+      setShowAllDatadogServiceSignals(false);
+      return;
+    }
     let cancelled = false;
     setSentryArtifact(null);
     setNewrelicArtifact(null);
@@ -150,7 +173,7 @@ export const ProductionSignals: React.FC<{ reviewId: number }> = ({ reviewId }) 
     return () => {
       cancelled = true;
     };
-  }, [reviewId]);
+  }, [reviewId, hasInitialArtifacts, initialSentryArtifact, initialNewRelicArtifact, initialDatadogArtifact]);
 
   const topSentryFiles = (sentryArtifact?.matches || [])
     .slice()

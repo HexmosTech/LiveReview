@@ -1,8 +1,25 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import DiffViewerPanel from '../../components/reviews/diffviewer/DiffViewerPanel';
+import { ReviewDetailHeader } from '../../components/reviews/ReviewDetailHeader';
+import {
+  SentrySignalsArtifact,
+  NewRelicSignalsArtifact,
+  DatadogSignalsArtifact,
+} from '../../components/reviews/ProductionSignals';
+import { riskAssessment, RiskScore } from '../../components/reviews/RiskAssessment';
+import { ToolAccountingData } from '../../components/reviews/ToolAnalysisCard';
 import { TAXONOMY_CATEGORIES } from '../../components/AutoApprove/taxonomyHelp';
-import { DiffReviewComment, DiffReviewCommentSeverity, DiffReviewFile, DiffReviewStatusResponse } from '../../types/reviews';
+import {
+  BlastRadiusReport,
+  DiffReviewComment,
+  DiffReviewCommentSeverity,
+  DiffReviewFile,
+  DiffReviewStatusResponse,
+  Review,
+  ReviewCommit,
+  ReviewSummary,
+} from '../../types/reviews';
 
 const buildMockHunkContent = (lines: string[]): string => lines.map((line) => `+${line}`).join('\n');
 
@@ -507,10 +524,284 @@ const MOCK_DIFF_REVIEW: DiffReviewStatusResponse = {
   files: MOCK_FILES,
 };
 
+const MOCK_SENTRY_SIGNALS: SentrySignalsArtifact = {
+  matches: [
+    {
+      file_path: 'src/auth/session.ts',
+      function_name: 'verifyToken',
+      error_count: 42,
+      blast_radius: 88,
+      sentry_issue_url: 'https://sentry.io/organizations/acme/issues/10421/',
+    },
+    {
+      file_path: 'src/services/orders.ts',
+      function_name: 'submitOrder',
+      error_count: 14,
+      blast_radius: 64,
+      sentry_issue_url: 'https://sentry.io/organizations/acme/issues/10388/',
+    },
+  ],
+};
+
+const MOCK_NEWRELIC_SIGNALS: NewRelicSignalsArtifact = {
+  matches: [
+    {
+      file_path: 'src/services/orders.ts',
+      function_name: 'submitOrder',
+      signal_type: 'p95_latency_ms',
+      value: 420,
+      event_count: 18,
+      detail_url: 'https://one.newrelic.com/nr1-core/errors-inbox/orders',
+    },
+    {
+      file_path: 'src/auth/session.ts',
+      function_name: 'fetchSessionUser',
+      signal_type: 'apdex_deficit',
+      value: 0.34,
+      event_count: 9,
+      detail_url: 'https://one.newrelic.com/nr1-core/apm-features/session',
+    },
+  ],
+};
+
+const MOCK_DATADOG_SIGNALS: DatadogSignalsArtifact = {
+  matches: [
+    {
+      file_path: 'src/auth/session.ts',
+      service_name: 'auth-service',
+      environment: 'prod',
+      function_name: 'verifyToken',
+      signal_type: 'datadog_error_count',
+      value: 31,
+      event_count: 31,
+      correlation_level: 'file',
+      detail_url: 'https://app.datadoghq.com/error-tracking?query=service%3Aauth-service',
+    },
+    {
+      file_path: 'src/services/orders.ts',
+      service_name: 'orders-api',
+      environment: 'prod',
+      function_name: 'submitOrder',
+      signal_type: 'datadog_db_query_time_ms',
+      value: 385,
+      event_count: 12,
+      correlation_level: 'file',
+      detail_url: 'https://app.datadoghq.com/apm/traces?query=service%3Aorders-api',
+    },
+  ],
+  service_signals: [
+    {
+      service_name: 'orders-api',
+      environment: 'prod',
+      signal_type: 'datadog_p95_latency_ms',
+      value: 640,
+      event_count: 42,
+      correlation_level: 'service',
+      service_url: 'https://app.datadoghq.com/apm/entity/service%3Aorders-api',
+      detail_url: 'https://app.datadoghq.com/apm/traces?query=service%3Aorders-api',
+    },
+    {
+      service_name: 'orders-api',
+      environment: 'prod',
+      signal_type: 'datadog_error_rate',
+      value: 0.048,
+      event_count: 27,
+      correlation_level: 'service',
+      service_url: 'https://app.datadoghq.com/apm/entity/service%3Aorders-api',
+      detail_url: 'https://app.datadoghq.com/error-tracking?query=service%3Aorders-api',
+    },
+    {
+      service_name: 'orders-api',
+      environment: 'prod',
+      signal_type: 'datadog_slo_burn',
+      value: 0.62,
+      event_count: 3,
+      correlation_level: 'service',
+      service_url: 'https://app.datadoghq.com/apm/entity/service%3Aorders-api',
+      detail_url: 'https://app.datadoghq.com/slo?query=service%3Aorders-api',
+    },
+    {
+      service_name: 'orders-api',
+      environment: 'prod',
+      signal_type: 'datadog_alert_violations',
+      value: 2,
+      event_count: 2,
+      correlation_level: 'service',
+      service_url: 'https://app.datadoghq.com/apm/entity/service%3Aorders-api',
+      detail_url: 'https://app.datadoghq.com/monitors/manage?q=service%3Aorders-api',
+    },
+    {
+      service_name: 'auth-service',
+      environment: 'prod',
+      peer_service: 'postgres-primary',
+      signal_type: 'datadog_dependency_errors',
+      value: 19,
+      event_count: 19,
+      correlation_level: 'dependency',
+      service_url: 'https://app.datadoghq.com/apm/entity/service%3Aauth-service',
+      detail_url: 'https://app.datadoghq.com/apm/traces?query=peer.service%3Apostgres-primary',
+    },
+  ],
+};
+
+const MOCK_BLAST_REPORT: BlastRadiusReport = {
+  Project: 'hexmos/livereview-sandbox',
+  GeneratedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+  Files: [
+    {
+      Path: 'src/auth/session.ts',
+      Hunks: [
+        {
+          FilePath: 'src/auth/session.ts',
+          Header: '@@ -1,0 +1,8 @@ export const verifyToken',
+          NewStart: 1,
+          NewLines: 8,
+          BlastRadiusRaw: 84,
+          BlastRadiusNorm: 88,
+          MaxBlastRadiusRaw: 84,
+          ReviewPriorityRaw: 76,
+          ReviewPriorityNorm: 82,
+          MaxReviewPriorityRaw: 76,
+          Combined: 86,
+          HygieneMultiplier: 1.15,
+          Weights: { BlastRadius: 0.6, ReviewPriority: 0.4 },
+          Signals: [
+            {
+              Name: 'Sentry errors',
+              Detail: '42 production errors in verifyToken https://sentry.io/organizations/acme/issues/10421/',
+              Points: 18,
+              Category: 'architecture',
+            },
+            {
+              Name: 'Datadog production errors',
+              Detail: '31 errors in auth-service (prod) https://app.datadoghq.com/error-tracking?query=service%3Aauth-service',
+              Points: 15,
+              Category: 'architecture',
+            },
+          ],
+          Symbols: [
+            {
+              QualifiedName: 'src/auth/session.ts.verifyToken',
+              Name: 'verifyToken',
+              Label: 'Function',
+              Method: 'calls',
+              BlastRadiusRaw: 84,
+              ReviewPriorityRaw: 76,
+              DirectCount: 14,
+              TransitiveCount: 41,
+              Signals: [
+                {
+                  Name: 'New Relic Apdex deficit',
+                  Detail: 'Apdex deficit 34% in fetchSessionUser https://one.newrelic.com/nr1-core/apm-features/session',
+                  Points: 10,
+                  Category: 'graph',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      Path: 'src/services/orders.ts',
+      Hunks: [
+        {
+          FilePath: 'src/services/orders.ts',
+          Header: '@@ -1,0 +1,6 @@ export function submitOrder',
+          NewStart: 1,
+          NewLines: 6,
+          BlastRadiusRaw: 58,
+          BlastRadiusNorm: 64,
+          MaxBlastRadiusRaw: 84,
+          ReviewPriorityRaw: 52,
+          ReviewPriorityNorm: 61,
+          MaxReviewPriorityRaw: 76,
+          Combined: 63,
+          HygieneMultiplier: 1.05,
+          Weights: { BlastRadius: 0.6, ReviewPriority: 0.4 },
+          Signals: [
+            {
+              Name: 'Datadog DB query time',
+              Detail: 'DB query p95 385ms in orders-api https://app.datadoghq.com/apm/traces?query=service%3Aorders-api',
+              Points: 12,
+              Category: 'architecture',
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+const MOCK_REVIEW: Review = {
+  id: 99999,
+  repository: 'HexmosTech/LiveReview',
+  branch: 'feat/production-signals-sandbox',
+  commitHash: 'a1b2c3d4',
+  status: 'completed',
+  triggerType: 'pr',
+  provider: 'github',
+  userEmail: 'dev@hexmos.com',
+  createdAt: new Date(Date.now() - 12 * 60_000).toISOString(),
+  startedAt: new Date(Date.now() - 12 * 60_000).toISOString(),
+  completedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+  orgId: 1,
+  metadata: {
+    tools_config_source: {
+      sources: ['org', 'lrc_policy'],
+      conflict_winner: 'lrc_policy',
+      lrc_updated_at: new Date(Date.now() - 86_400_000).toISOString(),
+    },
+  },
+};
+
+const MOCK_COMMITS: ReviewCommit[] = [
+  { ref: 'a1b2c3d4e5f6', refType: 'commit', createdAt: new Date(Date.now() - 15 * 60_000).toISOString(), message: 'feat: add session token verification' },
+  { ref: 'f6e5d4c3b2a1', refType: 'commit', createdAt: new Date(Date.now() - 45 * 60_000).toISOString(), message: 'fix: tighten order payload validation' },
+];
+
+const MOCK_SUMMARY: ReviewSummary = {
+  reviewId: 99999,
+  currentStatus: 'completed',
+  lastActivity: new Date(Date.now() - 10 * 60_000).toISOString(),
+  eventCounts: { batch: 3, completion: 1 },
+  batchCount: 3,
+};
+
+const MOCK_TOOL_ACCOUNTING: ToolAccountingData = {
+  totalToolCredits: 24,
+  toolsExecuted: 15,
+  totalCommentsGenerated: MOCK_FILES.reduce((sum, f) => sum + (f.comments?.length || 0), 0),
+  toolBreakdown: [
+    { toolName: 'gitleaks', creditsUsed: 2, commentsGenerated: 1, status: 'completed' },
+    { toolName: 'trufflehog', creditsUsed: 2, commentsGenerated: 1, status: 'completed' },
+    { toolName: 'semgrep', creditsUsed: 3, commentsGenerated: 3, status: 'completed' },
+    { toolName: 'bandit', creditsUsed: 2, commentsGenerated: 2, status: 'completed' },
+    { toolName: 'eslint', creditsUsed: 2, commentsGenerated: 4, status: 'completed' },
+    { toolName: 'trivy', creditsUsed: 2, commentsGenerated: 2, status: 'completed' },
+    { toolName: 'actionlint', creditsUsed: 1, commentsGenerated: 1, status: 'completed' },
+    { toolName: 'hadolint', creditsUsed: 1, commentsGenerated: 2, status: 'completed' },
+    { toolName: 'spectral', creditsUsed: 2, commentsGenerated: 2, status: 'completed' },
+    { toolName: 'govulncheck', creditsUsed: 2, commentsGenerated: 1, status: 'completed' },
+    { toolName: 'detect-secrets', creditsUsed: 1, commentsGenerated: 1, status: 'completed' },
+    { toolName: 'ruff', creditsUsed: 1, commentsGenerated: 0, status: 'clean' },
+    { toolName: 'checkov', creditsUsed: 1, commentsGenerated: 0, status: 'clean' },
+    { toolName: 'osv-scanner', creditsUsed: 1, commentsGenerated: 0, status: 'clean' },
+    { toolName: 'kube-linter', creditsUsed: 1, commentsGenerated: 0, status: 'clean' },
+  ],
+};
+
 const ReviewSandbox: React.FC = () => {
+  const [riskScores, setRiskScores] = useState<RiskScore[] | null>([
+    { path: 'src/auth/session.ts', score: 88 },
+    { path: 'src/services/orders.ts', score: 64 },
+  ]);
+
+  const risk = riskAssessment(MOCK_BLAST_REPORT, 'gave_up', true, riskScores);
+
   return (
     <div className="container mx-auto px-4 py-6">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700/70 bg-slate-800/80 px-4 py-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700/70 bg-slate-800/80 px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-3">
           <Link
             to="/reviews"
@@ -520,7 +811,7 @@ const ReviewSandbox: React.FC = () => {
           </Link>
           <span className="text-slate-600">|</span>
           <span className="text-sm font-semibold text-white">
-            {MOCK_DIFF_REVIEW.friendly_name}
+            UI Sandbox: Production Signals (Sentry / New Relic / Datadog) & Issue Filters
           </span>
           <span className="rounded-full border border-blue-400/40 bg-blue-500/20 px-2.5 py-0.5 text-[11px] font-medium text-blue-200">
             Mock UI Only (No API Calls)
@@ -529,7 +820,38 @@ const ReviewSandbox: React.FC = () => {
         <span className="text-xs text-slate-400">Route: /reviews/test</span>
       </div>
 
-      <DiffViewerPanel reviewId={99999} initialData={MOCK_DIFF_REVIEW} />
+      <ReviewDetailHeader
+        reviewId={99999}
+        review={MOCK_REVIEW}
+        summary={MOCK_SUMMARY}
+        events={[]}
+        eventSeverityCounts={{ high: 106, medium: 78, low: 13 }}
+        risk={risk}
+        policyApproved={null}
+        sentrySignalsCount={MOCK_SENTRY_SIGNALS.matches.length}
+        newrelicSignalsCount={MOCK_NEWRELIC_SIGNALS.matches.length}
+        datadogSignalsCount={MOCK_DATADOG_SIGNALS.matches.length}
+        datadogServiceSignalsCount={MOCK_DATADOG_SIGNALS.service_signals.length}
+        commits={MOCK_COMMITS}
+        commitsLoaded={true}
+        githubBaseUrl="https://github.com/HexmosTech/LiveReview"
+        showToolsDropdown={true}
+        effectiveToolAccounting={MOCK_TOOL_ACCOUNTING}
+        onViewAllEvents={() => {}}
+        defaultExpandedPanel="signals"
+        initialProductionSignals={{
+          sentry: MOCK_SENTRY_SIGNALS,
+          newrelic: MOCK_NEWRELIC_SIGNALS,
+          datadog: MOCK_DATADOG_SIGNALS,
+        }}
+      />
+
+      <DiffViewerPanel
+        reviewId={99999}
+        initialData={MOCK_DIFF_REVIEW}
+        blastReport={MOCK_BLAST_REPORT}
+        onRiskScores={setRiskScores}
+      />
     </div>
   );
 };

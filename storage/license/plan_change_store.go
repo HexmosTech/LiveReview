@@ -144,7 +144,6 @@ func (s *PlanChangeStore) ApplyImmediatePlanUpgradeWithDates(ctx context.Context
 				upgrade_loc_grant_current_cycle = 0,
 				upgrade_loc_grant_expires_at = NULL,
 				trial_readonly = FALSE,
-				trial_ends_at = NULL,
 				updated_at = NOW()
 			WHERE org_id = $2
 		`, targetPlanCode, orgID); err != nil {

@@ -44,6 +44,7 @@ UPDATE public.org_billing_state obs
 SET tool_credits_limit_month = (pc.monthly_loc_limit / 100000.0) * 50000.0
 FROM public.plan_catalog pc
 WHERE pc.plan_code = CASE WHEN obs.current_plan_code = 'team' THEN 'team_32usd' ELSE obs.current_plan_code END
+  AND pc.plan_code IN ('team_32usd', 'loc_200k', 'loc_400k', 'loc_800k', 'loc_1600k', 'loc_3200k')
   AND pc.monthly_loc_limit >= 100000
   AND obs.tool_credits_limit_month = 0.0;
 
