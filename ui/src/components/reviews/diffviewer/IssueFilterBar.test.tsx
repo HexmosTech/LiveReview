@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import IssueFilterBar from './IssueFilterBar';
 import {
@@ -104,25 +104,25 @@ describe('IssueFilterBar chip styling', () => {
     expect(mediumButton).toHaveAttribute('aria-pressed', 'false');
     expect(mediumButton).toHaveClass('focus:outline-none', 'bg-slate-900/50', 'text-slate-400');
 
-    // Active High confidence chip uses clearly visible blue without #eef6ff glare
+    // Active High confidence chip uses calm dark slate without #eef6ff glare
     const highButton = screen.getByRole('button', { name: /^High/i });
     expect(highButton).toHaveAttribute('aria-pressed', 'true');
-    expect(highButton).toHaveClass('focus:outline-none', 'border-blue-400/50', 'bg-blue-500/[0.16]', 'text-blue-200');
+    expect(highButton).toHaveClass('focus:outline-none', 'border-slate-600/80', 'bg-slate-800/80', 'text-slate-100');
     expect(highButton.className).not.toContain('#eef6ff');
     expect(highButton).not.toHaveClass('bg-blue-500/20');
 
     // Unselected static tool chip is dull
     const ruffButton = screen.getByRole('button', { name: /ruff/i });
     expect(ruffButton).toHaveAttribute('aria-pressed', 'false');
-    expect(ruffButton).toHaveClass('focus:outline-none', 'bg-slate-900/50', 'text-slate-400');
+    expect(ruffButton).toHaveClass('focus:outline-none', 'bg-slate-900/50', 'text-slate-400', 'opacity-60');
 
-    // Active AI Review chip uses clear enabled styling
+    // Active AI Review chip uses calm dark slate enabled styling
     const aiButton = screen.getByRole('button', { name: /AI Review/i });
     expect(aiButton).toHaveAttribute('aria-pressed', 'true');
-    expect(aiButton).toHaveClass('focus:outline-none', 'bg-blue-500/[0.16]', 'text-blue-200');
+    expect(aiButton).toHaveClass('focus:outline-none', 'bg-slate-800/80', 'text-slate-100');
   });
 
-  it('toggles expanded state and suppresses hover lock when Hide Filters is clicked', () => {
+  it('toggles expanded state cleanly, suppresses hover lock on Hide Filters/Escape, and clears on mouseLeave', () => {
     const filters = createDefaultIssueFilters();
     const facets = buildFilterFacets(mockFiles, filters);
 
@@ -149,18 +149,224 @@ describe('IssueFilterBar chip styling', () => {
     expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
     expect(filterBar).not.toHaveClass('expanded');
     expect(filterBar).not.toHaveClass('suppress-hover');
+    expect(filterBar).toHaveClass('sticky');
 
     fireEvent.click(toggleBtn);
     expect(screen.getByRole('button', { name: /Hide Filters/i })).toHaveAttribute('aria-expanded', 'true');
-    expect(filterBar).toHaveClass('expanded');
+    expect(filterBar).toHaveClass('expanded', 'sticky');
     expect(filterBar).not.toHaveClass('suppress-hover');
 
     fireEvent.click(screen.getByRole('button', { name: /Hide Filters/i }));
     expect(screen.getByRole('button', { name: /Open Filters/i })).toHaveAttribute('aria-expanded', 'false');
     expect(filterBar).not.toHaveClass('expanded');
-    expect(filterBar).toHaveClass('suppress-hover');
+    expect(filterBar).toHaveClass('suppress-hover', 'sticky');
 
     fireEvent.mouseLeave(filterBar);
     expect(filterBar).not.toHaveClass('suppress-hover');
+
+    fireEvent.click(screen.getByRole('button', { name: /Open Filters/i }));
+    expect(filterBar).toHaveClass('expanded');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(filterBar).not.toHaveClass('expanded');
+    expect(filterBar).toHaveClass('suppress-hover');
+  });
+
+  it('hides Source when no SAST tools triggered, and renders Source after Classification when SAST tools exist', () => {
+    const aiOnlyFiles: DiffReviewFile[] = [
+      {
+        file_path: 'src/app.py',
+        hunks: [],
+        comments: [
+          {
+            line: 10,
+            content: 'SQL injection risk',
+            severity: 'critical',
+            confidence: 'high',
+            type: 'risk',
+            category: 'Security',
+            subcategory: 'Injection',
+            source: 'ai',
+          },
+        ],
+      },
+    ];
+    const aiFilters = createDefaultIssueFilters();
+    const aiFacets = buildFilterFacets(aiOnlyFiles, aiFilters);
+
+    const { rerender } = render(
+      <IssueFilterBar
+        reviewId={12557}
+        filters={aiFilters}
+        facets={aiFacets}
+        onToggleSeverity={jest.fn()}
+        onToggleConfidence={jest.fn()}
+        onToggleType={jest.fn()}
+        onToggleCategory={jest.fn()}
+        onToggleSubcategory={jest.fn()}
+        onToggleTool={jest.fn()}
+        onReset={jest.fn()}
+        onCopyVisibleIssues={jest.fn()}
+        copyStatus="idle"
+      />
+    );
+
+    expect(screen.queryByText(/^Source$/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Hover or open to browse all filter options/i)).not.toBeInTheDocument();
+
+    const mixedFacets = buildFilterFacets(mockFiles, createDefaultIssueFilters());
+    rerender(
+      <IssueFilterBar
+        reviewId={12557}
+        filters={createDefaultIssueFilters()}
+        facets={mixedFacets}
+        onToggleSeverity={jest.fn()}
+        onToggleConfidence={jest.fn()}
+        onToggleType={jest.fn()}
+        onToggleCategory={jest.fn()}
+        onToggleSubcategory={jest.fn()}
+        onToggleTool={jest.fn()}
+        onReset={jest.fn()}
+        onCopyVisibleIssues={jest.fn()}
+        copyStatus="idle"
+      />
+    );
+
+    const classificationHeading = screen.getByText(/^Classification$/i);
+    const sourceHeading = screen.getByText(/^Source$/i);
+    expect(Boolean(classificationHeading.compareDocumentPosition(sourceHeading) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(screen.getByRole('button', { name: /AI Review/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /SAST Tools/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ruff/i })).toBeInTheDocument();
+
+    const sortFiles: DiffReviewFile[] = [
+      {
+        file_path: 'src/app.py',
+        hunks: [],
+        comments: [
+          { line: 1, content: 'A1', severity: 'info', category: 'Alpha', subcategory: 'LowSub', source: 'ai' },
+          { line: 2, content: 'B1', severity: 'warning', category: 'Beta', subcategory: 'TopSub', tool_name: 'toptool', tool_category: 'HighCat', source: 'tool' },
+          { line: 3, content: 'B2', severity: 'warning', category: 'Beta', subcategory: 'TopSub', tool_name: 'toptool', tool_category: 'HighCat', source: 'tool' },
+          { line: 4, content: 'B3', severity: 'warning', category: 'Beta', subcategory: 'OtherSub', tool_name: 'lowtool', tool_category: 'LowCat', source: 'tool' },
+        ],
+      },
+    ];
+    rerender(
+      <IssueFilterBar
+        reviewId={12557}
+        filters={createDefaultIssueFilters()}
+        facets={buildFilterFacets(sortFiles, createDefaultIssueFilters())}
+        onToggleSeverity={jest.fn()}
+        onToggleConfidence={jest.fn()}
+        onToggleType={jest.fn()}
+        onToggleCategory={jest.fn()}
+        onToggleSubcategory={jest.fn()}
+        onToggleTool={jest.fn()}
+        onReset={jest.fn()}
+        onCopyVisibleIssues={jest.fn()}
+        copyStatus="idle"
+      />
+    );
+
+    const betaCat = screen.getByRole('button', { name: /Beta/i });
+    const alphaCat = screen.getByRole('button', { name: /Alpha/i });
+    expect(Boolean(betaCat.compareDocumentPosition(alphaCat) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+    const topSub = screen.getByRole('button', { name: /TopSub/i });
+    const otherSub = screen.getByRole('button', { name: /OtherSub/i });
+    expect(Boolean(topSub.compareDocumentPosition(otherSub) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+    const highSastCat = screen.getByRole('button', { name: /HighCat/i });
+    const lowSastCat = screen.getByRole('button', { name: /LowCat/i });
+    expect(Boolean(highSastCat.compareDocumentPosition(lowSastCat) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  });
+
+  it('transitions from Open Filters to Hide Filters after hover delay so scrolling flows naturally', () => {
+    jest.useFakeTimers();
+    try {
+      const filters = createDefaultIssueFilters();
+      const facets = buildFilterFacets(mockFiles, filters);
+
+      const { container } = render(
+        <IssueFilterBar
+          reviewId={12557}
+          filters={filters}
+          facets={facets}
+          onToggleSeverity={jest.fn()}
+          onToggleConfidence={jest.fn()}
+          onToggleType={jest.fn()}
+          onToggleCategory={jest.fn()}
+          onToggleSubcategory={jest.fn()}
+          onToggleTool={jest.fn()}
+          onReset={jest.fn()}
+          onCopyVisibleIssues={jest.fn()}
+          copyStatus="idle"
+        />
+      );
+
+      const filterBar = container.querySelector('[data-issue-filter-bar]') as HTMLElement;
+
+      // Brief fly-by hover must not expand immediately
+      fireEvent.mouseEnter(filterBar);
+      act(() => {
+        jest.advanceTimersByTime(150);
+      });
+      expect(filterBar).not.toHaveClass('expanded');
+      expect(filterBar).toHaveClass('sticky');
+      fireEvent.mouseLeave(filterBar);
+      act(() => {
+        jest.advanceTimersByTime(300);
+      });
+      expect(filterBar).not.toHaveClass('expanded');
+
+      // Sustained hover opens as a sticky overlay in front of code without flipping Open Filters -> Hide Filters
+      const scrollSpy = jest.fn();
+      filterBar.scrollIntoView = scrollSpy;
+      fireEvent.mouseEnter(filterBar);
+      act(() => {
+        jest.advanceTimersByTime(300);
+      });
+      expect(screen.getByRole('button', { name: /Open Filters/i })).toHaveAttribute('aria-expanded', 'false');
+      expect(filterBar).toHaveClass('hover-open', 'sticky');
+      expect(filterBar).not.toHaveClass('expanded');
+      expect(scrollSpy).not.toHaveBeenCalled();
+
+      // Moving cursor outside closes a hover-opened bar after the close delay
+      fireEvent.mouseLeave(filterBar);
+      act(() => {
+        jest.advanceTimersByTime(300);
+      });
+      expect(filterBar).not.toHaveClass('hover-open');
+      expect(filterBar).toHaveClass('sticky');
+      expect(screen.getByRole('button', { name: /Open Filters/i })).toBeInTheDocument();
+
+      // Clicking Open Filters while hover-open pins it open (Hide Filters + sticky 70% overlay) without scrolling page up
+      fireEvent.mouseEnter(filterBar);
+      act(() => {
+        jest.advanceTimersByTime(300);
+      });
+      expect(filterBar).toHaveClass('hover-open');
+      fireEvent.click(screen.getByRole('button', { name: /Open Filters/i }));
+      expect(filterBar).toHaveClass('expanded', 'sticky');
+      expect(filterBar).not.toHaveClass('hover-open');
+      expect(scrollSpy).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: /Hide Filters/i })).toHaveAttribute('aria-expanded', 'true');
+
+      // Stays open after cursor leaves while click-pinned, until Hide Filters is clicked
+      fireEvent.mouseLeave(filterBar);
+      act(() => {
+        jest.advanceTimersByTime(400);
+      });
+      expect(filterBar).toHaveClass('expanded');
+      fireEvent.click(screen.getByRole('button', { name: /Hide Filters/i }));
+      expect(filterBar).not.toHaveClass('expanded');
+      expect(filterBar).toHaveClass('suppress-hover');
+      fireEvent.mouseEnter(filterBar);
+      act(() => {
+        jest.advanceTimersByTime(400);
+      });
+      expect(filterBar).not.toHaveClass('hover-open');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

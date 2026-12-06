@@ -13,7 +13,7 @@
 // Colors use LiveReview's own Tailwind slate/blue palette rather than git-lrc's
 // literal VS-Code rgba values (an agreed exception — everything else here,
 // including the exact copy, spacing rhythm, and transition timing, is a direct port).
-import React, { useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import classNames from 'classnames';
 import { Button } from '../../UIPrimitives';
 import { CategoryGroup, FacetOption, FilterFacets, hasActiveIssueFilters, IssueFilters } from './issueFilters';
@@ -22,15 +22,15 @@ import VoteButtons from './VoteButtons';
 const CHIP_FOCUS_CLASS =
   'focus:outline-none focus-visible:ring-1 focus-visible:ring-slate-400/50';
 const CHIP_BASE_CLASS =
-  `inline-flex min-h-[32px] items-center gap-2 rounded-md border px-2.5 text-xs font-semibold transition-colors cursor-pointer ${CHIP_FOCUS_CLASS}`;
+  `inline-flex min-h-[30px] items-center gap-2 rounded-md border px-2.5 text-xs font-semibold transition-colors cursor-pointer ${CHIP_FOCUS_CLASS}`;
 const CHIP_ACTIVE_CLASS =
-  'border-blue-400/50 bg-blue-500/[0.16] text-blue-200 hover:bg-blue-500/20 hover:border-blue-400/60';
+  'border-slate-600/80 bg-slate-800/80 text-slate-100 hover:border-slate-500 hover:bg-slate-700/80 hover:text-white';
 const CHIP_PARTIAL_CLASS =
-  'border-blue-500/40 bg-blue-500/[0.10] text-blue-200/90 hover:bg-blue-500/[0.14]';
+  'border-slate-600/60 bg-slate-800/50 text-slate-300 hover:bg-slate-800/75';
 const CHIP_SUB_ACTIVE_CLASS =
-  'border-blue-400/45 bg-blue-500/[0.15] text-blue-200 hover:bg-blue-500/20';
+  'border-blue-500/40 bg-blue-500/10 text-blue-200 hover:border-blue-400/60 hover:bg-blue-500/20';
 const CHIP_INACTIVE_CLASS =
-  'border-slate-700/70 bg-slate-900/50 text-slate-400 hover:border-slate-600 hover:bg-slate-800/60 hover:text-slate-200';
+  'border-slate-700/70 bg-slate-900/50 text-slate-400 opacity-60 hover:opacity-90 hover:border-slate-600 hover:bg-slate-800/60 hover:text-slate-200';
 const CHIP_PILL_ACTIVE_CLASS = 'bg-white/10 text-current';
 const CHIP_PILL_INACTIVE_CLASS = 'bg-slate-800/80 text-slate-400';
 
@@ -83,12 +83,15 @@ const Chip: React.FC<{ option: FacetOption; onClick: () => void; severityClass?:
   </button>
 );
 
+const FILTER_ROW_GRID_CLASS = 'grid grid-cols-[108px_1fr] items-start gap-3';
+const FILTER_ROW_LABEL_CLASS = 'pt-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500';
+
 const FacetSection: React.FC<{ title: string; options: FacetOption[]; onToggle: (value: string) => void }> = ({ title, options, onToggle }) => {
   if (options.length === 0) return null;
   return (
-    <div className="grid grid-cols-[minmax(120px,156px)_1fr] items-start gap-2.5">
-      <span className="pt-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">{title}</span>
-      <div className="flex flex-wrap gap-2">
+    <div className={FILTER_ROW_GRID_CLASS}>
+      <span className={FILTER_ROW_LABEL_CLASS}>{title}</span>
+      <div className="flex flex-wrap gap-1.5">
         {options.map((opt) => <Chip key={opt.value} option={opt} onClick={() => onToggle(opt.value)} />)}
       </div>
     </div>
@@ -101,6 +104,44 @@ interface ToolCategoryGroup {
   tools: FacetOption[];
 }
 
+function sortByCountDesc<T extends { count: number }>(items: T[], getLabel: (item: T) => string): T[] {
+  return [...items].sort((a, b) => b.count - a.count || getLabel(a).localeCompare(getLabel(b)));
+}
+
+function getColumnCountFromWidth(): number {
+  if (typeof window === 'undefined') return 2;
+  return window.innerWidth >= 768 ? 2 : 1;
+}
+
+function useResponsiveColumnCount(): number {
+  const [cols, setCols] = useState<number>(getColumnCountFromWidth);
+  useEffect(() => {
+    const onResize = () => setCols(getColumnCountFromWidth());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  return cols;
+}
+
+function balanceIntoColumns<T>(items: T[], colCount: number, getWeight: (item: T) => number): T[][] {
+  const effectiveCols = Math.max(1, Math.min(colCount, items.length));
+  const columns: T[][] = Array.from({ length: effectiveCols }, (): T[] => []);
+  const weights = new Array<number>(effectiveCols).fill(0);
+
+  items.forEach((item) => {
+    let minIdx = 0;
+    for (let i = 1; i < effectiveCols; i++) {
+      if (weights[i] < weights[minIdx]) {
+        minIdx = i;
+      }
+    }
+    columns[minIdx].push(item);
+    weights[minIdx] += getWeight(item);
+  });
+
+  return columns;
+}
+
 const SourceSection: React.FC<{
   tools: FacetOption[];
   onToggleTool: (value: string) => void;
@@ -109,6 +150,7 @@ const SourceSection: React.FC<{
 
   const aiOption = tools.find((t) => t.value === 'ai');
   const staticTools = tools.filter((t) => t.value !== 'ai');
+  if (staticTools.length === 0) return null;
 
   const groupsMap = new Map<string, ToolCategoryGroup>();
   staticTools.forEach((tool) => {
@@ -119,7 +161,13 @@ const SourceSection: React.FC<{
     groupsMap.set(cat, group);
   });
 
-  const orderedCategories = [...groupsMap.values()].sort((a, b) => a.category.localeCompare(b.category));
+  const orderedCategories = sortByCountDesc(
+    [...groupsMap.values()].map((group) => ({
+      ...group,
+      tools: sortByCountDesc(group.tools, (t) => t.label),
+    })),
+    (g) => g.category
+  );
 
   const totalStaticCount = staticTools.reduce((acc, t) => acc + t.count, 0);
   const isAllStaticActive = staticTools.length > 0 && staticTools.every((t) => t.active);
@@ -144,11 +192,14 @@ const SourceSection: React.FC<{
     });
   };
 
+  const colCount = useResponsiveColumnCount();
+  const sastColumns = balanceIntoColumns(orderedCategories, colCount, (g) => 2 + g.tools.length);
+
   return (
-    <div className="grid grid-cols-[minmax(120px,156px)_1fr] items-start gap-2.5">
-      <span className="pt-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">Source</span>
-      <div className="grid gap-3">
-        {/* Row 1: AI Review */}
+    <div className={classNames(FILTER_ROW_GRID_CLASS, 'pt-3.5')}>
+      <span className={FILTER_ROW_LABEL_CLASS}>Source</span>
+      <div className="grid gap-3.5">
+        {/* Line 1: AI Review */}
         {aiOption && (
           <div className="flex items-center">
             <button
@@ -157,7 +208,7 @@ const SourceSection: React.FC<{
               aria-pressed={aiOption.active}
               title={aiOption.active ? 'Disable AI Review comments' : 'Enable AI Review comments'}
               className={classNames(
-                'inline-flex min-h-[34px] items-center gap-2 rounded-md border px-3 text-[13px] font-bold transition-colors cursor-pointer',
+                'inline-flex min-h-[32px] items-center gap-2 rounded-md border px-3 text-[13px] font-bold transition-colors cursor-pointer',
                 CHIP_FOCUS_CLASS,
                 aiOption.active ? CHIP_ACTIVE_CLASS : CHIP_INACTIVE_CLASS
               )}
@@ -165,7 +216,7 @@ const SourceSection: React.FC<{
               <span>AI Review</span>
               <span
                 className={classNames(
-                  'inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-bold',
+                  'inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-bold tabular-nums',
                   aiOption.active ? CHIP_PILL_ACTIVE_CLASS : CHIP_PILL_INACTIVE_CLASS
                 )}
               >
@@ -175,126 +226,112 @@ const SourceSection: React.FC<{
           </div>
         )}
 
-        {/* Row 2: SAST Tools */}
-        {staticTools.length > 0 && (
-          <div className="grid gap-2.5">
-            <div className="flex items-center">
-              <button
-                type="button"
-                onClick={toggleAllStatic}
-                aria-pressed={isAllStaticActive}
-                title={isAllStaticActive ? 'Disable all SAST tools' : 'Enable all SAST tools'}
-                className={classNames(
-                  'inline-flex min-h-[34px] items-center gap-2 rounded-md border px-3 text-[13px] font-bold transition-colors cursor-pointer',
-                  CHIP_FOCUS_CLASS,
-                  isAllStaticActive
-                    ? CHIP_ACTIVE_CLASS
-                    : isAnyStaticActive
-                    ? CHIP_PARTIAL_CLASS
-                    : CHIP_INACTIVE_CLASS
-                )}
-              >
-                <span>SAST Tools</span>
-                <span
-                  className={classNames(
-                    'inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-bold',
-                    isAnyStaticActive ? CHIP_PILL_ACTIVE_CLASS : CHIP_PILL_INACTIVE_CLASS
-                  )}
-                >
-                  {totalStaticCount}
-                </span>
-              </button>
-            </div>
-
-            {/* Static Tools Breakdown */}
-            <div
+        {/* Line 2: SAST Tools */}
+        <div className="grid gap-2.5">
+          <div className="flex items-center">
+            <button
+              type="button"
+              onClick={toggleAllStatic}
+              aria-pressed={isAllStaticActive}
+              title={isAllStaticActive ? 'Disable all SAST tools' : 'Enable all SAST tools'}
               className={classNames(
-                'grid gap-2.5 rounded-lg border p-2.5 transition-colors',
-                isAnyStaticActive ? 'border-slate-700/60 bg-slate-900/60' : 'border-slate-800/70 bg-slate-950/35'
+                'inline-flex min-h-[32px] items-center gap-2 rounded-md border px-3 text-[13px] font-bold transition-colors cursor-pointer',
+                CHIP_FOCUS_CLASS,
+                isAllStaticActive
+                  ? CHIP_ACTIVE_CLASS
+                  : isAnyStaticActive
+                  ? CHIP_PARTIAL_CLASS
+                  : CHIP_INACTIVE_CLASS
               )}
             >
-            {/* Directly visible categories with boundary, with tools placed underneath */}
-            <div className="grid gap-2.5">
-              {orderedCategories.map((catGroup) => {
-                const isCatAllActive = catGroup.tools.every((t) => t.active);
-                const isCatAnyActive = catGroup.tools.some((t) => t.active);
+              <span>SAST Tools</span>
+              <span
+                className={classNames(
+                  'inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-bold tabular-nums',
+                  isAnyStaticActive ? CHIP_PILL_ACTIVE_CLASS : CHIP_PILL_INACTIVE_CLASS
+                )}
+              >
+                {totalStaticCount}
+              </span>
+            </button>
+          </div>
 
-                return (
-                  <div
-                    key={catGroup.category}
-                    className={classNames(
-                      'grid gap-2 rounded-lg border p-2.5 transition-colors',
-                      isCatAllActive
-                        ? 'border-slate-700/60 bg-slate-900/60'
-                        : isCatAnyActive
-                        ? 'border-slate-800/80 bg-slate-900/45'
-                        : 'border-slate-800/60 bg-slate-950/30'
-                    )}
-                  >
-                    {/* Tool Category header/toggle */}
-                    <button
-                      type="button"
-                      onClick={() => toggleCategoryGroup(catGroup.tools)}
-                      aria-pressed={isCatAllActive}
-                      title={`Toggle all ${catGroup.category} tools`}
-                      className={classNames(
-                        'inline-flex w-fit min-h-[30px] items-center gap-2 rounded-md border px-2.5 text-xs font-bold transition-colors cursor-pointer',
-                        CHIP_FOCUS_CLASS,
-                        isCatAllActive
-                          ? CHIP_ACTIVE_CLASS
-                          : isCatAnyActive
-                          ? CHIP_PARTIAL_CLASS
-                          : CHIP_INACTIVE_CLASS
-                      )}
-                    >
-                      <span>{catGroup.category}</span>
-                      <span
+          {/* Level 2: SAST categories indented under Level 1 SAST Tools */}
+          <div
+            className="ml-2 grid items-start gap-x-6 gap-y-3 border-l border-slate-700/60 pl-3"
+            style={{ gridTemplateColumns: `repeat(${sastColumns.length}, minmax(0, 1fr))` }}
+          >
+            {sastColumns.map((col, colIdx) => (
+              <div key={colIdx} className="grid gap-3.5">
+                {col.map((catGroup) => {
+                  const isCatAllActive = catGroup.tools.every((t) => t.active);
+                  const isCatAnyActive = catGroup.tools.some((t) => t.active);
+
+                  return (
+                    <div key={catGroup.category} className="grid content-start gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleCategoryGroup(catGroup.tools)}
+                        aria-pressed={isCatAllActive}
+                        title={`Toggle all ${catGroup.category} tools`}
                         className={classNames(
-                          'inline-flex h-4 min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-bold',
-                          isCatAnyActive ? CHIP_PILL_ACTIVE_CLASS : CHIP_PILL_INACTIVE_CLASS
+                          'inline-flex w-fit min-h-[24px] items-center gap-1.5 rounded-md border px-2 text-xs font-semibold transition-colors cursor-pointer',
+                          CHIP_FOCUS_CLASS,
+                          isCatAllActive
+                            ? CHIP_ACTIVE_CLASS
+                            : isCatAnyActive
+                            ? CHIP_PARTIAL_CLASS
+                            : CHIP_INACTIVE_CLASS
                         )}
                       >
-                        {catGroup.count}
-                      </span>
-                    </button>
-
-                    {/* Tools under this category: placed underneath with visual hierarchy border */}
-                    <div className="relative flex flex-wrap gap-2 border-l border-slate-700/60 pl-[18px]">
-                      {catGroup.tools.map((tool) => (
-                        <button
-                          key={tool.value}
-                          type="button"
-                          onClick={() => onToggleTool(tool.value)}
-                          aria-pressed={tool.active}
-                          title={`Toggle ${tool.label}`}
+                        <span>{catGroup.category}</span>
+                        <span
                           className={classNames(
-                            'inline-flex min-h-[26px] items-center gap-2 rounded-full border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer',
-                            CHIP_FOCUS_CLASS,
-                            tool.active ? CHIP_SUB_ACTIVE_CLASS : CHIP_INACTIVE_CLASS
+                            'inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums',
+                            isCatAnyActive ? CHIP_PILL_ACTIVE_CLASS : CHIP_PILL_INACTIVE_CLASS
                           )}
                         >
-                          <span>{tool.label}</span>
-                          <span
+                          {catGroup.count}
+                        </span>
+                      </button>
+
+                      {/* Level 3: Individual SAST tools indented under Level 2 category */}
+                      <div className="ml-1 flex flex-wrap gap-1 border-l border-slate-700/50 pl-2">
+                        {catGroup.tools.map((tool) => (
+                          <button
+                            key={tool.value}
+                            type="button"
+                            onClick={() => onToggleTool(tool.value)}
+                            aria-pressed={tool.active}
+                            title={`Toggle ${tool.label}`}
                             className={classNames(
-                              'inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold',
-                              tool.active ? CHIP_PILL_ACTIVE_CLASS : CHIP_PILL_INACTIVE_CLASS
+                              'inline-flex min-h-[20px] items-center gap-1 rounded-full border px-1.5 text-[11px] font-semibold transition-colors cursor-pointer',
+                              CHIP_FOCUS_CLASS,
+                              tool.active ? CHIP_SUB_ACTIVE_CLASS : CHIP_INACTIVE_CLASS
                             )}
                           >
-                            {tool.count}
-                          </span>
-                        </button>
-                      ))}
+                            <span>{tool.label}</span>
+                            <span
+                              className={classNames(
+                                'inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums',
+                                tool.active ? CHIP_PILL_ACTIVE_CLASS : CHIP_PILL_INACTIVE_CLASS
+                              )}
+                            >
+                              {tool.count}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            ))}
           </div>
         </div>
-      )}
+      </div>
     </div>
-  </div>
-);
+  );
 };
 
 const CategoryTree: React.FC<{
@@ -302,68 +339,79 @@ const CategoryTree: React.FC<{
   onToggleCategory: (value: string, childSubcategories: string[]) => void;
   onToggleSubcategory: (value: string) => void;
 }> = ({ groups, onToggleCategory, onToggleSubcategory }) => {
+  const colCount = useResponsiveColumnCount();
   if (groups.length === 0) return null;
+  const orderedGroups = sortByCountDesc(
+    groups.map((group) => ({
+      ...group,
+      subcategories: sortByCountDesc(group.subcategories, (s) => s.label),
+    })),
+    (g) => g.label
+  );
+  const categoryColumns = balanceIntoColumns(orderedGroups, colCount, (g) => 2 + Math.ceil(g.subcategories.length / 3));
+
   return (
-    <div className="grid grid-cols-[minmax(120px,156px)_1fr] items-start gap-2.5">
-      <span className="pt-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">Classification</span>
-      <div className="grid gap-2.5">
-        {groups.map((group) => (
-          <div
-            key={group.value}
-            className={classNames(
-              'grid gap-2 rounded-lg border p-2.5 transition-colors',
-              group.active ? 'border-slate-700/60 bg-slate-900/60' : 'border-slate-800/60 bg-slate-950/30'
-            )}
-          >
-            <button
-              type="button"
-              onClick={() => onToggleCategory(group.value, group.subcategories.map((s) => s.value))}
-              aria-pressed={group.active}
-              title={`Toggle main category ${group.label}`}
-              className={classNames(
-                'inline-flex w-fit min-h-[34px] items-center gap-2 rounded-md border px-3 text-[13px] font-bold transition-colors cursor-pointer',
-                CHIP_FOCUS_CLASS,
-                group.active ? CHIP_ACTIVE_CLASS : CHIP_INACTIVE_CLASS
-              )}
-            >
-              <span>{group.label}</span>
-              <span
-                className={classNames(
-                  'inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-bold',
-                  group.active ? CHIP_PILL_ACTIVE_CLASS : CHIP_PILL_INACTIVE_CLASS
-                )}
-              >
-                {group.count}
-              </span>
-            </button>
-            {group.subcategories.length > 0 && (
-              <div className="relative flex flex-wrap gap-2 border-l border-slate-700/60 pl-[18px]">
-                {group.subcategories.map((sub) => (
-                  <button
-                    key={sub.value}
-                    type="button"
-                    onClick={() => onToggleSubcategory(sub.value)}
-                    aria-pressed={sub.active}
-                    title={`Toggle subcategory ${sub.label}`}
+    <div className={classNames(FILTER_ROW_GRID_CLASS, 'pt-3.5')}>
+      <span className={FILTER_ROW_LABEL_CLASS}>Classification</span>
+      <div
+        className="grid items-start gap-x-6 gap-y-3"
+        style={{ gridTemplateColumns: `repeat(${categoryColumns.length}, minmax(0, 1fr))` }}
+      >
+        {categoryColumns.map((col, colIdx) => (
+          <div key={colIdx} className="grid gap-3.5">
+            {col.map((group) => (
+              <div key={group.value} className="grid content-start gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onToggleCategory(group.value, group.subcategories.map((s) => s.value))}
+                  aria-pressed={group.active}
+                  title={`Toggle main category ${group.label}`}
+                  className={classNames(
+                    'inline-flex w-fit min-h-[24px] items-center gap-1.5 rounded-md border px-2 text-xs font-bold transition-colors cursor-pointer',
+                    CHIP_FOCUS_CLASS,
+                    group.active ? CHIP_ACTIVE_CLASS : CHIP_INACTIVE_CLASS
+                  )}
+                >
+                  <span>{group.label}</span>
+                  <span
                     className={classNames(
-                      'inline-flex min-h-[26px] items-center gap-2 rounded-full border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer',
-                      CHIP_FOCUS_CLASS,
-                      sub.active ? CHIP_SUB_ACTIVE_CLASS : CHIP_INACTIVE_CLASS
+                      'inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums',
+                      group.active ? CHIP_PILL_ACTIVE_CLASS : CHIP_PILL_INACTIVE_CLASS
                     )}
                   >
-                    <span>{sub.label}</span>
-                    <span
-                      className={classNames(
-                        'inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold',
-                        sub.active ? CHIP_PILL_ACTIVE_CLASS : CHIP_PILL_INACTIVE_CLASS
-                      )}
-                    >
-                      {sub.count}
-                    </span>
-                  </button>
-                ))}
+                    {group.count}
+                  </span>
+                </button>
+                {group.subcategories.length > 0 && (
+                  <div className="flex flex-wrap gap-1 border-l border-slate-700/50 pl-2">
+                    {group.subcategories.map((sub) => (
+                      <button
+                        key={sub.value}
+                        type="button"
+                        onClick={() => onToggleSubcategory(sub.value)}
+                        aria-pressed={sub.active}
+                        title={`Toggle subcategory ${sub.label}`}
+                        className={classNames(
+                          'inline-flex min-h-[20px] items-center gap-1 rounded-full border px-1.5 text-[11px] font-semibold transition-colors cursor-pointer',
+                          CHIP_FOCUS_CLASS,
+                          sub.active ? CHIP_SUB_ACTIVE_CLASS : CHIP_INACTIVE_CLASS
+                        )}
+                      >
+                        <span>{sub.label}</span>
+                        <span
+                          className={classNames(
+                            'inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums',
+                            sub.active ? CHIP_PILL_ACTIVE_CLASS : CHIP_PILL_INACTIVE_CLASS
+                          )}
+                        >
+                          {sub.count}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-            )}
+            ))}
           </div>
         ))}
       </div>
@@ -386,75 +434,193 @@ interface IssueFilterBarProps {
   copyStatus: 'idle' | 'copied';
 }
 
+const HOVER_OPEN_DELAY_MS = 300;
+const HOVER_CLOSE_DELAY_MS = 300;
+
 const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
   reviewId, filters, facets, onToggleSeverity, onToggleConfidence, onToggleType,
   onToggleCategory, onToggleSubcategory, onToggleTool, onReset, onCopyVisibleIssues, copyStatus,
 }) => {
-  const [isPinnedOpen, setIsPinnedOpen] = useState(false);
+  const [openMode, setOpenMode] = useState<'hover' | 'click' | null>(null);
   const [suppressHover, setSuppressHover] = useState(false);
+  const [hasMoreBelow, setHasMoreBelow] = useState(false);
+  const isPinnedOpen = openMode !== null;
+  const isClickOpen = openMode === 'click';
+  const barRef = useRef<HTMLDivElement>(null);
+  const detailsInnerRef = useRef<HTMLDivElement>(null);
+  const hoverOpenTimerRef = useRef<number | null>(null);
+  const hoverCloseTimerRef = useRef<number | null>(null);
+
+  const clearHoverOpenTimer = () => {
+    if (hoverOpenTimerRef.current !== null) {
+      window.clearTimeout(hoverOpenTimerRef.current);
+      hoverOpenTimerRef.current = null;
+    }
+  };
+
+  const clearHoverCloseTimer = () => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  };
+
+  const clearHoverTimers = () => {
+    clearHoverOpenTimer();
+    clearHoverCloseTimer();
+  };
+
+  useEffect(() => clearHoverTimers, []);
+
+  useEffect(() => {
+    if (!isPinnedOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        clearHoverTimers();
+        setOpenMode(null);
+        setSuppressHover(true);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isPinnedOpen]);
+
+  const computeHasMoreBelow = () => {
+    const scroller = detailsInnerRef.current;
+    if (!scroller || !isPinnedOpen) return false;
+    const remaining = scroller.scrollHeight - (scroller.scrollTop + scroller.clientHeight);
+    return scroller.scrollHeight > scroller.clientHeight + 4 && remaining > 8;
+  };
+
+  useLayoutEffect(() => {
+    setHasMoreBelow(computeHasMoreBelow());
+  }, [isPinnedOpen, facets]);
+
+  useEffect(() => {
+    if (!isPinnedOpen) {
+      setHasMoreBelow(false);
+      return;
+    }
+
+    const syncScrollMore = () => {
+      requestAnimationFrame(() => setHasMoreBelow(computeHasMoreBelow()));
+    };
+
+    syncScrollMore();
+    window.addEventListener('resize', syncScrollMore);
+
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined' && detailsInnerRef.current) {
+      observer = new ResizeObserver(syncScrollMore);
+      observer.observe(detailsInnerRef.current);
+    }
+
+    const barEl = barRef.current;
+    const handleWheel = (e: WheelEvent) => {
+      e.stopPropagation();
+      const scroller = detailsInnerRef.current;
+      if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 1) {
+        e.preventDefault();
+        return;
+      }
+
+      const targetInScroller = e.target instanceof Node && scroller.contains(e.target);
+      if (!targetInScroller) {
+        e.preventDefault();
+        scroller.scrollTop += e.deltaY;
+        syncScrollMore();
+        return;
+      }
+
+      const atTop = scroller.scrollTop <= 0 && e.deltaY < 0;
+      const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1 && e.deltaY > 0;
+      if (atTop || atBottom) {
+        e.preventDefault();
+      }
+    };
+
+    barEl?.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      window.removeEventListener('resize', syncScrollMore);
+      observer?.disconnect();
+      barEl?.removeEventListener('wheel', handleWheel);
+    };
+  }, [isPinnedOpen, facets]);
+
+  const handleDetailsScroll = () => setHasMoreBelow(computeHasMoreBelow());
+
+  const handleScrollMore = () => {
+    const scroller = detailsInnerRef.current;
+    if (!scroller) return;
+    const step = Math.max(160, Math.round(scroller.clientHeight * 0.7));
+    if (typeof scroller.scrollBy === 'function') {
+      scroller.scrollBy({ top: step, behavior: 'smooth' });
+    } else {
+      scroller.scrollTop += step;
+    }
+  };
+
   if (facets.total === 0) return null;
   const hasActiveFilters = hasActiveIssueFilters(filters);
   const filterLabel = facets.visible === facets.total ? `${facets.total} issues visible` : `${facets.visible} of ${facets.total} visible`;
 
+  const openFilters = (mode: 'hover' | 'click') => {
+    clearHoverTimers();
+    setOpenMode(mode);
+    setSuppressHover(false);
+  };
+
+  const closeFilters = (target?: HTMLButtonElement | null) => {
+    clearHoverTimers();
+    setOpenMode(null);
+    setSuppressHover(true);
+    target?.blur();
+  };
+
+  const handleMouseEnter = () => {
+    clearHoverCloseTimer();
+    if (isPinnedOpen || suppressHover) return;
+    clearHoverOpenTimer();
+    hoverOpenTimerRef.current = window.setTimeout(() => {
+      hoverOpenTimerRef.current = null;
+      openFilters('hover');
+    }, HOVER_OPEN_DELAY_MS);
+  };
+
+  const handleMouseLeave = () => {
+    clearHoverOpenTimer();
+    setSuppressHover(false);
+    if (openMode === 'hover') {
+      clearHoverCloseTimer();
+      hoverCloseTimerRef.current = window.setTimeout(() => {
+        hoverCloseTimerRef.current = null;
+        setOpenMode((prev) => (prev === 'hover' ? null : prev));
+      }, HOVER_CLOSE_DELAY_MS);
+    }
+  };
+
+  const handleToggleOpen = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (!isClickOpen) {
+      openFilters('click');
+      return;
+    }
+    closeFilters(e.currentTarget);
+  };
+
   return (
-    // "group" backs the hover-reveal .issue-filter-details below — git-lrc's
-    // filter panel opens on hover/focus-within (0.3s delay), in addition to
-    // being pinnable open via the "Open Filters" click toggle, and closes
-    // 0.5s after the pointer leaves rather than instantly.
     <div
+      ref={barRef}
       data-issue-filter-bar
-      onMouseLeave={() => setSuppressHover(false)}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
       className={classNames(
-        'issue-filter-bar sticky top-16 z-40 flex flex-col gap-2 rounded-md border border-slate-700 bg-slate-800/95 px-3 py-2 shadow-lg backdrop-blur',
-        isPinnedOpen && 'expanded',
+        'issue-filter-bar sticky top-16 z-40 flex flex-col gap-3 rounded-md border border-slate-700 bg-slate-800/95 px-3 py-2.5 shadow-lg backdrop-blur',
+        isClickOpen && 'expanded',
+        openMode === 'hover' && 'hover-open',
+        isPinnedOpen && 'rounded-b-none border-b-0 shadow-[0_14px_28px_rgba(0,0,0,0.28)]',
         suppressHover && 'suppress-hover'
       )}
     >
-      <style>{`
-        .issue-filter-details {
-          max-height: 0;
-          opacity: 0;
-          overflow: hidden;
-          pointer-events: none;
-          transform: translateY(-6px);
-          scrollbar-gutter: stable;
-          transition:
-            max-height 0.18s ease,
-            opacity 0.18s ease,
-            transform 0.18s ease,
-            padding-top 0.18s ease;
-          transition-delay: 0.5s;
-          padding-top: 0;
-        }
-
-        .issue-filter-bar:not(.suppress-hover):hover .issue-filter-details,
-        .issue-filter-bar:not(.suppress-hover):focus-within .issue-filter-details,
-        .issue-filter-bar.expanded .issue-filter-details {
-          max-height: min(720px, calc(100vh - 170px));
-          opacity: 1;
-          pointer-events: auto;
-          transform: translateY(0);
-          padding-top: 8px;
-          padding-right: 4px;
-          overflow-y: auto;
-          overscroll-behavior: contain;
-          scrollbar-width: thin;
-          scrollbar-color: rgba(148, 163, 184, 0.4) rgba(255, 255, 255, 0.04);
-          transition-delay: 0.3s;
-        }
-
-        .issue-filter-bar.expanded .issue-filter-details,
-        .issue-filter-bar.suppress-hover .issue-filter-details {
-          transition-delay: 0s;
-        }
-
-        .issue-filter-bar:not(.suppress-hover):hover,
-        .issue-filter-bar:not(.suppress-hover):focus-within,
-        .issue-filter-bar.expanded {
-          box-shadow: 0 14px 28px rgba(0, 0, 0, 0.28);
-          outline: 1px solid rgba(148, 163, 184, 0.18);
-        }
-      `}</style>
       <div className="flex min-w-0 items-center justify-between gap-3">
         <div className="flex shrink-0 flex-wrap items-center gap-2.5">
           <span className="text-xs font-bold uppercase tracking-wide text-slate-200">Issue Filters</span>
@@ -463,26 +629,20 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <button
             type="button"
-            onClick={(e) => {
-              const nextOpen = !isPinnedOpen;
-              setIsPinnedOpen(nextOpen);
-              setSuppressHover(!nextOpen);
-              if (!nextOpen) {
-                e.currentTarget.blur();
-              }
-            }}
-            aria-expanded={isPinnedOpen}
-            title={isPinnedOpen ? 'Hide filter options' : 'Open filter options'}
+            onClick={handleToggleOpen}
+            onMouseEnter={clearHoverOpenTimer}
+            aria-expanded={isClickOpen}
+            title={isClickOpen ? 'Hide filter options' : 'Open filter options'}
             className={classNames(
               'inline-flex min-h-[32px] items-center gap-1.5 rounded-md border px-3 text-xs font-semibold cursor-pointer transition-colors',
               CHIP_FOCUS_CLASS,
-              isPinnedOpen
-                ? CHIP_ACTIVE_CLASS
+              isClickOpen
+                ? 'border-blue-400/50 bg-blue-500/[0.16] text-blue-200 hover:bg-blue-500/20'
                 : 'border-slate-700/80 bg-slate-800/50 text-slate-300 hover:border-slate-600 hover:bg-slate-800/80 hover:text-slate-100'
             )}
           >
             <FilterIcon />
-            <span>{isPinnedOpen ? 'Hide Filters' : 'Open Filters'}</span>
+            <span>{isClickOpen ? 'Hide Filters' : 'Open Filters'}</span>
           </button>
           {hasActiveFilters && (
             <button
@@ -507,38 +667,74 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
         </div>
       </div>
 
-      <div className="flex min-w-0 items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="shrink-0 text-[11px] font-bold uppercase tracking-wide text-slate-500">Severity</span>
-          <div className="flex min-w-0 flex-nowrap gap-1.5 overflow-x-auto">
-            {facets.severities.map((opt) => (
-              <Chip
-                key={opt.value}
-                option={opt}
-                onClick={() => onToggleSeverity(opt.value)}
-                severityClass={opt.active ? SEVERITY_ACTIVE_CLASSES[opt.value] : SEVERITY_INACTIVE_CLASSES[opt.value]}
-              />
-            ))}
-          </div>
+      <div className={FILTER_ROW_GRID_CLASS}>
+        <span className={FILTER_ROW_LABEL_CLASS}>Severity</span>
+        <div className="flex min-w-0 flex-wrap gap-1.5">
+          {facets.severities.map((opt) => (
+            <Chip
+              key={opt.value}
+              option={opt}
+              onClick={() => onToggleSeverity(opt.value)}
+              severityClass={opt.active ? SEVERITY_ACTIVE_CLASSES[opt.value] : SEVERITY_INACTIVE_CLASSES[opt.value]}
+            />
+          ))}
         </div>
       </div>
 
-      <div className="issue-filter-details">
-        <div className="issue-filter-details-header flex items-start justify-between gap-3 mb-2.5">
-          <div className="flex flex-col gap-0.5">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-200">Issue Filters</span>
-            <span className="text-[13px] text-slate-400">{filterLabel}</span>
-            <span className="text-[11px] text-slate-500">Hover or open to browse all filter options</span>
-          </div>
-        </div>
-        <div className="grid gap-3">
+      <div
+        className={classNames(
+          'issue-filter-details grid pt-0',
+          isPinnedOpen
+            ? 'pointer-events-auto absolute -left-px -right-px top-full z-40 grid-rows-[1fr] rounded-b-md border border-t-0 border-slate-700 bg-slate-800/[0.99] px-3 pb-3 pt-2 opacity-100 shadow-[0_18px_36px_rgba(0,0,0,0.45)] backdrop-blur-md'
+            : 'pointer-events-none grid-rows-[0fr] opacity-0'
+        )}
+      >
+        <div
+          ref={detailsInnerRef}
+          onScroll={handleDetailsScroll}
+          className={classNames(
+            'issue-filter-details-inner grid min-h-0 gap-4 pt-2 pb-1',
+            isPinnedOpen
+              ? 'max-h-[calc(80vh-6rem)] overflow-y-auto overscroll-contain pr-1.5 [&::-webkit-scrollbar-button]:hidden'
+              : 'overflow-hidden'
+          )}
+        >
           <FacetSection title="Confidence" options={facets.confidences} onToggle={onToggleConfidence} />
           <FacetSection title="Type" options={facets.types} onToggle={onToggleType} />
           <CategoryTree groups={facets.categoryGroups} onToggleCategory={onToggleCategory} onToggleSubcategory={onToggleSubcategory} />
           {facets.tools.length > 0 && (
             <SourceSection tools={facets.tools} onToggleTool={onToggleTool} />
           )}
+          <div className="flex justify-end pt-2">
+            <button
+              type="button"
+              onClick={(e) => closeFilters(e.currentTarget)}
+              className={classNames(
+                'inline-flex items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-800/60 px-2.5 py-1 text-xs font-semibold text-slate-300 hover:bg-slate-700/70 hover:text-white cursor-pointer transition-colors',
+                CHIP_FOCUS_CLASS
+              )}
+            >
+              <span>Collapse Filters</span>
+            </button>
+          </div>
         </div>
+        {isPinnedOpen && hasMoreBelow && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-end rounded-b-md bg-gradient-to-t from-slate-900/95 via-slate-900/75 to-transparent pl-4 pr-5 pb-2.5 pt-8">
+            <button
+              type="button"
+              onClick={handleScrollMore}
+              className={classNames(
+                'pointer-events-auto inline-flex items-center gap-1 rounded-full border border-blue-400/50 bg-slate-900/95 px-2.5 py-1 text-[11px] font-semibold text-blue-200 shadow-lg hover:border-blue-400 hover:bg-slate-800 hover:text-white cursor-pointer transition-colors',
+                CHIP_FOCUS_CLASS
+              )}
+            >
+              <span>More filters</span>
+              <svg className="h-3 w-3" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path d="M4 6l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
