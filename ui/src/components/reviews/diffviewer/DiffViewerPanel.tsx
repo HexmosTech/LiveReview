@@ -53,6 +53,8 @@ import { buildPerformanceSnapshot, getFirstRenderTime, getPerformanceNow, record
 
 interface DiffViewerPanelProps {
   reviewId: number;
+  // Optional static fixture data (e.g. /reviews/test UI sandbox); skips all API calls when provided.
+  initialData?: DiffReviewStatusResponse;
   // Fetched by the review page, which also shows the "skipped" alert at the top.
   blastReport?: BlastRadiusReport;
   // Receives each scored change's badge score (blended with its findings) for the page header.
@@ -143,9 +145,9 @@ interface DiffNavTarget {
   file?: string;
 }
 
-const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({ reviewId, blastReport, onRiskScores, onCommentCount, reviewStartedAt }) => {
-  const [data, setData] = useState<DiffReviewStatusResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({ reviewId, initialData, blastReport, onRiskScores, onCommentCount, reviewStartedAt }) => {
+  const [data, setData] = useState<DiffReviewStatusResponse | null>(initialData ?? null);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
   // Comments streamed in live via batch events while the review is still
   // running (see reviewStreamState.ts). Cleared once the final, authoritative
@@ -176,7 +178,13 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({ reviewId, blastReport
   }, [hasFirstComment, data?.status]);
   const blastLookup = useMemo(() => (blastReport ? buildBlastLookup(blastReport) : undefined), [blastReport]);
   const [sortMode, setSortMode] = useState<SortMode>('risk-flat');
-  const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>({});
+  const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    (initialData?.files || []).forEach((f) => {
+      initial[f.file_path] = true;
+    });
+    return initial;
+  });
   const [activeFileId, setActiveFileId] = useState<string | null>(null);
   const [filters, setFilters] = useState<IssueFilters>(createDefaultIssueFilters());
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied'>('idle');
@@ -210,6 +218,15 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({ reviewId, blastReport
   };
 
   useEffect(() => {
+    if (initialData) {
+      setData(initialData);
+      setLoading(false);
+      setError(null);
+      const expanded: Record<string, boolean> = {};
+      (initialData.files || []).forEach((f) => { expanded[f.file_path] = true; });
+      setExpandedFiles(expanded);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -243,7 +260,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({ reviewId, blastReport
     return () => {
       cancelled = true;
     };
-  }, [reviewId]);
+  }, [reviewId, initialData]);
 
   // While the review is still running, poll the same events endpoint
   // git-lrc's local review UI polls, merge each batch's streamed comments

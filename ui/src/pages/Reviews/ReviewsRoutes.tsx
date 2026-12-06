@@ -3,6 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import Reviews from './Reviews';
 import NewReview from './NewReview';
 import ReviewDetail from './ReviewDetail';
+import ReviewSandbox from './ReviewSandbox';
 import ScheduledReviews from './ScheduledReviews';
 import ScheduledReviewRuns from './ScheduledReviewRuns';
 import CreateReviewCLI from './CreateReviewCLI';
@@ -18,6 +19,7 @@ const ReviewsRoutes: React.FC = () => {
             <Route path="/create-mcp" element={<CreateReviewMCP />} />
             <Route path="/scheduled" element={<ScheduledReviews />} />
             <Route path="/scheduled/:repositoryId/runs" element={<ScheduledReviewRuns />} />
+            <Route path="/test" element={<ReviewSandbox />} />
             <Route path="/:id" element={<ReviewDetail />} />
             <Route path="*" element={<Navigate to="/reviews" replace />} />
         </Routes>
