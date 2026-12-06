@@ -369,4 +369,88 @@ describe('IssueFilterBar chip styling', () => {
       jest.useRealTimers();
     }
   });
+
+  it('never blocks page scrolling when filters fit or hit boundaries, and scrolls internally once stuck at top-16', () => {
+    const filters = createDefaultIssueFilters();
+    const facets = buildFilterFacets(mockFiles, filters);
+
+    const { container } = render(
+      <IssueFilterBar
+        reviewId={12557}
+        filters={filters}
+        facets={facets}
+        onToggleSeverity={jest.fn()}
+        onToggleConfidence={jest.fn()}
+        onToggleType={jest.fn()}
+        onToggleCategory={jest.fn()}
+        onToggleSubcategory={jest.fn()}
+        onToggleTool={jest.fn()}
+        onReset={jest.fn()}
+        onCopyVisibleIssues={jest.fn()}
+        copyStatus="idle"
+      />
+    );
+
+    const filterBar = container.querySelector('[data-issue-filter-bar]') as HTMLElement;
+    const scroller = container.querySelector('.issue-filter-details-inner') as HTMLElement;
+
+    const origScrollHeight = Object.getOwnPropertyDescriptor(document.documentElement, 'scrollHeight');
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 3000 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
+
+    let barTop = 300;
+    filterBar.getBoundingClientRect = () => ({ top: barTop, bottom: barTop + 80, left: 0, right: 800, width: 800, height: 80, x: 0, y: barTop, toJSON: () => {} });
+    filterBar.style.top = '64px';
+
+    let scrollerScrollHeight = 400;
+    const scrollerClientHeight = 400;
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => scrollerScrollHeight });
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: scrollerClientHeight });
+    scroller.scrollTop = 0;
+
+    try {
+      // Expand filters
+      fireEvent.click(screen.getByRole('button', { name: /Open Filters/i }));
+
+      // 1. Filters fit without overflow -> wheel must NOT preventDefault (up or down)
+      barTop = 64;
+      fireEvent(window, new Event('scroll'));
+      const fitDown = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
+      filterBar.dispatchEvent(fitDown);
+      expect(fitDown.defaultPrevented).toBe(false);
+
+      // 2. Filters overflow, bar still mid-page (top=300 > 64) -> downward wheel passes natively to window
+      scrollerScrollHeight = 700;
+      barTop = 300;
+      fireEvent(window, new Event('scroll'));
+      const midDown = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
+      filterBar.dispatchEvent(midDown);
+      expect(midDown.defaultPrevented).toBe(false);
+      expect(scroller.scrollTop).toBe(0);
+
+      // 3. Reached sticky top-16 (within fractional zoom tolerance, e.g. 64.8px) -> header wheel scrolls filters internally
+      barTop = 64.8;
+      fireEvent(window, new Event('scroll'));
+      const headerDown = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true });
+      filterBar.dispatchEvent(headerDown);
+      expect(headerDown.defaultPrevented).toBe(true);
+      expect(scroller.scrollTop).toBe(100);
+
+      // 4. Scrolling up from scrollTop=0 or down from bottom does NOT preventDefault (lets page scroll)
+      scroller.scrollTop = 0;
+      const topUp = new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true });
+      scroller.dispatchEvent(topUp);
+      expect(topUp.defaultPrevented).toBe(false);
+
+      scroller.scrollTop = 300; // maxScrollTop = 700 - 400 = 300
+      const bottomDown = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true });
+      scroller.dispatchEvent(bottomDown);
+      expect(bottomDown.defaultPrevented).toBe(false);
+    } finally {
+      if (origScrollHeight) {
+        Object.defineProperty(document.documentElement, 'scrollHeight', origScrollHeight);
+      }
+    }
+  });
 });

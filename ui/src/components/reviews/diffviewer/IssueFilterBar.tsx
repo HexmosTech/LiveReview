@@ -196,9 +196,9 @@ const SourceSection: React.FC<{
   const sastColumns = balanceIntoColumns(orderedCategories, colCount, (g) => 2 + g.tools.length);
 
   return (
-    <div className={classNames(FILTER_ROW_GRID_CLASS, 'pt-3.5')}>
+    <div className={classNames(FILTER_ROW_GRID_CLASS, 'pt-1.5')}>
       <span className={FILTER_ROW_LABEL_CLASS}>Source</span>
-      <div className="grid gap-3.5">
+      <div className="grid gap-2.5">
         {/* Line 1: AI Review */}
         {aiOption && (
           <div className="flex items-center">
@@ -351,14 +351,14 @@ const CategoryTree: React.FC<{
   const categoryColumns = balanceIntoColumns(orderedGroups, colCount, (g) => 2 + Math.ceil(g.subcategories.length / 3));
 
   return (
-    <div className={classNames(FILTER_ROW_GRID_CLASS, 'pt-3.5')}>
+    <div className={classNames(FILTER_ROW_GRID_CLASS, 'pt-1.5')}>
       <span className={FILTER_ROW_LABEL_CLASS}>Classification</span>
       <div
-        className="grid items-start gap-x-6 gap-y-3"
+        className="grid items-start gap-x-6 gap-y-2.5"
         style={{ gridTemplateColumns: `repeat(${categoryColumns.length}, minmax(0, 1fr))` }}
       >
         {categoryColumns.map((col, colIdx) => (
-          <div key={colIdx} className="grid gap-3.5">
+          <div key={colIdx} className="grid gap-3">
             {col.map((group) => (
               <div key={group.value} className="grid content-start gap-1.5">
                 <button
@@ -444,6 +444,7 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
   const [openMode, setOpenMode] = useState<'hover' | 'click' | null>(null);
   const [suppressHover, setSuppressHover] = useState(false);
   const [hasMoreBelow, setHasMoreBelow] = useState(false);
+  const [isAtStickyTop, setIsAtStickyTop] = useState(true);
   const isPinnedOpen = openMode !== null;
   const isClickOpen = openMode === 'click';
   const barRef = useRef<HTMLDivElement>(null);
@@ -499,14 +500,35 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
   useEffect(() => {
     if (!isPinnedOpen) {
       setHasMoreBelow(false);
+      setIsAtStickyTop(true);
       return;
     }
+
+    const canScrollPageDown = () => {
+      const doc = document.documentElement;
+      return window.scrollY + window.innerHeight < doc.scrollHeight - 2;
+    };
+
+    const checkAtStickyTop = () => {
+      const barEl = barRef.current;
+      if (!barEl) return true;
+      const stickyTopPx = parseFloat(window.getComputedStyle(barEl).top) || 64;
+      return barEl.getBoundingClientRect().top <= stickyTopPx + 4 || !canScrollPageDown();
+    };
+
+    const syncStickyPosition = () => {
+      const next = checkAtStickyTop();
+      setIsAtStickyTop((prev) => (prev === next ? prev : next));
+    };
 
     const syncScrollMore = () => {
       requestAnimationFrame(() => setHasMoreBelow(computeHasMoreBelow()));
     };
 
+    syncStickyPosition();
     syncScrollMore();
+    window.addEventListener('scroll', syncStickyPosition, { passive: true });
+    window.addEventListener('resize', syncStickyPosition);
     window.addEventListener('resize', syncScrollMore);
 
     let observer: ResizeObserver | undefined;
@@ -515,32 +537,48 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
       observer.observe(detailsInnerRef.current);
     }
 
+    const normalizeWheelDeltaY = (e: WheelEvent) => {
+      if (e.deltaMode === 1) return e.deltaY * 40;
+      if (e.deltaMode === 2) return e.deltaY * (window.innerHeight || 600);
+      return e.deltaY;
+    };
+
     const barEl = barRef.current;
     const handleWheel = (e: WheelEvent) => {
-      e.stopPropagation();
       const scroller = detailsInnerRef.current;
-      if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 1) {
-        e.preventDefault();
+      if (!scroller) return;
+
+      // Before the filter bar reaches sticky top-16 (while the page can still scroll down),
+      // let native browser wheel/trackpad momentum scroll the page up smoothly to top-16.
+      if (e.deltaY > 0 && !checkAtStickyTop()) {
         return;
       }
 
-      const targetInScroller = e.target instanceof Node && scroller.contains(e.target);
-      if (!targetInScroller) {
-        e.preventDefault();
-        scroller.scrollTop += e.deltaY;
-        syncScrollMore();
+      const maxScrollTop = scroller.scrollHeight - scroller.clientHeight;
+      // When all filter options already fit without internal overflow, never block page scrolling.
+      if (maxScrollTop <= 1) {
         return;
       }
 
       const atTop = scroller.scrollTop <= 0 && e.deltaY < 0;
-      const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1 && e.deltaY > 0;
+      const atBottom = scroller.scrollTop >= maxScrollTop - 1 && e.deltaY > 0;
       if (atTop || atBottom) {
+        return;
+      }
+
+      const targetInScroller = e.target instanceof Node && scroller.contains(e.target);
+      const isScrollerOverflowAuto = window.getComputedStyle(scroller).overflowY !== 'hidden';
+      if (!targetInScroller || !isScrollerOverflowAuto) {
         e.preventDefault();
+        scroller.scrollTop += normalizeWheelDeltaY(e);
+        syncScrollMore();
       }
     };
 
     barEl?.addEventListener('wheel', handleWheel, { passive: false });
     return () => {
+      window.removeEventListener('scroll', syncStickyPosition);
+      window.removeEventListener('resize', syncStickyPosition);
       window.removeEventListener('resize', syncScrollMore);
       observer?.disconnect();
       barEl?.removeEventListener('wheel', handleWheel);
@@ -685,7 +723,7 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
         className={classNames(
           'issue-filter-details grid pt-0',
           isPinnedOpen
-            ? 'pointer-events-auto absolute -left-px -right-px top-full z-40 grid-rows-[1fr] rounded-b-md border border-t-0 border-slate-700 bg-slate-800/[0.99] px-3 pb-3 pt-2 opacity-100 shadow-[0_18px_36px_rgba(0,0,0,0.45)] backdrop-blur-md'
+            ? 'pointer-events-auto absolute -left-px -right-px top-full z-40 grid-rows-[1fr] rounded-b-md border border-t-0 border-slate-700 bg-slate-800/[0.99] px-3 pb-2 pt-1 opacity-100 shadow-[0_18px_36px_rgba(0,0,0,0.45)] backdrop-blur-md'
             : 'pointer-events-none grid-rows-[0fr] opacity-0'
         )}
       >
@@ -693,9 +731,12 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
           ref={detailsInnerRef}
           onScroll={handleDetailsScroll}
           className={classNames(
-            'issue-filter-details-inner grid min-h-0 gap-4 pt-2 pb-1',
+            'issue-filter-details-inner grid min-h-0 gap-3 pt-0.5',
             isPinnedOpen
-              ? 'max-h-[calc(80vh-6rem)] overflow-y-auto overscroll-contain pr-1.5 [&::-webkit-scrollbar-button]:hidden'
+              ? classNames(
+                  'max-h-[calc(80vh-5rem)] pr-1.5 [scrollbar-gutter:stable] [&::-webkit-scrollbar-button]:hidden',
+                  isAtStickyTop ? 'overflow-y-auto' : 'overflow-y-hidden'
+                )
               : 'overflow-hidden'
           )}
         >
@@ -705,7 +746,7 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
           {facets.tools.length > 0 && (
             <SourceSection tools={facets.tools} onToggleTool={onToggleTool} />
           )}
-          <div className="flex justify-end pt-2">
+          <div className="-mt-6 flex justify-end">
             <button
               type="button"
               onClick={(e) => closeFilters(e.currentTarget)}

@@ -18,7 +18,7 @@ All core components of the tools integration architecture are complete, verified
 The system includes the following operational components:
 
 - The **Tool Analysis Card** (`ui/src/components/reviews/ToolAnalysisCard.tsx`) renders on the `ReviewDetail` page.
-- Database migration `20261102221500_create_tools_integration.sql` establishes credit counters, rule taxonomies, and audit ledgers.
+- Database migration `20261206202200_create_tools_integration.sql` establishes credit counters, rule taxonomies, and audit ledgers.
 - The global tool catalog stores configurations in `system_settings` under the key `tools_catalog` with 15 launch tools.
 - Per-organization tool settings persist directly inside `orgs.settings->'tools'`, and per-repository PR-only overrides persist in `repositories.settings->'tools'`.
 - Review workers (`ManualReviewWorker`, `DiffReviewWorker`) run inline tool goroutines via `StartToolsAsync` with per-review (15) and global (30) concurrency limits. (`ToolReviewWorker` remains only for legacy `tool_review` jobs.)
