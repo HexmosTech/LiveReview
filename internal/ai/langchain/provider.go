@@ -963,7 +963,7 @@ func (p *LangchainProvider) reviewCodeBatchFormatted(ctx context.Context, diffs 
 	for i := range diffs {
 		diffPointers[i] = &diffs[i]
 	}
-	prompt := base + "\n\n" + prompts.BuildConciseModeSection(ctx) + prompts.BuildRepoRulesSection(ctx) + prompts.BuildCodeChangesSectionWithContext(ctx, diffPointers)
+	prompt := base + "\n\n" + prompts.BuildConciseModeSection(ctx) + prompts.BuildRepoRulesSection(ctx) + prompts.BuildSecurityStandardsSection(ctx) + prompts.BuildCodeChangesSectionWithContext(ctx, diffPointers)
 
 	// Log request to global logger and emit batch started event
 	if p.logger != nil {
@@ -1550,16 +1550,17 @@ func (p *LangchainProvider) parseResponse(response string, diffs []models.CodeDi
 	// Logger accessed via p.logger
 	// Define JSON structures for response
 	type Comment struct {
-		FilePath    string   `json:"filePath"`
-		LineNumber  int      `json:"lineNumber"`
-		Content     string   `json:"content"`
-		Severity    string   `json:"severity"`
-		Confidence  string   `json:"confidence"`
-		Type        string   `json:"type"`
-		Category    string   `json:"category"`
-		Subcategory string   `json:"subcategory"`
-		Suggestions []string `json:"suggestions"`
-		IsInternal  bool     `json:"isInternal"`
+		FilePath    string         `json:"filePath"`
+		LineNumber  int            `json:"lineNumber"`
+		Content     string         `json:"content"`
+		Severity    string         `json:"severity"`
+		Confidence  string         `json:"confidence"`
+		Type        string         `json:"type"`
+		Category    string         `json:"category"`
+		Subcategory string         `json:"subcategory"`
+		Suggestions []string       `json:"suggestions"`
+		IsInternal  bool           `json:"isInternal"`
+		CWE         models.CWEList `json:"cwe"`
 	}
 
 	type Response struct {
@@ -1637,6 +1638,7 @@ func (p *LangchainProvider) parseResponse(response string, diffs []models.CodeDi
 			Subcategory:   comment.Subcategory,
 			IsInternal:    comment.IsInternal,
 			IsDeletedLine: isDeletedLine,
+			CWE:           comment.CWE,
 		}
 
 		comments = append(comments, reviewComment)

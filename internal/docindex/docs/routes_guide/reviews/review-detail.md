@@ -127,6 +127,50 @@ Auto Approve Policies. The eligibility row adds **Your level** before it, which
 opens the viewer's own user settings (review level).
 See [Settings → Auto Approve](../settings/auto-approve.md).
 
+## Repository block
+
+At the top of the first column in the expanded header details (above Commits)
+the **Repository** block shows the repository the review is for and its branch,
+with links to the repository's settings (Explore → Repositories → Repository
+settings), its Security Standards section, and the organization's standards
+settings.
+
+## Security standards
+
+When standards are enabled (Settings → [Security Standards](../settings/security-standards.md)),
+the expanded header details show a **Security standards** panel and the header
+shows a finding count (red, distinct weaknesses; one weakness can violate several controls) or "No violations" (green):
+
+- **Per-standard counters** — violations found per enabled standard. Standards
+  marked *partial* only cover the code-checkable subset of their controls.
+- **Violations list** — each links to the control's official page, with the CWE
+  and file:line. `(derived)` marks a LiveReview-authored mapping.
+- **Security-rules toggle on comments** — each flagged comment in the Findings tab
+  has a quiet "N security rules" toggle in its header. Click it to expand the
+  matching controls (for example `OWASP Top 10 A03:2021`) and the CWE, each
+  linking to its official page; `*` marks a LiveReview-derived mapping.
+- **False positives** — the automated review can be wrong. An organization owner
+  (signed-in session, not an API key) clicks **False positive** next to a finding
+  and must give a reason. The finding moves out of the violations and counters
+  into a separate **Marked as false positive** section, showing who marked it
+  (name and email), when, and why; **Reopen** counts it as a violation again
+  (also needs a reason). The same actions are on each comment: expand its "N security rules" toggle and use **Mark CWE-N as false positive** (or **Reopen**); a dismissed comment's toggle reads "False positive" and shows who, when and why. Non-owners see the decision read-only, plus a note that only owners can change it. Decisions are append-only: nothing is edited or
+  deleted, **Show triage history** lists every decision, and each one is a
+  `review.security_finding.triage` audit event. Certificates issued afterwards
+  carry the same attributed section in the PDF and signed JSON; certificates
+  issued earlier are unchanged. A decision is tied to the file, line and CWE, so
+  it re-applies if a re-scan reports the same finding at the same place.
+- **Scan certificates** — **Issue certificate** snapshots the result (what was
+  checked, which standards and versions, every violation) into an Ed25519-signed
+  record. Download it as a PDF or as the signed JSON (the JSON is the
+  authoritative record). Anyone can verify a certificate id at
+  `/api/v1/certificates/<id>/verify`; the public result shows only validity,
+  outcome and the signed hash, never code or findings. Issuing needs a
+  signed-in session and the review to be completed, and is audited.
+
+A certificate is the result of an automated AI review of the changed code. It is
+not an audit or a compliance certification.
+
 ## Blast-radius scoring and ordering
 
 Reviews run through the git-lrc CLI upload their own blast-radius report. PR

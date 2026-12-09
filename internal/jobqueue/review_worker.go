@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/livereview/internal/securitystandards"
 	"strings"
 	"time"
 
@@ -304,7 +305,13 @@ func (w *DiffReviewWorker) Work(ctx context.Context, job *river.Job[DiffReviewJo
 		return nil
 	}
 
+	securityCtx, secErr := securitystandards.ContextForRepo(ctx, w.db, args.OrgID, args.RepoName)
+	if secErr != nil {
+		log.Warn().Err(secErr).Int64("review_id", args.ReviewID).Msg("[review_worker] security standards unavailable; continuing without")
+	}
+
 	reviewRequest := review.ReviewRequest{
+		Security:         securityCtx,
 		URL:              fmt.Sprintf("cli-diff:%s", args.RepoName),
 		ReviewID:         fmt.Sprintf("%d", args.ReviewID),
 		Provider:         review.ProviderConfig{Type: "cli", URL: "", Token: "", Config: map[string]interface{}{}},
@@ -412,6 +419,11 @@ func (w *DiffReviewWorker) Work(ctx context.Context, job *river.Job[DiffReviewJo
 		comments = result.Comments
 		quiz = result.Quiz
 		diffClassification = result.DiffClassification
+		if result.Success && securityCtx != nil {
+			if err := securitystandards.PersistFindings(ctx, w.db, args.OrgID, args.ReviewID, securityCtx, result.Comments); err != nil {
+				log.Warn().Err(err).Int64("review_id", args.ReviewID).Msg("[review_worker] failed to persist security findings")
+			}
+		}
 	} else {
 		failureReason = "review processing returned no result"
 		if logger != nil {

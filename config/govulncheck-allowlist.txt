@@ -30,3 +30,9 @@ GO-2026-6872
 # migration and same mitigation as GO-2026-6872 above (server.go's IPExtractor
 # override). Recheck-by: 2027-02-15.
 GO-2026-6875
+
+# golang.org/x/crypto/openpgp is unmaintained/unsafe by design. FALSE POSITIVE:
+# no package in this repo imports it (only x/crypto/bcrypt is used), so the
+# vulnerable code is never linked; module-level govulncheck reports it anyway.
+# Same waiver as config/osv-scanner.toml. Recheck-by: 2027-03-31.
+GO-2026-5932

@@ -14,6 +14,11 @@ Generated from `internal/auditlog/catalog.go`.
 | Category | Label |
 |---|---|
 | `auth` | Sign-ins & access |
+| `repository.security_standards.update` | `repository` | repository | warning | Repository security standards updated | A repository's security standards override was changed. |
+| `review.certificate.download` | `export` | review | info | Scan certificate downloaded | A scan certificate was downloaded. |
+| `review.security_finding.triage` | `review` | review | warning | Security finding triaged | A security finding was marked as a false positive, or reopened, with a reason. |
+| `review.certificate.issue` | `review` | review | info | Scan certificate issued | A signed security-standards scan certificate was issued for a review. |
+| `settings.security_standards.update` | `settings` | setting | warning | Security standards updated | The set of security standards checked on reviews was changed at the organization or instance level. |
 | `user` | Users & roles |
 | `org` | Organization |
 | `api_key` | API keys |

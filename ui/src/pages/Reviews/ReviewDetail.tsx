@@ -4,6 +4,11 @@ import { LuExternalLink, LuGitBranch } from 'react-icons/lu';
 import ProviderIcon from '../../components/ProviderIcon';
 import { riskAssessment, RiskAssessmentDetails, RiskScore } from '../../components/reviews/RiskAssessment';
 import { ProductionSignals } from '../../components/reviews/ProductionSignals';
+import { ReviewRepositoryBlock } from '../../components/reviews/ReviewRepositoryBlock';
+import { SecurityStandardsPanel, distinctFindings } from '../../components/reviews/SecurityStandardsPanel';
+import { SecurityTriageContext } from '../../components/reviews/SecurityTriageContext';
+import { useOrgContext } from '../../hooks/useOrgContext';
+import { CertificateListItem, ReviewSecurityReport, TriageEntry, getReviewSecurityReport, issueReviewCertificate, triageFinding } from '../../api/securityStandards';
 import apiClient from '../../api/apiClient';
 import { reviewStatusBadge } from '../../utils/reviewDisplay';
 import { Button, Icons, Tabs, Tooltip } from '../../components/UIPrimitives';
@@ -228,6 +233,49 @@ const ReviewDetail: React.FC = () => {
             clearTimeout(timer);
         };
     }, [reviewId]);
+
+    // Security-standards report + certificates for this review (re-fetched when the review's status changes,
+    // since findings are persisted just before the review flips to completed).
+    const [secReport, setSecReport] = useState<ReviewSecurityReport | null>(null);
+    const [secCerts, setSecCerts] = useState<CertificateListItem[]>([]);
+    const [secIssuing, setSecIssuing] = useState(false);
+    const [secError, setSecError] = useState<string | null>(null);
+    const { currentOrg: secOrg, canManageCurrentOrg: secCanManage, isSuperAdmin: secSuper } = useOrgContext();
+    const canTriageFindings = secCanManage || secOrg?.role === 'owner' || secSuper;
+    const [secTriage, setSecTriage] = useState<TriageEntry[]>([]);
+    const reviewStatusForSec = review?.status;
+    const loadSecurityReport = useCallback(() => {
+        if (!reviewId) return Promise.resolve();
+        return getReviewSecurityReport(reviewId)
+            .then((r) => {
+                setSecReport(r.report);
+                setSecCerts(r.certificates || []);
+                setSecTriage(r.triage_history || []);
+            })
+            .catch(() => setSecReport(null));
+    }, [reviewId]);
+    useEffect(() => {
+        loadSecurityReport();
+    }, [loadSecurityReport, reviewStatusForSec]);
+    const handleTriage = useCallback(
+        async (finding: { file_path: string; line: number; cwe: number }, status: 'false_positive' | 'open', reason: string) => {
+            await triageFinding(reviewId, finding, status, reason);
+            await loadSecurityReport();
+        },
+        [reviewId, loadSecurityReport]
+    );
+    const handleIssueCertificate = useCallback(async () => {
+        setSecIssuing(true);
+        setSecError(null);
+        try {
+            await issueReviewCertificate(reviewId);
+            await loadSecurityReport();
+        } catch (e) {
+            setSecError(e instanceof Error ? e.message : 'Could not issue the certificate');
+        } finally {
+            setSecIssuing(false);
+        }
+    }, [reviewId, loadSecurityReport]);
     const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
 
@@ -729,6 +777,7 @@ const ReviewDetail: React.FC = () => {
         : 'mb-4 rounded-md border border-sky-700 bg-sky-900/30 p-3 text-xs text-sky-200';
 
     return (
+        <SecurityTriageContext.Provider value={{ canTriage: !!canTriageFindings, falsePositives: secReport?.false_positives ?? [], onTriage: handleTriage }}>
         <div className="container mx-auto px-4 py-8">
             <PushNotificationBanner />
 
@@ -810,6 +859,13 @@ const ReviewDetail: React.FC = () => {
                     {elapsed && <HeaderStat label="Elapsed" value={elapsed} />}
                     <HeaderStat label="Events" value={eventCount !== undefined && eventCount > 0 ? String(eventCount) : String(Object.values(summary?.eventCounts || {}).reduce((a: number, b: number) => a + b, 0))} />
                     <HeaderStat label="Risk assessment" value={risk.value} className={risk.tone} />
+                    {secReport && secReport.result !== 'NOT_CHECKED' && (
+                        <HeaderStat
+                            label="Security standards"
+                            value={secReport.result === 'VIOLATIONS_DETECTED' ? `${distinctFindings(secReport.violations)} finding${distinctFindings(secReport.violations) === 1 ? '' : 's'}` : 'No violations'}
+                            className={secReport.result === 'VIOLATIONS_DETECTED' ? '!text-red-400' : '!text-green-400'}
+                        />
+                    )}
                     <ProductionSignalsHeaderStat
                         sentryFiles={sentrySignalsCount}
                         newrelicFiles={newrelicSignalsCount}
@@ -835,6 +891,7 @@ const ReviewDetail: React.FC = () => {
                 {detailsExpanded && (
                     <div className="border-t border-slate-700 px-4 py-4 grid grid-cols-1 md:grid-cols-3 gap-6 text-sm">
                         <div>
+                            <ReviewRepositoryBlock repository={review.repository} repositoryId={secReport?.repository_id} branch={review.branch || undefined} />
                             <h3 className="text-xs font-semibold text-white uppercase tracking-wide mb-2">
                                 Commits{commitsLoaded && ` (${commits.length})`}
                             </h3>
@@ -863,8 +920,10 @@ const ReviewDetail: React.FC = () => {
                                                                 {commit.ref.substring(0, 8)}
                                                             </a>
                                                         ) : (
-                                                            <span className="font-mono text-slate-200 shrink-0">
-                                                                {commit.refType === 'commit' ? commit.ref.substring(0, 8) : commit.ref}
+                                                            <span className="font-mono text-slate-200 shrink-0" title={commit.ref}>
+                                                                {commit.refType === 'commit'
+                                                                    ? commit.ref.substring(0, 8)
+                                                                    : commit.ref.split('..').map((side) => (/^[0-9a-f]{12,}$/i.test(side) ? side.substring(0, 8) : side)).join('..')}
                                                             </span>
                                                         )}
                                                         {commit.refType === 'range' && (
@@ -947,6 +1006,20 @@ const ReviewDetail: React.FC = () => {
                         <div className="text-xs">
                             <ProductionSignals reviewId={reviewId} />
                         </div>
+
+                        {secReport && (
+                            <SecurityStandardsPanel
+                                report={secReport}
+                                certificates={secCerts}
+                                canIssue
+                                issuing={secIssuing}
+                                actionError={secError}
+                                onIssue={handleIssueCertificate}
+                                canTriage={canTriageFindings}
+                                triageHistory={secTriage}
+                                onTriage={handleTriage}
+                            />
+                        )}
                     </div>
                 )}
             </div>
@@ -1181,6 +1254,7 @@ const ReviewDetail: React.FC = () => {
                     />
             </div>
         </div>
+        </SecurityTriageContext.Provider>
     );
 };
 

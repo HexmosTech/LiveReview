@@ -71,6 +71,11 @@ type ReviewRequest struct {
 	// Callers don't need to pre-trim this: prompts.BuildRepoRulesSection
 	// trims it (and omits the section entirely if it's blank).
 	RepoRules string
+
+	// Security carries the security standards enabled for this review's
+	// org/repo and a CWE->controls resolver (see internal/securitystandards).
+	// Nil means no standards checks.
+	Security *models.SecurityContext `json:"-"`
 }
 
 type AIStageUsage struct {
@@ -413,6 +418,9 @@ func (s *Service) executeReviewWorkflow(
 	if strings.TrimSpace(request.RepoRules) != "" {
 		ctx = prompts.WithRepoRules(ctx, request.RepoRules)
 	}
+	if request.Security != nil {
+		ctx = prompts.WithSecurityContext(ctx, request.Security)
+	}
 	if request.HelperEnabled {
 		// Assumes the helper stage will expand this concise output later. If
 		// the helper is misconfigured or fails at runtime, ProcessReview
@@ -584,6 +592,7 @@ func (s *Service) executeReviewWorkflow(
 		s.logger.EmitStageCompleted("Review", fmt.Sprintf("Generated %d comments and summary", len(result.Comments)))
 	}
 	log.Printf("[DEBUG] AI Review (batching) completed successfully with %d comments", len(result.Comments))
+	enrichSecurityRefs(result, request.Security)
 
 	return &ReviewWorkflowResult{
 		MRDetails:   mrDetails,
@@ -826,7 +835,7 @@ func (s *Service) postReviewResults(
 						comment.Content[:minInt(50, len(comment.Content))]+"...")
 				}
 			}
-			err := provider.PostComments(ctx, mrID, result.Comments)
+			err := provider.PostComments(ctx, mrID, withStandardsFootnotes(result.Comments))
 			var partial *providers.CommentPostError
 			switch {
 			case err == nil:

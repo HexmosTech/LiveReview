@@ -216,6 +216,24 @@ export interface DiffReviewComment {
   type?: string;
   category?: string;
   subcategory?: string;
+  /** MITRE CWE ids the reviewer reported for a security finding. */
+  cwe?: number[];
+  /** Standard controls those CWEs map to, resolved server-side. */
+  security_refs?: SecurityRef[];
+}
+
+export interface SecurityRef {
+  cwe: number;
+  standard_id: number;
+  standard_slug: string;
+  standard_name: string;
+  version: string;
+  control_id: number;
+  control_ref: string;
+  title: string;
+  source_url: string;
+  /** 'official' = the publisher lists this CWE; 'derived' = LiveReview-authored mapping. */
+  basis: 'official' | 'derived';
 }
 
 export interface DiffReviewFile {

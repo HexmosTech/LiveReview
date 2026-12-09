@@ -241,6 +241,7 @@ export const buildMegaMenuSections = (): MegaMenuSection[] => [
                 link('Edit Prompts', React.createElement(Icons.Settings), '/settings#prompts', (ctx) => ctx.isSuperAdmin || (ctx.hasOrg && ['owner', 'member'].includes(ctx.orgRole || ''))),
                 link('View Learnings', React.createElement(Icons.List), '/settings#learnings', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
                 link('Auto Approve Policies', React.createElement(Icons.Success), '/settings#auto-approve', (ctx) => ctx.isSuperAdmin || ctx.orgRole === 'owner'),
+                link('Security Standards (OWASP, PCI DSS, ...)', React.createElement(Icons.Success), '/settings#security-standards', (ctx) => ctx.isSuperAdmin || ctx.orgRole === 'owner'),
                 link('Review Performance', React.createElement(Icons.Clock), '/settings#review-performance', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
             ], React.createElement(Icons.AI)),
             group('Manage API Access', [

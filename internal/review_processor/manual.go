@@ -11,6 +11,7 @@ import (
 	"github.com/livereview/internal/license"
 	"github.com/livereview/internal/logging"
 	reviewpkg "github.com/livereview/internal/review"
+	"github.com/livereview/internal/securitystandards"
 )
 
 // ProcessManualReview runs a manual code review task
@@ -29,6 +30,16 @@ func ProcessManualReview(
 	if err := json.Unmarshal([]byte(requestJSON), &request); err != nil {
 		log.Printf("[ERROR] ProcessManualReview: Failed to unmarshal review request: %v", err)
 		return fmt.Errorf("failed to unmarshal review request: %w", err)
+	}
+
+	// Resolve the security standards enabled for this org/repo. The request
+	// arrives as JSON so the (non-serializable) context is attached here.
+	var repoFullName string
+	_ = db.QueryRowContext(ctx, `SELECT repository FROM reviews WHERE id = $1 AND org_id = $2`, reviewID, orgID).Scan(&repoFullName)
+	if sc, serr := securitystandards.ContextForRepo(ctx, db, orgID, repoFullName); serr != nil {
+		log.Printf("[WARN] ProcessManualReview: security standards unavailable for review %d: %v", reviewID, serr)
+	} else {
+		request.Security = sc
 	}
 
 	// Recreate reviewService instance
@@ -103,6 +114,12 @@ func ProcessManualReview(
 			},
 		}); err != nil {
 			log.Printf("[WARN] failed to persist review_result for review %d: %v", reviewID, err)
+		}
+
+		if request.Security != nil {
+			if err := securitystandards.PersistFindings(ctx, db, orgID, reviewID, request.Security, result.Comments); err != nil {
+				log.Printf("[WARN] failed to persist security findings for review %d: %v", reviewID, err)
+			}
 		}
 
 		_ = rm.UpdateReviewStatus(reviewID, "completed")

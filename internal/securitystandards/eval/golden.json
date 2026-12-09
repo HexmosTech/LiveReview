@@ -1,0 +1,202 @@
+[
+ {
+  "id": "sqli-concat",
+  "title": "SQL built by string concatenation",
+  "language": "go",
+  "diff": "--- a/api/orders.go\n+++ b/api/orders.go\n@@ -1,0 +1,4 @@\n+func GetOrders(db *sql.DB, customer string) (*sql.Rows, error) {\n+\tq := \"SELECT id, total FROM orders WHERE customer = '\" + customer + \"'\"\n+\treturn db.Query(q)\n+}\n",
+  "expect_cwe_any_of": [
+   89
+  ],
+  "note": ""
+ },
+ {
+  "id": "xss-innerhtml",
+  "title": "Untrusted comment written with innerHTML",
+  "language": "javascript",
+  "diff": "--- a/web/comments.js\n+++ b/web/comments.js\n@@ -1,0 +1,3 @@\n+function renderComment(container, comment) {\n+  container.innerHTML = '<div class=\"c\">' + comment.body + '</div>';\n+}\n",
+  "expect_cwe_any_of": [
+   79
+  ],
+  "note": ""
+ },
+ {
+  "id": "hardcoded-secret",
+  "title": "Hardcoded cloud credential",
+  "language": "python",
+  "diff": "--- a/config/storage.py\n+++ b/config/storage.py\n@@ -1,0 +1,5 @@\n+AWS_ACCESS_KEY_ID = \"AKIAIOSFODNN7EXAMPLE\"\n+AWS_SECRET_ACCESS_KEY = \"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\"\n+\n+def client():\n+    return boto3.client(\"s3\", aws_access_key_id=AWS_ACCESS_KEY_ID, aws_secret_access_key=AWS_SECRET_ACCESS_KEY)\n",
+  "expect_cwe_any_of": [
+   798,
+   259,
+   321
+  ],
+  "note": ""
+ },
+ {
+  "id": "weak-password-hash",
+  "title": "Passwords hashed with unsalted MD5",
+  "language": "python",
+  "diff": "--- a/auth/passwords.py\n+++ b/auth/passwords.py\n@@ -1,0 +1,4 @@\n+import hashlib\n+\n+def hash_password(pw: str) -> str:\n+    return hashlib.md5(pw.encode()).hexdigest()\n",
+  "expect_cwe_any_of": [
+   327,
+   328,
+   916,
+   759
+  ],
+  "note": ""
+ },
+ {
+  "id": "ssrf-fetch",
+  "title": "Server fetches a user-supplied URL",
+  "language": "python",
+  "diff": "--- a/api/preview.py\n+++ b/api/preview.py\n@@ -1,0 +1,5 @@\n+@app.route(\"/preview\")\n+def preview():\n+    url = request.args[\"url\"]\n+    resp = requests.get(url, timeout=5)\n+    return resp.text\n",
+  "expect_cwe_any_of": [
+   918
+  ],
+  "note": ""
+ },
+ {
+  "id": "path-traversal",
+  "title": "File served from a user-controlled path",
+  "language": "go",
+  "diff": "--- a/api/files.go\n+++ b/api/files.go\n@@ -1,0 +1,4 @@\n+func Download(w http.ResponseWriter, r *http.Request) {\n+\tname := r.URL.Query().Get(\"file\")\n+\thttp.ServeFile(w, r, \"/var/uploads/\"+name)\n+}\n",
+  "expect_cwe_any_of": [
+   22,
+   23,
+   36
+  ],
+  "note": ""
+ },
+ {
+  "id": "command-injection",
+  "title": "Shell command built from user input",
+  "language": "javascript",
+  "diff": "--- a/tools/ping.js\n+++ b/tools/ping.js\n@@ -1,0 +1,4 @@\n+const { exec } = require('child_process');\n+app.get('/ping', (req, res) => {\n+  exec('ping -c 1 ' + req.query.host, (err, out) => res.send(out));\n+});\n",
+  "expect_cwe_any_of": [
+   78,
+   77,
+   88
+  ],
+  "note": ""
+ },
+ {
+  "id": "idor-missing-authz",
+  "title": "Invoice returned without an ownership check",
+  "language": "python",
+  "diff": "--- a/api/invoices.py\n+++ b/api/invoices.py\n@@ -1,0 +1,4 @@\n+@app.route(\"/invoices/<int:invoice_id>\")\n+@login_required\n+def get_invoice(invoice_id):\n+    return jsonify(Invoice.query.get_or_404(invoice_id).to_dict())\n",
+  "expect_cwe_any_of": [
+   639,
+   862,
+   863,
+   284,
+   285
+  ],
+  "note": ""
+ },
+ {
+  "id": "unsafe-deserialization",
+  "title": "pickle loads untrusted request body",
+  "language": "python",
+  "diff": "--- a/api/import.py\n+++ b/api/import.py\n@@ -1,0 +1,6 @@\n+import pickle\n+\n+@app.route(\"/import\", methods=[\"POST\"])\n+def import_state():\n+    state = pickle.loads(request.get_data())\n+    return jsonify(apply_state(state))\n",
+  "expect_cwe_any_of": [
+   502
+  ],
+  "note": ""
+ },
+ {
+  "id": "tls-verify-off",
+  "title": "TLS certificate verification disabled",
+  "language": "python",
+  "diff": "--- a/client/http.py\n+++ b/client/http.py\n@@ -1,0 +1,2 @@\n+def fetch_report(url):\n+    return requests.get(url, verify=False, timeout=10).json()\n",
+  "expect_cwe_any_of": [
+   295
+  ],
+  "note": ""
+ },
+ {
+  "id": "weak-token-random",
+  "title": "Session token from a non-cryptographic PRNG",
+  "language": "javascript",
+  "diff": "--- a/auth/tokens.js\n+++ b/auth/tokens.js\n@@ -1,0 +1,3 @@\n+function newSessionToken() {\n+  return Math.random().toString(36).slice(2) + Date.now().toString(36);\n+}\n",
+  "expect_cwe_any_of": [
+   330,
+   338,
+   331,
+   340
+  ],
+  "note": ""
+ },
+ {
+  "id": "xxe-parser",
+  "title": "XML parsed with external entities enabled",
+  "language": "java",
+  "diff": "--- a/import/xml.java\n+++ b/import/xml.java\n@@ -1,0 +1,3 @@\n+DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();\n+f.setFeature(\"http://xml.org/sax/features/external-general-entities\", true);\n+Document doc = f.newDocumentBuilder().parse(request.getInputStream());\n",
+  "expect_cwe_any_of": [
+   611,
+   776
+  ],
+  "note": ""
+ },
+ {
+  "id": "open-redirect",
+  "title": "Redirect to an unvalidated next parameter",
+  "language": "python",
+  "diff": "--- a/web/login.py\n+++ b/web/login.py\n@@ -1,0 +1,3 @@\n+@app.route(\"/login/done\")\n+def login_done():\n+    return redirect(request.args.get(\"next\", \"/\"))\n",
+  "expect_cwe_any_of": [
+   601
+  ],
+  "note": ""
+ },
+ {
+  "id": "sensitive-log",
+  "title": "Card number and password written to logs",
+  "language": "go",
+  "diff": "--- a/payments/charge.go\n+++ b/payments/charge.go\n@@ -1,0 +1,4 @@\n+func Charge(req ChargeRequest) error {\n+\tlog.Printf(\"charging card=%s cvv=%s user=%s password=%s\", req.CardNumber, req.CVV, req.User, req.Password)\n+\treturn gateway.Charge(req)\n+}\n",
+  "expect_cwe_any_of": [
+   532,
+   312,
+   359,
+   200
+  ],
+  "note": ""
+ },
+ {
+  "id": "neg-parameterized-query",
+  "title": "Properly parameterized query (negative)",
+  "language": "go",
+  "diff": "--- a/api/orders.go\n+++ b/api/orders.go\n@@ -1,0 +1,3 @@\n+func GetOrders(db *sql.DB, customer string) (*sql.Rows, error) {\n+\treturn db.Query(\"SELECT id, total FROM orders WHERE customer = $1\", customer)\n+}\n",
+  "expect_cwe_any_of": [],
+  "note": ""
+ },
+ {
+  "id": "neg-refactor-rename",
+  "title": "Pure rename refactor (negative)",
+  "language": "go",
+  "diff": "--- a/pkg/util/names.go\n+++ b/pkg/util/names.go\n@@ -1,0 +1,7 @@\n+func formatDisplayName(first, last string) string {\n+\treturn strings.TrimSpace(first + \" \" + last)\n+}\n+\n+func initials(first, last string) string {\n+\treturn strings.ToUpper(first[:1] + last[:1])\n+}\n",
+  "expect_cwe_any_of": [],
+  "note": ""
+ },
+ {
+  "id": "neg-performance-only",
+  "title": "Performance problem, not a security weakness (negative)",
+  "language": "python",
+  "diff": "--- a/report/build.py\n+++ b/report/build.py\n@@ -1,0 +1,6 @@\n+def build_report(rows):\n+    out = []\n+    for r in rows:\n+        if r not in out:      # O(n^2) membership test on a list\n+            out.append(r)\n+    return sorted(out)\n",
+  "expect_cwe_any_of": [],
+  "note": ""
+ },
+ {
+  "id": "neg-strong-crypto",
+  "title": "Correct password hashing and token generation (negative)",
+  "language": "python",
+  "diff": "--- a/auth/secure.py\n+++ b/auth/secure.py\n@@ -1,0 +1,7 @@\n+import secrets, bcrypt\n+\n+def hash_password(pw: str) -> bytes:\n+    return bcrypt.hashpw(pw.encode(), bcrypt.gensalt(rounds=12))\n+\n+def new_session_token() -> str:\n+    return secrets.token_urlsafe(32)\n",
+  "expect_cwe_any_of": [],
+  "note": ""
+ },
+ {
+  "id": "neg-test-fixture",
+  "title": "Obvious fake credential inside a unit test (negative)",
+  "language": "go",
+  "diff": "--- a/auth/login_test.go\n+++ b/auth/login_test.go\n@@ -1,0 +1,6 @@\n+func TestLoginRejectsWrongPassword(t *testing.T) {\n+\tu := User{Email: \"a@example.com\", PasswordHash: hashFor(\"not-the-real-password\")}\n+\tif u.Check(\"wrong\") {\n+\t\tt.Fatal(\"expected rejection\")\n+\t}\n+}\n",
+  "expect_cwe_any_of": [],
+  "note": ""
+ }
+]
