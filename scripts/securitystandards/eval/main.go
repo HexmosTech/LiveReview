@@ -13,7 +13,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"math/rand"
+	"math/rand" // nosemgrep: math-random-used -- only shuffles eval case order
 	"net/http"
 	"os"
 	"path/filepath"

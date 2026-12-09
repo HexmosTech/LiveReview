@@ -23,3 +23,8 @@ id = "GO-2026-6875"
 ignoreUntil = 2027-02-15
 reason = "echo v4 reverse proxy forwards attacker-supplied X-Real-IP to the upstream by default (GHSA-99jh-6h7p-pp36). Fixed only in echo v5 (5.4.0+), a breaking major-version migration from the v4 line used throughout internal/api - not undertaken as a dependency-bump fix. Same mitigation as GO-2026-6872: internal/api/server.go's IPExtractor override means we don't rely on echo's unconditional-trust default. Re-check when planning an echo v5 migration."
 
+
+[[ignoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+ignoreUntil = 2027-03-31
+reason = "glob@7.2.3 is pulled in only by jest 29 / rimraf / test-exclude (dev and test tooling, never shipped in the UI bundle). The advisory concerns an absolute `ignore` pattern being bypassed when `root`/`cwd` contains braces; no code here passes attacker-controlled glob options. The patched glob 14 changed to a promise/ESM API that jest 29 cannot consume, so forcing an override would break the test runner. Re-check on the jest major upgrade."

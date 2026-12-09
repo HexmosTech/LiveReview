@@ -89,6 +89,7 @@ func canonicalJSON(v interface{}) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// nosemgrep: go-unsafe-deserialization-interface -- encoding/json into interface{} is memory-safe; this only re-sorts keys of our own marshalled payload.
 	var generic interface{}
 	if err := json.Unmarshal(b, &generic); err != nil {
 		return nil, err
