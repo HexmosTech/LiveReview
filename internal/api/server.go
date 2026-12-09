@@ -2402,12 +2402,16 @@ func (s *Server) Start() error {
 	fmt.Println("Press Ctrl+C to stop the server")
 
 	// Sync the embedded security-standards catalog (standards, controls, cited
-	// CWE mappings) into the database. Idempotent; a failure is logged, not fatal.
-	if err := securitystandards.EnsureCatalog(context.Background(), s.db); err != nil {
-		log.Printf("Failed to sync security standards catalog: %v", err)
-	} else {
-		fmt.Println("Security standards catalog synced")
-	}
+	// CWE mappings) into the database. Idempotent, and run in the background so
+	// a slow or remote database never delays the HTTP listener / health check.
+	// A failure is logged, not fatal.
+	go func() {
+		if err := securitystandards.EnsureCatalog(context.Background(), s.db); err != nil {
+			log.Printf("Failed to sync security standards catalog: %v", err)
+		} else {
+			log.Printf("Security standards catalog synced")
+		}
+	}()
 
 	// Start dashboard manager (onboarding data + precomputed widget data, e.g. review_layers)
 	s.dashboardManager.Start()
