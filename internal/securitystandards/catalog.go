@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 //go:embed data/catalog.json
@@ -211,14 +213,35 @@ func importCatalog(ctx context.Context, db *sql.DB, raw []byte, source string, l
 			if _, err := tx.ExecContext(ctx, `DELETE FROM security_cwe_controls WHERE control_id = $1`, ctlID); err != nil {
 				return err
 			}
-			for _, m := range c.Mappings {
-				vettedAt, _ := time.Parse(time.RFC3339, m.VettedAt)
+			// One statement per control (not per mapping): over a remote database
+			// a round trip per row made startup take minutes.
+			if len(c.Mappings) > 0 {
+				cwes := make([]int64, 0, len(c.Mappings))
+				bases := make([]string, 0, len(c.Mappings))
+				notes := make([]string, 0, len(c.Mappings))
+				sources := make([]string, 0, len(c.Mappings))
+				versions := make([]string, 0, len(c.Mappings))
+				vetted := make([]time.Time, 0, len(c.Mappings))
+				vettedBy := make([]string, 0, len(c.Mappings))
+				for _, m := range c.Mappings {
+					vettedAt, _ := time.Parse(time.RFC3339, m.VettedAt)
+					cwes = append(cwes, int64(m.CWE))
+					bases = append(bases, m.Basis)
+					notes = append(notes, m.DerivationNote)
+					sources = append(sources, m.Source)
+					versions = append(versions, m.SourceVersion)
+					vetted = append(vetted, vettedAt)
+					vettedBy = append(vettedBy, m.VettedBy)
+				}
 				if _, err := tx.ExecContext(ctx, `
 					INSERT INTO security_cwe_controls
 					  (cwe_id, control_id, mapping_basis, derivation_note, mapping_source, mapping_version, vetted_at, vetted_by)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-					m.CWE, ctlID, m.Basis, m.DerivationNote, m.Source, m.SourceVersion, vettedAt, m.VettedBy); err != nil {
-					return fmt.Errorf("insert mapping %s/%s CWE-%d: %w", s.Slug, c.Ref, m.CWE, err)
+					SELECT t.cwe, $1, t.basis, t.note, t.source, t.version, t.vetted_at, t.vetted_by
+					FROM unnest($2::int[], $3::text[], $4::text[], $5::text[], $6::text[], $7::timestamptz[], $8::text[])
+					  AS t(cwe, basis, note, source, version, vetted_at, vetted_by)`,
+					ctlID, pq.Array(cwes), pq.Array(bases), pq.Array(notes), pq.Array(sources),
+					pq.Array(versions), pq.Array(vetted), pq.Array(vettedBy)); err != nil {
+					return fmt.Errorf("insert mappings %s/%s: %w", s.Slug, c.Ref, err)
 				}
 			}
 		}
