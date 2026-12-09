@@ -41,6 +41,35 @@ type Violation struct {
 	Severity     string `json:"severity"`
 }
 
+// FalsePositive is a finding a named person reviewed and dismissed. It is kept
+// (never deleted) so a certificate can show what was detected and who vouched
+// that it was not a real problem, and why.
+type FalsePositive struct {
+	CWE      int    `json:"cwe"`
+	FilePath string `json:"file_path"`
+	Line     int    `json:"line"`
+	Severity string `json:"severity"`
+	// Rules are the controls the finding would have counted against.
+	Rules    []FalsePositiveRule `json:"rules,omitempty"`
+	Reason   string              `json:"reason"`
+	MarkedBy TriageActor         `json:"marked_by"`
+	MarkedAt string              `json:"marked_at"`
+}
+
+// FalsePositiveRule names a control a dismissed finding mapped to.
+type FalsePositiveRule struct {
+	StandardSlug string `json:"standard_slug"`
+	ControlRef   string `json:"control_ref"`
+	ControlTitle string `json:"control_title,omitempty"`
+}
+
+// TriageActor identifies who triaged a finding.
+type TriageActor struct {
+	UserID int64  `json:"user_id"`
+	Email  string `json:"email"`
+	Name   string `json:"name,omitempty"`
+}
+
 // StandardSummary is the per-standard counter.
 type StandardSummary struct {
 	CheckedStandard
@@ -101,11 +130,14 @@ type ReviewReport struct {
 	Standards    []StandardSummary  `json:"standards"`
 	Violations   []Violation        `json:"violations"`
 	Unmapped     []UnmappedWeakness `json:"unmapped_weaknesses"`
+	// FalsePositives are findings dismissed by a named person. They are
+	// excluded from Violations, Unmapped, counters and Result.
+	FalsePositives []FalsePositive `json:"false_positives"`
 }
 
 // LoadReviewReport builds the report for a review, scoped to orgID.
 func LoadReviewReport(ctx context.Context, db *sql.DB, orgID, reviewID int64) (*ReviewReport, error) {
-	r := &ReviewReport{ReviewID: reviewID, Sources: []string{}, Standards: []StandardSummary{}, Violations: []Violation{}, Unmapped: []UnmappedWeakness{}}
+	r := &ReviewReport{ReviewID: reviewID, Sources: []string{}, Standards: []StandardSummary{}, Violations: []Violation{}, Unmapped: []UnmappedWeakness{}, FalsePositives: []FalsePositive{}}
 
 	var repo, commit, pr, status sql.NullString
 	var connectorID sql.NullInt64
@@ -183,6 +215,12 @@ func LoadReviewReport(ctx context.Context, db *sql.DB, orgID, reviewID int64) (*
 	}
 	crow.Close()
 
+	dismissed, err := loadDismissed(ctx, db, orgID, reviewID)
+	if err != nil {
+		return nil, err
+	}
+	fpIndex := map[findingKey]int{}
+
 	rows, err := db.QueryContext(ctx, `
 		SELECT f.cwe_id, f.file_path, f.line_number, f.severity,
 		       st.id, st.slug, c.control_ref, c.title, c.source_url, m.mapping_basis
@@ -209,6 +247,23 @@ func LoadReviewReport(ctx context.Context, db *sql.DB, orgID, reviewID int64) (*
 		var slug, ref, title, url, basis sql.NullString
 		if err := rows.Scan(&cwe, &file, &line, &sev, &stID, &slug, &ref, &title, &url, &basis); err != nil {
 			return nil, err
+		}
+		key := findingKey{file, line, cwe}
+		if fp, ok := dismissed[key]; ok {
+			// Dismissed by a person: report once per finding, never as a violation.
+			idx, seen := fpIndex[key]
+			if !seen {
+				cp := *fp
+				cp.Severity = sev
+				r.FalsePositives = append(r.FalsePositives, cp)
+				idx = len(r.FalsePositives) - 1
+				fpIndex[key] = idx
+			}
+			if stID.Valid && checked[stID.Int64] {
+				r.FalsePositives[idx].Rules = append(r.FalsePositives[idx].Rules,
+					FalsePositiveRule{StandardSlug: slug.String, ControlRef: ref.String, ControlTitle: CleanTitle(title.String)})
+			}
+			continue
 		}
 		if !stID.Valid {
 			r.Unmapped = append(r.Unmapped, UnmappedWeakness{CWE: cwe, FilePath: file, Line: line, Severity: sev})

@@ -63,6 +63,34 @@ export interface Violation {
   severity: string;
 }
 
+export interface TriageActor {
+  user_id: number;
+  email: string;
+  name?: string;
+}
+
+/** A finding a named person reviewed and dismissed. Excluded from violations and counters. */
+export interface FalsePositive {
+  cwe: number;
+  file_path: string;
+  line: number;
+  severity: string;
+  rules?: { standard_slug: string; control_ref: string; control_title?: string }[];
+  reason: string;
+  marked_by: TriageActor;
+  marked_at: string;
+}
+
+export interface TriageEntry {
+  file_path: string;
+  line: number;
+  cwe: number;
+  status: 'false_positive' | 'open';
+  reason: string;
+  by: TriageActor;
+  at: string;
+}
+
 export interface ReviewSecurityReport {
   review_id: number;
   repository: string;
@@ -76,6 +104,7 @@ export interface ReviewSecurityReport {
   standards: StandardSummary[];
   violations: Violation[];
   unmapped_weaknesses: { cwe: number; file_path: string; line: number; severity: string }[];
+  false_positives: FalsePositive[];
 }
 
 export interface CertificateListItem {
@@ -87,7 +116,7 @@ export interface CertificateListItem {
 
 export const getReviewSecurityReport = (
   reviewId: number
-): Promise<{ report: ReviewSecurityReport; certificates: CertificateListItem[] }> =>
+): Promise<{ report: ReviewSecurityReport; certificates: CertificateListItem[]; triage_history?: TriageEntry[] }> =>
   apiClient.get(`/api/v1/security-standards/reviews/${reviewId}`);
 
 export const issueReviewCertificate = (reviewId: number): Promise<{ certificate: { id: string } }> =>
@@ -107,3 +136,12 @@ export const downloadCertificate = async (id: string, format: 'json' | 'pdf'): P
   a.remove();
   URL.revokeObjectURL(url);
 };
+
+/** Marks a finding as a false positive (or reopens it). Owner + session only; the server records who did it. */
+export const triageFinding = (
+  reviewId: number,
+  finding: { file_path: string; line: number; cwe: number },
+  status: 'false_positive' | 'open',
+  reason: string
+): Promise<{ triage: TriageEntry }> =>
+  apiClient.put(`/api/v1/security-standards/reviews/${reviewId}/findings/triage`, { ...finding, status, reason });

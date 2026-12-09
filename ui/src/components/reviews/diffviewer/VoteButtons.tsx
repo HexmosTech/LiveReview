@@ -57,6 +57,7 @@ const VoteButtons: React.FC<VoteButtonsProps> = ({
   const [feedbackId, setFeedbackId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [denied, setDenied] = useState(false);
+  const [deniedReason, setDeniedReason] = useState("Only the review's creator can leave feedback.");
 
   const [popupVisible, setPopupVisible] = useState(false);
   const [popupMode, setPopupMode] = useState<PopupMode>(null);
@@ -210,6 +211,7 @@ const VoteButtons: React.FC<VoteButtonsProps> = ({
       }
     } catch (err) {
       if ((err as any)?.status === 403) {
+        if (err instanceof Error && err.message) setDeniedReason(err.message);
         setDenied(true);
         if (popupVisible) hide();
       }
@@ -307,7 +309,11 @@ const VoteButtons: React.FC<VoteButtonsProps> = ({
   const dimClass = size === 'sm' ? 'h-7 w-7' : 'h-8 w-8';
 
   if (denied) {
-    return <span className="text-[11px] text-slate-600" title="Only the review's creator can leave feedback">Feedback unavailable</span>;
+    return (
+      <span className="text-[11px] text-slate-400" role="status" title={deniedReason}>
+        {deniedReason}
+      </span>
+    );
   }
 
   const ImpactLink = () =>

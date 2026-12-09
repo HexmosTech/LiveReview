@@ -50,6 +50,23 @@ type SubmitFeedbackRequest struct {
 	SourceType     string   `json:"source_type"`
 }
 
+// feedbackDeniedReason explains why feedback on a review was refused, naming the
+// review's creator and the signed-in user (both are members of the caller's org,
+// so this reveals nothing the review page does not already show).
+func (h *FeedbackHandler) feedbackDeniedReason(c echo.Context, orgID, userID, reviewID int64) string {
+	var creator, me sql.NullString
+	err := h.db.QueryRowContext(c.Request().Context(),
+		`SELECT user_email FROM reviews WHERE id = $1 AND org_id = $2`, reviewID, orgID).Scan(&creator)
+	if err != nil {
+		return "Review not found in this organization."
+	}
+	_ = h.db.QueryRowContext(c.Request().Context(), `SELECT email FROM users WHERE id = $1`, userID).Scan(&me)
+	if !creator.Valid || creator.String == "" {
+		return "Feedback is not available: this review has no recorded creator, and only the creator can leave feedback."
+	}
+	return "Only the review's creator (" + creator.String + ") can leave feedback on it. You are signed in as " + me.String + "."
+}
+
 func (h *FeedbackHandler) SubmitFeedback(c echo.Context) error {
 	orgID, ok := c.Get("org_id").(int64)
 	if !ok {
@@ -86,7 +103,7 @@ func (h *FeedbackHandler) SubmitFeedback(c echo.Context) error {
 			  AND u.id = $3
 		`, *req.ReviewID, orgID, userID).Scan(&owns)
 		if err != nil {
-			return c.JSON(http.StatusForbidden, map[string]string{"error": "review not found or access denied"})
+			return c.JSON(http.StatusForbidden, map[string]string{"error": h.feedbackDeniedReason(c, orgID, userID, *req.ReviewID)})
 		}
 	}
 

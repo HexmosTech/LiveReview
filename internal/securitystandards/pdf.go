@@ -224,6 +224,43 @@ func RenderCertificatePDF(c *Certificate, verifyURL string) ([]byte, error) {
 			pdf.Ln(1.5)
 		}
 	}
+	// Findings a named person reviewed and dismissed. Shown separately so the
+	// reader sees what was detected, who vouched it was not real, and why.
+	if len(p.FalsePositives) > 0 {
+		pdf.SetFont("Helvetica", "B", 12)
+		pdf.CellFormat(0, 8, tr(fmt.Sprintf("Findings marked as false positive (%d)", len(p.FalsePositives))), "", 1, "L", false, 0, "")
+		pdf.SetFont("Helvetica", "I", 8.5)
+		pdf.SetTextColor(90, 90, 90)
+		pdf.MultiCell(0, 4.5, tr("The automated review reported these, and the named person judged each not to be a real violation. They are excluded from the results above. LiveReview records who made the judgment and when; it does not verify the judgment itself."), "", "L", false)
+		pdf.SetTextColor(0, 0, 0)
+		pdf.Ln(1.5)
+		for _, fp := range p.FalsePositives {
+			pdf.SetFont("Helvetica", "B", 9)
+			pdf.SetX(22)
+			pdf.MultiCell(0, 5, tr(fmt.Sprintf("CWE-%d  |  %s:%d  |  %s", fp.CWE, fp.FilePath, fp.Line, fp.Severity)), "", "L", false)
+			pdf.SetFont("Helvetica", "", 9)
+			pdf.SetTextColor(90, 90, 90)
+			for _, r := range fp.Rules {
+				pdf.SetX(26)
+				t := r.ControlTitle
+				if len(t) > 110 {
+					t = t[:107] + "..."
+				}
+				pdf.MultiCell(0, 4.6, tr("Would have counted against: "+r.StandardSlug+" "+r.ControlRef+" - "+t), "", "L", false)
+			}
+			who := fp.MarkedBy.Email
+			if fp.MarkedBy.Name != "" {
+				who = fp.MarkedBy.Name + " <" + fp.MarkedBy.Email + ">"
+			}
+			pdf.SetX(26)
+			pdf.MultiCell(0, 4.6, tr(fmt.Sprintf("Marked by %s (user #%d) on %s", who, fp.MarkedBy.UserID, fp.MarkedAt)), "", "L", false)
+			pdf.SetX(26)
+			pdf.MultiCell(0, 4.6, tr("Reason: "+fp.Reason), "", "L", false)
+			pdf.SetTextColor(0, 0, 0)
+			pdf.Ln(1.5)
+		}
+		pdf.Ln(1)
+	}
 	if len(p.Unmapped) > 0 {
 		pdf.SetFont("Helvetica", "I", 9)
 		pdf.MultiCell(0, 5, tr(fmt.Sprintf("%d additional weakness finding(s) are not covered by any checked standard and are listed in the signed JSON.", len(p.Unmapped))), "", "L", false)

@@ -36,7 +36,72 @@ func (s *Server) GetReviewSecurityReport(c echo.Context) error {
 	if err != nil {
 		return JSONErrorWithEnvelope(c, http.StatusInternalServerError, "failed to load certificates")
 	}
-	return JSONWithEnvelope(c, http.StatusOK, map[string]interface{}{"report": rep, "certificates": certs})
+	history, err := securitystandards.LoadTriageHistory(c.Request().Context(), s.db, orgID, reviewID)
+	if err != nil {
+		return JSONErrorWithEnvelope(c, http.StatusInternalServerError, "failed to load triage history")
+	}
+	return JSONWithEnvelope(c, http.StatusOK, map[string]interface{}{"report": rep, "certificates": certs, "triage_history": history})
+}
+
+// TriageReviewFinding marks a finding as a false positive (or reopens it). The
+// decision is attributed to the signed-in user, requires a reason, is an
+// append-only record, and its audit event commits in the same transaction.
+// PUT /api/v1/security-standards/reviews/:id/findings/triage   (owner, session only)
+func (s *Server) TriageReviewFinding(c echo.Context) error {
+	pc, ok, err := requireSessionOwner(c)
+	if !ok {
+		return err
+	}
+	orgID := pc.GetOrgID()
+	reviewID, perr := strconv.ParseInt(c.Param("id"), 10, 64)
+	if perr != nil || reviewID <= 0 {
+		return JSONErrorWithEnvelope(c, http.StatusBadRequest, "invalid review id")
+	}
+	var body struct {
+		FilePath string `json:"file_path"`
+		Line     int    `json:"line"`
+		CWE      int    `json:"cwe"`
+		Status   string `json:"status"`
+		Reason   string `json:"reason"`
+	}
+	if err := c.Bind(&body); err != nil || body.CWE <= 0 {
+		return JSONErrorWithEnvelope(c, http.StatusBadRequest, "file_path, line, cwe, status and reason are required")
+	}
+	ctx := c.Request().Context()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return JSONErrorWithEnvelope(c, http.StatusInternalServerError, "failed to start transaction")
+	}
+	defer tx.Rollback()
+	entry, err := securitystandards.SetTriage(ctx, tx, orgID, reviewID, pc.GetUserID(), securitystandards.TriageInput{
+		FilePath: body.FilePath, Line: body.Line, CWE: body.CWE, Status: body.Status, Reason: body.Reason})
+	switch {
+	case errors.Is(err, securitystandards.ErrFindingNotFound):
+		return JSONErrorWithEnvelope(c, http.StatusNotFound, err.Error())
+	case errors.Is(err, securitystandards.ErrReasonRequired), errors.Is(err, securitystandards.ErrBadStatus):
+		return JSONErrorWithEnvelope(c, http.StatusBadRequest, err.Error())
+	case err != nil:
+		return JSONErrorWithEnvelope(c, http.StatusInternalServerError, "failed to record decision")
+	}
+	if s.auditRecorder != nil {
+		if err := s.auditRecorder.RecordTxEcho(c, tx, auditlog.Event{
+			OrgID:        orgID,
+			Action:       auditlog.ActionReviewFindingTriage,
+			Category:     auditlog.CategoryReview,
+			ResourceType: "review",
+			ResourceID:   strconv.FormatInt(reviewID, 10),
+			Outcome:      auditlog.OutcomeSuccess,
+			Severity:     auditlog.SeverityWarning,
+			Details: auditlog.Details("status", entry.Status, "cwe", entry.CWE, "file_path", entry.FilePath,
+				"line", entry.Line, "reason", entry.Reason),
+		}); err != nil {
+			return JSONErrorWithEnvelope(c, http.StatusInternalServerError, "failed to record audit event")
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return JSONErrorWithEnvelope(c, http.StatusInternalServerError, "failed to save")
+	}
+	return JSONWithEnvelope(c, http.StatusOK, map[string]interface{}{"triage": entry})
 }
 
 type certificateListItem struct {

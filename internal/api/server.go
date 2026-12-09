@@ -1755,6 +1755,14 @@ func (s *Server) setupRoutes() {
 		Severity:        auditlog.SeverityInfo,
 		Sensitive:       true,
 	}, s.IssueReviewCertificate)
+	s.audited(securityStandardsGroup, echo.PUT, "/reviews/:id/findings/triage", auditlog.Spec{
+		Action:          auditlog.ActionReviewFindingTriage,
+		Category:        auditlog.CategoryReview,
+		ResourceType:    "review",
+		ResourceIDParam: "id",
+		Severity:        auditlog.SeverityWarning,
+		Sensitive:       true,
+	}, s.TriageReviewFinding)
 	// Public: anyone can verify a certificate (validity + signed hash only).
 	v1.GET("/certificates/keys", s.CertificatePublicKeys)
 	v1.GET("/certificates/:cid/verify", s.VerifyCertificatePublic)

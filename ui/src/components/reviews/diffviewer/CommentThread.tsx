@@ -14,6 +14,8 @@ import { commentDomId, severityBadgeStyle } from './diffUtils';
 import { getCommentRenderLabel } from './reviewPerformance';
 import VoteButtons from './VoteButtons';
 import RiskBadge from './RiskBadge';
+import TriageDialog from '../TriageDialog';
+import { useSecurityTriage } from '../SecurityTriageContext';
 
 interface CommentThreadProps {
   reviewId: number;
@@ -47,11 +49,13 @@ function distinctRefs(comment: DiffReviewComment) {
  * detail (one neutral chip per control + CWE link) only shows on click, so a
  * finding doesn't open with a wall of red tags.
  */
-const StandardsToggle: React.FC<{ comment: DiffReviewComment; open: boolean; onToggle: () => void }> = ({ comment, open, onToggle }) => {
+const StandardsToggle: React.FC<{ comment: DiffReviewComment; filePath: string; open: boolean; onToggle: () => void }> = ({ comment, filePath, open, onToggle }) => {
+  const triage = useSecurityTriage();
   const count = distinctRefs(comment).length;
   const cwes = comment.cwe || [];
   if (count === 0 && cwes.length === 0) return null;
-  const label = count > 0 ? `${count} security rule${count === 1 ? '' : 's'}` : `Weakness CWE-${cwes[0]}`;
+  const dismissed = cwes.length > 0 && cwes.every((n) => triage?.falsePositives.some((f) => f.file_path === filePath && f.line === comment.line && f.cwe === n));
+  const label = dismissed ? 'False positive' : count > 0 ? `${count} security rule${count === 1 ? '' : 's'}` : `Weakness CWE-${cwes[0]}`;
   return (
     <button
       type="button"
@@ -71,7 +75,9 @@ const StandardsToggle: React.FC<{ comment: DiffReviewComment; open: boolean; onT
   );
 };
 
-const StandardsDetail: React.FC<{ comment: DiffReviewComment }> = ({ comment }) => {
+const StandardsDetail: React.FC<{ comment: DiffReviewComment; filePath: string }> = ({ comment, filePath }) => {
+  const triage = useSecurityTriage();
+  const [dialog, setDialog] = useState<{ cwe: number; status: 'false_positive' | 'open' } | null>(null);
   const refs = distinctRefs(comment);
   const cwes = comment.cwe || [];
   const link = 'text-slate-200 underline decoration-slate-600 underline-offset-2 hover:text-white hover:decoration-slate-400';
@@ -112,6 +118,48 @@ const StandardsDetail: React.FC<{ comment: DiffReviewComment }> = ({ comment }) 
             </React.Fragment>
           ))}
         </div>
+      )}
+      {triage && cwes.length > 0 && (
+        <div className="space-y-1.5 border-t border-slate-800 px-3 py-2 text-slate-400">
+          {cwes.map((n) => {
+            const fp = triage.falsePositives.find((f) => f.file_path === filePath && f.line === comment.line && f.cwe === n);
+            return fp ? (
+              <div key={n}>
+                <div className="flex items-start justify-between gap-3">
+                  <span className="font-medium text-slate-200">Marked as false positive (CWE-{n})</span>
+                  {triage.canTriage && (
+                    <button type="button" className={`${link} shrink-0`} onClick={() => setDialog({ cwe: n, status: 'open' })}>
+                      Reopen
+                    </button>
+                  )}
+                </div>
+                <div>“{fp.reason}”</div>
+                <div className="text-[11px] text-slate-500">
+                  {fp.marked_by.name ? `${fp.marked_by.name} (${fp.marked_by.email})` : fp.marked_by.email} · {new Date(fp.marked_at).toLocaleString()}
+                </div>
+              </div>
+            ) : triage.canTriage ? (
+              <div key={n}>
+                <button type="button" className={link} onClick={() => setDialog({ cwe: n, status: 'false_positive' })}>
+                  Mark CWE-{n} as false positive
+                </button>
+              </div>
+            ) : (
+              <div key={n} className="text-[11px] text-slate-500">Only organization owners can mark this as a false positive.</div>
+            );
+          })}
+        </div>
+      )}
+      {dialog && triage && (
+        <TriageDialog
+          finding={{ file_path: filePath, line: comment.line || 0, cwe: dialog.cwe }}
+          status={dialog.status}
+          onCancel={() => setDialog(null)}
+          onSubmit={async (reason) => {
+            await triage.onTriage({ file_path: filePath, line: comment.line || 0, cwe: dialog.cwe }, dialog.status, reason);
+            setDialog(null);
+          }}
+        />
       )}
     </div>
   );
@@ -211,7 +259,7 @@ const CommentCard: React.FC<{
             {(comment.severity || 'info').toUpperCase()}
           </span>
           <span className="font-mono text-xs text-slate-500">{filePath}:{comment.line}</span>
-          <StandardsToggle comment={comment} open={standardsOpen} onToggle={() => setStandardsOpen((v) => !v)} />
+          <StandardsToggle comment={comment} filePath={filePath} open={standardsOpen} onToggle={() => setStandardsOpen((v) => !v)} />
         </div>
         <div className="ml-auto flex items-center gap-1.5">
           {hunkBlastDetail && typeof hunkRiskScore === 'number' && (
@@ -255,7 +303,7 @@ const CommentCard: React.FC<{
           </button>
         </div>
       </div>
-      {standardsOpen && <StandardsDetail comment={comment} />}
+      {standardsOpen && <StandardsDetail comment={comment} filePath={filePath} />}
       {/* Meta row — gap: 8px, mb: 12px matches git-lrc .comment-meta-line */}
       {metaItems.length > 0 && (
         <div className="mb-3.5 flex flex-wrap items-center gap-2">

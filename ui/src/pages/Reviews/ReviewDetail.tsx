@@ -6,7 +6,9 @@ import { riskAssessment, RiskAssessmentDetails, RiskScore } from '../../componen
 import { ProductionSignals } from '../../components/reviews/ProductionSignals';
 import { ReviewRepositoryBlock } from '../../components/reviews/ReviewRepositoryBlock';
 import { SecurityStandardsPanel, distinctFindings } from '../../components/reviews/SecurityStandardsPanel';
-import { CertificateListItem, ReviewSecurityReport, getReviewSecurityReport, issueReviewCertificate } from '../../api/securityStandards';
+import { SecurityTriageContext } from '../../components/reviews/SecurityTriageContext';
+import { useOrgContext } from '../../hooks/useOrgContext';
+import { CertificateListItem, ReviewSecurityReport, TriageEntry, getReviewSecurityReport, issueReviewCertificate, triageFinding } from '../../api/securityStandards';
 import apiClient from '../../api/apiClient';
 import { reviewStatusBadge } from '../../utils/reviewDisplay';
 import { Button, Icons, Tabs, Tooltip } from '../../components/UIPrimitives';
@@ -237,6 +239,9 @@ const ReviewDetail: React.FC = () => {
     const [secCerts, setSecCerts] = useState<CertificateListItem[]>([]);
     const [secIssuing, setSecIssuing] = useState(false);
     const [secError, setSecError] = useState<string | null>(null);
+    const { currentOrg: secOrg, canManageCurrentOrg: secCanManage, isSuperAdmin: secSuper } = useOrgContext();
+    const canTriageFindings = secCanManage || secOrg?.role === 'owner' || secSuper;
+    const [secTriage, setSecTriage] = useState<TriageEntry[]>([]);
     const reviewStatusForSec = review?.status;
     const loadSecurityReport = useCallback(() => {
         if (!reviewId) return Promise.resolve();
@@ -244,12 +249,20 @@ const ReviewDetail: React.FC = () => {
             .then((r) => {
                 setSecReport(r.report);
                 setSecCerts(r.certificates || []);
+                setSecTriage(r.triage_history || []);
             })
             .catch(() => setSecReport(null));
     }, [reviewId]);
     useEffect(() => {
         loadSecurityReport();
     }, [loadSecurityReport, reviewStatusForSec]);
+    const handleTriage = useCallback(
+        async (finding: { file_path: string; line: number; cwe: number }, status: 'false_positive' | 'open', reason: string) => {
+            await triageFinding(reviewId, finding, status, reason);
+            await loadSecurityReport();
+        },
+        [reviewId, loadSecurityReport]
+    );
     const handleIssueCertificate = useCallback(async () => {
         setSecIssuing(true);
         setSecError(null);
@@ -735,6 +748,7 @@ const ReviewDetail: React.FC = () => {
         : 'mb-4 rounded-md border border-sky-700 bg-sky-900/30 p-3 text-xs text-sky-200';
 
     return (
+        <SecurityTriageContext.Provider value={{ canTriage: !!canTriageFindings, falsePositives: secReport?.false_positives ?? [], onTriage: handleTriage }}>
         <div className="container mx-auto px-4 py-8">
             <PushNotificationBanner />
 
@@ -972,6 +986,9 @@ const ReviewDetail: React.FC = () => {
                                 issuing={secIssuing}
                                 actionError={secError}
                                 onIssue={handleIssueCertificate}
+                                canTriage={canTriageFindings}
+                                triageHistory={secTriage}
+                                onTriage={handleTriage}
                             />
                         )}
                     </div>
@@ -1203,6 +1220,7 @@ const ReviewDetail: React.FC = () => {
                     />
             </div>
         </div>
+        </SecurityTriageContext.Provider>
     );
 };
 

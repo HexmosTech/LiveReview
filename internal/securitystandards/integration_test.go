@@ -155,6 +155,57 @@ func TestIntegrationFindingsReportCertificate(t *testing.T) {
 		t.Fatalf("tenant leak: org 1 read org 2 review: %v", err)
 	}
 
+	// --- false-positive triage: attributed, reasoned, append-only, org-scoped ---
+	var uid int64
+	if err := db.QueryRow(`INSERT INTO users (email, password_hash, first_name, last_name)
+		VALUES ('triager@example.test','x','Tri','Ager') ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email RETURNING id`).Scan(&uid); err != nil {
+		t.Fatal(err)
+	}
+	openBefore := len(rep.Violations)
+	triage := func(orgID, rid int64, in TriageInput) (*TriageEntry, error) {
+		tx, _ := db.BeginTx(ctx, nil)
+		defer tx.Rollback()
+		e, err := SetTriage(ctx, tx, orgID, rid, uid, in)
+		if err != nil {
+			return nil, err
+		}
+		return e, tx.Commit()
+	}
+	fp := TriageInput{FilePath: "db.go", Line: 10, CWE: 89, Status: TriageFalsePositive, Reason: "query is parameterised upstream"}
+	if _, err := triage(1, reviewID, TriageInput{FilePath: "db.go", Line: 10, CWE: 89, Status: TriageFalsePositive}); err != ErrReasonRequired {
+		t.Fatalf("reason must be required: %v", err)
+	}
+	if _, err := triage(1, reviewID, TriageInput{FilePath: "nope.go", Line: 1, CWE: 89, Status: TriageFalsePositive, Reason: "x"}); err != ErrFindingNotFound {
+		t.Fatalf("unknown finding must be rejected: %v", err)
+	}
+	if _, err := triage(2, reviewID, fp); err != ErrFindingNotFound {
+		t.Fatalf("tenant leak: org 2 triaged org 1's finding: %v", err)
+	}
+	if _, err := triage(1, reviewID, fp); err != nil {
+		t.Fatal(err)
+	}
+	rep2, err := LoadReviewReport(ctx, db, 1, reviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep2.Violations) != 0 || rep2.Result != ResultNoViolations || len(rep2.FalsePositives) != 1 {
+		t.Fatalf("dismissed finding must leave violations (had %d): %+v", openBefore, rep2)
+	}
+	if got := rep2.FalsePositives[0]; got.MarkedBy.Email != "triager@example.test" || got.MarkedBy.Name != "Tri Ager" ||
+		got.Reason == "" || got.MarkedAt == "" || len(got.Rules) == 0 {
+		t.Fatalf("false positive lacks attribution: %+v", got)
+	}
+	if rep2.Standards[0].Violations != 0 || rep2.Standards[0].Result != ResultNoViolations {
+		t.Fatalf("counters must exclude dismissed findings: %+v", rep2.Standards[0])
+	}
+	if _, err := db.Exec(`DELETE FROM security_finding_triage`); err == nil {
+		t.Fatal("security_finding_triage must be append-only")
+	}
+	hist, _ := LoadTriageHistory(ctx, db, 1, reviewID)
+	if len(hist) != 1 {
+		t.Fatalf("history: %+v", hist)
+	}
+
 	cert, err := IssueCertificate(ctx, db, 1, reviewID, 0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -172,6 +223,16 @@ func TestIntegrationFindingsReportCertificate(t *testing.T) {
 	}
 	if _, err := db.Exec(`UPDATE scan_certificates SET payload = '{}'::jsonb WHERE id = $1`, cert.ID); err == nil {
 		t.Fatal("scan_certificates must be append-only")
+	}
+	if len(cert.Payload.FalsePositives) != 1 || cert.Payload.Result != ResultNoViolations {
+		t.Fatalf("certificate must carry the attributed false positive: %+v", cert.Payload)
+	}
+	// Reopening makes the violation count again (latest decision wins) and keeps history.
+	if _, err := triage(1, reviewID, TriageInput{FilePath: "db.go", Line: 10, CWE: 89, Status: TriageOpen, Reason: "was wrong"}); err != nil {
+		t.Fatal(err)
+	}
+	if rep3, _ := LoadReviewReport(ctx, db, 1, reviewID); len(rep3.Violations) != openBefore || len(rep3.FalsePositives) != 0 {
+		t.Fatalf("reopen must restore the violation: %+v", rep3)
 	}
 	if _, err := IssueCertificate(ctx, db, 1, otherOrgReview, 0, nil); err == nil {
 		t.Fatal("must not certify a review that was never checked")

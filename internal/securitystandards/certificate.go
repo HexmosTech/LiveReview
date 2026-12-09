@@ -44,7 +44,10 @@ type CertificatePayload struct {
 	Standards      []StandardSummary  `json:"standards"`
 	Violations     []Violation        `json:"violations"`
 	Unmapped       []UnmappedWeakness `json:"unmapped_weaknesses"`
-	Scope          string             `json:"scope"`
+	// FalsePositives are findings a named person dismissed before issuance.
+	// omitempty keeps older certificates hashing identically.
+	FalsePositives []FalsePositive `json:"false_positives,omitempty"`
+	Scope          string          `json:"scope"`
 }
 
 // CertificateReview identifies the scanned change.
@@ -200,7 +203,7 @@ func IssueCertificate(ctx context.Context, db *sql.DB, orgID, reviewID int64, is
 		Review: CertificateReview{ID: report.ReviewID, Repository: report.Repository, CommitHash: report.CommitHash, Commits: report.Commits,
 			PRURL: report.PRURL, ScannedAt: report.CheckedAt},
 		Result: report.Result, Sources: report.Sources, Standards: report.Standards,
-		Violations: report.Violations, Unmapped: report.Unmapped, Scope: ScopeStatement,
+		Violations: report.Violations, Unmapped: report.Unmapped, FalsePositives: report.FalsePositives, Scope: ScopeStatement,
 	}
 	_, hexHash, sum, err := hashPayload(p)
 	if err != nil {

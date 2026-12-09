@@ -176,6 +176,7 @@ const (
 	ActionSettingsSecurityStandards Action = "settings.security_standards.update"
 	ActionRepoSecurityStandards     Action = "repository.security_standards.update"
 	ActionReviewCertificateIssue    Action = "review.certificate.issue"
+	ActionReviewFindingTriage       Action = "review.security_finding.triage"
 	ActionReviewCertificateDownload Action = "review.certificate.download"
 
 	ActionConnectorCreate       Action = "connector.create"
@@ -337,6 +338,7 @@ var actionCatalog = func() map[Action]ActionMeta {
 		sensitive(meta(ActionSettingsManagedAI, CategorySettings, "setting", "Managed AI updated", "LiveReview-managed AI configuration was changed.", SeverityCritical)),
 		sensitive(meta(ActionSettingsSecurityStandards, CategorySettings, "setting", "Security standards updated", "The set of security standards checked on reviews was changed at the organization or instance level.", SeverityWarning)),
 		sensitive(meta(ActionRepoSecurityStandards, CategoryRepository, "repository", "Repository security standards updated", "A repository's security standards override was changed.", SeverityWarning)),
+		sensitive(meta(ActionReviewFindingTriage, CategoryReview, "review", "Security finding triaged", "A security finding was marked as a false positive, or reopened, with a reason.", SeverityWarning)),
 		sensitive(meta(ActionReviewCertificateIssue, CategoryReview, "review", "Scan certificate issued", "A signed security-standards scan certificate was issued for a review.", SeverityInfo)),
 		sensitive(meta(ActionReviewCertificateDownload, CategoryExport, "review", "Scan certificate downloaded", "A scan certificate was downloaded.", SeverityInfo)),
 		sensitive(meta(ActionSettingsAutoApprove, CategorySettings, "setting", "Auto-approve updated", "The auto-approve policy was changed.", SeverityWarning)),

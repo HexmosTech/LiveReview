@@ -130,6 +130,17 @@ shows a finding count (red, distinct weaknesses; one weakness can violate severa
   has a quiet "N security rules" toggle in its header. Click it to expand the
   matching controls (for example `OWASP Top 10 A03:2021`) and the CWE, each
   linking to its official page; `*` marks a LiveReview-derived mapping.
+- **False positives** — the automated review can be wrong. An organization owner
+  (signed-in session, not an API key) clicks **False positive** next to a finding
+  and must give a reason. The finding moves out of the violations and counters
+  into a separate **Marked as false positive** section, showing who marked it
+  (name and email), when, and why; **Reopen** counts it as a violation again
+  (also needs a reason). The same actions are on each comment: expand its "N security rules" toggle and use **Mark CWE-N as false positive** (or **Reopen**); a dismissed comment's toggle reads "False positive" and shows who, when and why. Non-owners see the decision read-only, plus a note that only owners can change it. Decisions are append-only: nothing is edited or
+  deleted, **Show triage history** lists every decision, and each one is a
+  `review.security_finding.triage` audit event. Certificates issued afterwards
+  carry the same attributed section in the PDF and signed JSON; certificates
+  issued earlier are unchanged. A decision is tied to the file, line and CWE, so
+  it re-applies if a re-scan reports the same finding at the same place.
 - **Scan certificates** — **Issue certificate** snapshots the result (what was
   checked, which standards and versions, every violation) into an Ed25519-signed
   record. Download it as a PDF or as the signed JSON (the JSON is the
