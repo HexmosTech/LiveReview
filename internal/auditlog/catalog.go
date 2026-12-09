@@ -173,6 +173,11 @@ const (
 	ActionSettingsSSOUpdate     Action = "settings.sso.update"
 	ActionSettingsSSODelete     Action = "settings.sso.delete"
 
+	ActionSettingsSecurityStandards Action = "settings.security_standards.update"
+	ActionRepoSecurityStandards     Action = "repository.security_standards.update"
+	ActionReviewCertificateIssue    Action = "review.certificate.issue"
+	ActionReviewCertificateDownload Action = "review.certificate.download"
+
 	ActionConnectorCreate       Action = "connector.create"
 	ActionConnectorUpdate       Action = "connector.update"
 	ActionConnectorDelete       Action = "connector.delete"
@@ -330,6 +335,10 @@ var actionCatalog = func() map[Action]ActionMeta {
 		sensitive(meta(ActionSettingsSSOUpdate, CategorySettings, "setting", "SSO settings updated", "An organization's single sign-on (OIDC/SAML) configuration was created or changed.", SeverityCritical)),
 		sensitive(meta(ActionSettingsSSODelete, CategorySettings, "setting", "SSO settings deleted", "An organization's single sign-on configuration was removed.", SeverityCritical)),
 		sensitive(meta(ActionSettingsManagedAI, CategorySettings, "setting", "Managed AI updated", "LiveReview-managed AI configuration was changed.", SeverityCritical)),
+		sensitive(meta(ActionSettingsSecurityStandards, CategorySettings, "setting", "Security standards updated", "The set of security standards checked on reviews was changed at the organization or instance level.", SeverityWarning)),
+		sensitive(meta(ActionRepoSecurityStandards, CategoryRepository, "repository", "Repository security standards updated", "A repository's security standards override was changed.", SeverityWarning)),
+		sensitive(meta(ActionReviewCertificateIssue, CategoryReview, "review", "Scan certificate issued", "A signed security-standards scan certificate was issued for a review.", SeverityInfo)),
+		sensitive(meta(ActionReviewCertificateDownload, CategoryExport, "review", "Scan certificate downloaded", "A scan certificate was downloaded.", SeverityInfo)),
 		sensitive(meta(ActionSettingsAutoApprove, CategorySettings, "setting", "Auto-approve updated", "The auto-approve policy was changed.", SeverityWarning)),
 		sensitive(meta(ActionSettingsRiskModel, CategorySettings, "setting", "Risk model updated", "Risk model configuration was changed.", SeverityWarning)),
 		sensitive(meta(ActionSettingsRetention, CategorySettings, "setting", "Audit retention updated", "The audit retention policy was changed.", SeverityCritical)),

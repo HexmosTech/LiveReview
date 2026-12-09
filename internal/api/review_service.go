@@ -594,13 +594,14 @@ func (s *Server) enrichMetadata(ctx *reviewSetupContext) {
 				commitRefs = append(commitRefs, CommitRef{Ref: sha, Type: "commit", Message: strings.TrimSpace(c.Message)})
 			}
 		}
-	} else {
-		if sha := strings.TrimSpace(details.DiffRefs.HeadSHA); sha != "" {
-			commitRefs = append(commitRefs, CommitRef{Ref: sha, Type: "commit"})
-		}
-		if sha := strings.TrimSpace(details.DiffRefs.BaseSHA); sha != "" && sha != details.DiffRefs.HeadSHA {
-			commitRefs = append(commitRefs, CommitRef{Ref: sha, Type: "commit"})
-		}
+	} else if sha := strings.TrimSpace(details.DiffRefs.HeadSHA); sha != "" {
+		commitRefs = append(commitRefs, CommitRef{Ref: sha, Type: "commit"})
+	}
+	// The PR as a base..head range. The base SHA is the point the PR branched from, not a commit
+	// that was reviewed, so it is recorded only as part of the range (never as a bare commit).
+	// Security-standards certificates print this range.
+	if head, base := strings.TrimSpace(details.DiffRefs.HeadSHA), strings.TrimSpace(details.DiffRefs.BaseSHA); head != "" && base != "" && base != head {
+		commitRefs = append(commitRefs, CommitRef{Ref: base + ".." + head, Type: "range"})
 	}
 	if err := s.insertReviewCommits(metadataCtx, ctx.review.ID, ctx.orgID, commitRefs); err != nil {
 		log.Printf("[WARN] TriggerReviewV2: Failed to persist review_commits: %v", err)

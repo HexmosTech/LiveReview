@@ -11,6 +11,7 @@ import (
 
 	"github.com/livereview/internal/batch"
 	"github.com/livereview/internal/logging"
+	"github.com/livereview/internal/prompts"
 	"github.com/livereview/pkg/models"
 )
 
@@ -18,6 +19,9 @@ import (
 type MockAIProvider struct {
 	logger *logging.ReviewLogger
 }
+
+// mockCWEs are common web weaknesses the mock reports for security comments.
+var mockCWEs = []int{89, 79, 798, 918, 22}
 
 func (m *MockAIProvider) ReviewCode(ctx context.Context, diffs []*models.CodeDiff) (*models.ReviewResult, error) {
 	comments := []*models.ReviewComment{}
@@ -73,13 +77,19 @@ func (m *MockAIProvider) ReviewCode(ctx context.Context, diffs []*models.CodeDif
 			severity := severities[r.Intn(len(severities))]
 			category := categories[r.Intn(len(categories))]
 
-			comments = append(comments, &models.ReviewComment{
+			comment := &models.ReviewComment{
 				FilePath: diff.FilePath,
 				Line:     lineNum,
 				Content:  commentContent,
 				Severity: severity,
 				Category: category,
-			})
+			}
+			// Like a real model told to tag weaknesses: security comments carry a
+			// CWE when (and only when) security standards are enabled for the review.
+			if category == "security" && prompts.BuildSecurityStandardsSection(ctx) != "" {
+				comment.CWE = []int{mockCWEs[r.Intn(len(mockCWEs))]}
+			}
+			comments = append(comments, comment)
 		}
 	}
 

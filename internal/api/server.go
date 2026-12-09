@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/livereview/internal/securitystandards"
 	"log"
 	"net/http"
 	"os"
@@ -210,6 +211,10 @@ type Server struct {
 
 // appContext initializes the core backend database, configurations, queues, and provider subsystems
 func appContext(port int, versionInfo *VersionInfo) (*Server, error) {
+	if versionInfo != nil {
+		// Certificates name the exact build that produced them.
+		securitystandards.SetBuildInfo(versionInfo.Version, versionInfo.GitCommit)
+	}
 	// Load environment variables from .env file
 	env := map[string]string{} // nosemgrep: trailofbits.go.iterate-over-empty-map.iterate-over-empty-map -- reassigned from loadEnvFile below before it's iterated
 
@@ -1551,6 +1556,14 @@ func (s *Server) setupRoutes() {
 	adminOrOwnerGroup.PUT("/settings/ai-review-performance", s.UpdateAIReviewPerformanceSettings)
 
 	// Log compaction settings endpoints (same instance-owner access as production-url and storage)
+	adminOrOwnerGroup.GET("/settings/security-standards", s.GetInstanceSecurityStandardsDefault)
+	s.audited(adminOrOwnerGroup, echo.PUT, "/settings/security-standards", auditlog.Spec{
+		Action:       auditlog.ActionSettingsSecurityStandards,
+		Category:     auditlog.CategorySettings,
+		ResourceType: "setting",
+		Severity:     auditlog.SeverityWarning,
+		Sensitive:    true,
+	}, s.PutInstanceSecurityStandardsDefault)
 	adminOrOwnerGroup.GET("/settings/compaction", s.GetCompactionSettings)
 	adminOrOwnerGroup.PUT("/settings/compaction", s.UpdateCompactionSettings)
 	adminOrOwnerGroup.POST("/settings/compaction/run", s.RunCompactionNow)
@@ -1723,6 +1736,43 @@ func (s *Server) setupRoutes() {
 	autoApproveGroup.GET("/:id", autoApprovePoliciesHandler.Get)
 	autoApproveGroup.PUT("/:id", autoApprovePoliciesHandler.Update)
 	autoApproveGroup.DELETE("/:id", autoApprovePoliciesHandler.Delete)
+
+	// Security standards (OWASP, PCI DSS, ISO, ...): org/repo toggles that
+	// override the instance default. Writes are session-only, owner-only, audited.
+	securityStandardsGroup := v1.Group("/security-standards")
+	securityStandardsGroup.Use(RequireAuthOrAPIKey(s.tokenService, s.db))
+	securityStandardsGroup.Use(authMiddleware.BuildOrgContextFromHeader())
+	securityStandardsGroup.Use(authMiddleware.ValidateOrgAccess())
+	securityStandardsGroup.Use(authMiddleware.BuildPermissionContext())
+	securityStandardsGroup.GET("", s.GetSecurityStandards)
+	securityStandardsGroup.GET("/reviews/:id", s.GetReviewSecurityReport)
+	securityStandardsGroup.GET("/certificates/:cid", s.GetReviewCertificate)
+	s.audited(securityStandardsGroup, echo.POST, "/reviews/:id/certificate", auditlog.Spec{
+		Action:          auditlog.ActionReviewCertificateIssue,
+		Category:        auditlog.CategoryReview,
+		ResourceType:    "review",
+		ResourceIDParam: "id",
+		Severity:        auditlog.SeverityInfo,
+		Sensitive:       true,
+	}, s.IssueReviewCertificate)
+	// Public: anyone can verify a certificate (validity + signed hash only).
+	v1.GET("/certificates/keys", s.CertificatePublicKeys)
+	v1.GET("/certificates/:cid/verify", s.VerifyCertificatePublic)
+	s.audited(securityStandardsGroup, echo.PUT, "/org", auditlog.Spec{
+		Action:       auditlog.ActionSettingsSecurityStandards,
+		Category:     auditlog.CategorySettings,
+		ResourceType: "setting",
+		Severity:     auditlog.SeverityWarning,
+		Sensitive:    true,
+	}, s.PutOrgSecurityStandards)
+	s.audited(securityStandardsGroup, echo.PUT, "/repositories/:repo_id", auditlog.Spec{
+		Action:          auditlog.ActionRepoSecurityStandards,
+		Category:        auditlog.CategoryRepository,
+		ResourceType:    "repository",
+		ResourceIDParam: "repo_id",
+		Severity:        auditlog.SeverityWarning,
+		Sensitive:       true,
+	}, s.PutRepoSecurityStandards)
 
 	// Auto-approve insights: score distribution, decision counts, and outcome
 	// calibration over a selectable window — the "is this behaving
@@ -2328,6 +2378,14 @@ func (s *Server) Start() error {
 		fmt.Println("Production Mode: Webhooks enabled, configured for reverse proxy")
 	}
 	fmt.Println("Press Ctrl+C to stop the server")
+
+	// Sync the embedded security-standards catalog (standards, controls, cited
+	// CWE mappings) into the database. Idempotent; a failure is logged, not fatal.
+	if err := securitystandards.EnsureCatalog(context.Background(), s.db); err != nil {
+		log.Printf("Failed to sync security standards catalog: %v", err)
+	} else {
+		fmt.Println("Security standards catalog synced")
+	}
 
 	// Start dashboard manager (onboarding data + precomputed widget data, e.g. review_layers)
 	s.dashboardManager.Start()

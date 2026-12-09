@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/livereview/internal/securitystandards"
 	"log"
 	"strings"
 	"time"
@@ -272,7 +273,13 @@ func (w *ScheduledReviewWorker) Work(ctx context.Context, job *river.Job[Schedul
 		defer logger.Close()
 	}
 
+	securityCtx, secErr := securitystandards.BuildContext(ctx, w.db, cfg.OrgID, cfg.RepositoryID)
+	if secErr != nil {
+		log.Printf("[WARN] ScheduledReviewWorker: security standards unavailable for review %d: %v", reviewRecord.ID, secErr)
+	}
+
 	reviewRequest := review.ReviewRequest{
+		Security:         securityCtx,
 		URL:              fmt.Sprintf("scheduled:%s@%s", cfg.ProjectFullName, headSHA),
 		ReviewID:         reviewIDStr,
 		Provider:         review.ProviderConfig{Type: "cli", Config: map[string]interface{}{}}, // "cli" skips posting comments back — there's no PR to comment on.
@@ -302,6 +309,11 @@ func (w *ScheduledReviewWorker) Work(ctx context.Context, job *river.Job[Schedul
 		summary = result.Summary
 		comments = result.Comments
 		quiz = result.Quiz
+		if result.Success && securityCtx != nil {
+			if err := securitystandards.PersistFindings(ctx, w.db, cfg.OrgID, reviewRecord.ID, securityCtx, result.Comments); err != nil {
+				log.Printf("[WARN] ScheduledReviewWorker: failed to persist security findings for review %d: %v", reviewRecord.ID, err)
+			}
+		}
 		if result.Success {
 			status = "completed"
 		} else if result.Error != nil {

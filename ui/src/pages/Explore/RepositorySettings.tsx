@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { LuActivity, LuDatabase, LuLink } from 'react-icons/lu';
+import { LuActivity, LuDatabase, LuLink, LuShieldCheck } from 'react-icons/lu';
 import { Button, Card, EmptyState, Icons, PageHeader, Spinner } from '../../components/UIPrimitives';
 import RepoCacheSection from '../../components/Explore/RepoCacheSection';
 import RepoAutoApproveSection from '../../components/Explore/RepoAutoApproveSection';
+import RepoSecurityStandardsSection from '../../components/Explore/RepoSecurityStandardsSection';
 import RelatedReposSection from '../../components/Explore/RelatedReposSection';
 import RepoSentrySection from '../../components/Explore/RepoSentrySection';
 import RepoNewRelicSection from '../../components/Explore/RepoNewRelicSection';
@@ -15,6 +16,7 @@ import { Repository } from '../../types/explore';
 const SECTIONS = [
   { id: 'repo-cache', name: 'Repo cache', icon: <LuDatabase className="w-4 h-4" /> },
   { id: 'auto-approve', name: 'Auto Approve', icon: <Icons.Success /> },
+  { id: 'security-standards', name: 'Security Standards', icon: <LuShieldCheck className="w-4 h-4" /> },
   { id: 'sentry-project', name: 'Sentry', icon: <LuActivity className="w-4 h-4" /> },
   { id: 'newrelic-entities', name: 'New Relic', icon: <LuActivity className="w-4 h-4" /> },
   { id: 'datadog-services', name: 'Datadog', icon: <LuActivity className="w-4 h-4" /> },
@@ -80,6 +82,7 @@ const RepositorySettings: React.FC = () => {
           <Card>
             {active === 'repo-cache' && <RepoCacheSection repo={repo} />}
             {active === 'auto-approve' && <RepoAutoApproveSection repositoryId={repo.id} />}
+            {active === 'security-standards' && <RepoSecurityStandardsSection repositoryId={repo.id} />}
             {active === 'sentry-project' && <RepoSentrySection repo={repo} />}
             {active === 'newrelic-entities' && <RepoNewRelicSection repo={repo} />}
             {active === 'datadog-services' && <RepoDatadogSection repo={repo} />}

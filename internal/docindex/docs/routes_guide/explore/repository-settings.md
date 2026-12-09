@@ -26,6 +26,15 @@ admin.
 - **Auto Approve** (`#auto-approve`) — override this repository's auto-approve
   policy (inherit the org default, or set a repo-specific mode and risk
   threshold: Conservative, Balanced, Aggressive or Custom). See [Settings → Auto Approve](../settings/auto-approve.md).
+- **Security Standards** (`#security-standards`) — choose which security
+  standards (OWASP, PCI DSS, ASVS, …) are checked on this repository's reviews.
+  Each standard is Inherit (follow the organization setting), Always on or
+  Always off. Inherit shows the value it resolves to, e.g. "Inherit (on)" when
+  the organization has the standard on, so you can see it without leaving the
+  page. Only organization
+  owners can change it. The organization defaults live in
+  [Settings → Security Standards](../settings/security-standards.md); a review's
+  Security standards panel links straight to this section.
 - **Related Repos** (`#related-repos`) — link other repositories (from any
   connected provider, in the same organization) whose code should be
   considered together when scoring blast radius - e.g. a frontend repo that

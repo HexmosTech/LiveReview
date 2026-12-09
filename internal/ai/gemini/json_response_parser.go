@@ -14,16 +14,17 @@ import (
 func (p *GeminiProvider) parseJSONResponse(response string, diffs []*models.CodeDiff) (*models.ReviewResult, error) {
 	// Define JSON structures for Gemini response
 	type GeminiComment struct {
-		FilePath    string   `json:"filePath"`
-		LineNumber  int      `json:"lineNumber"`
-		Content     string   `json:"content"`
-		Severity    string   `json:"severity"`
-		Confidence  string   `json:"confidence"`
-		Type        string   `json:"type"`
-		Category    string   `json:"category"`
-		Subcategory string   `json:"subcategory"`
-		Suggestions []string `json:"suggestions"`
-		IsInternal  bool     `json:"isInternal"`
+		FilePath    string         `json:"filePath"`
+		LineNumber  int            `json:"lineNumber"`
+		Content     string         `json:"content"`
+		Severity    string         `json:"severity"`
+		Confidence  string         `json:"confidence"`
+		Type        string         `json:"type"`
+		Category    string         `json:"category"`
+		Subcategory string         `json:"subcategory"`
+		Suggestions []string       `json:"suggestions"`
+		IsInternal  bool           `json:"isInternal"`
+		CWE         models.CWEList `json:"cwe"`
 	}
 
 	type GeminiResponse struct {
@@ -90,6 +91,7 @@ func (p *GeminiProvider) parseJSONResponse(response string, diffs []*models.Code
 			Category:    comment.Category,
 			Subcategory: comment.Subcategory,
 			IsInternal:  comment.IsInternal,
+			CWE:         comment.CWE,
 		}
 
 		fmt.Printf("DEBUG: Processing comment - original FilePath=%s, Line=%d\n", comment.FilePath, comment.LineNumber)

@@ -57,7 +57,7 @@ type User struct {
 	DefaultOrgID          *int64     `json:"default_org_id,omitempty" db:"default_org_id"`
 	// ReviewLevel is the seniority dial gating auto-approve eligibility
 	// (docs/risk-policy-engine.md §1). Default 1; owners bump it per user.
-	ReviewLevel           int        `json:"review_level" db:"review_level"`
+	ReviewLevel int `json:"review_level" db:"review_level"`
 }
 
 // FullName returns the user's display name (first + last name), falling back to
@@ -208,6 +208,12 @@ type ReviewComment struct {
 	Suggestions   []string
 	IsDeletedLine bool // True if comment is on a deleted line (old_line) rather than new_line
 	IsInternal    bool // True if comment is for internal synthesis only, false if it should be posted to user
+
+	// CWE holds the weakness IDs the model reported for a security finding.
+	// SecurityRefs are the standard controls those CWEs map to, resolved
+	// server-side against the standards enabled for the repo/org.
+	CWE          []int
+	SecurityRefs []SecurityRef
 }
 
 // CommentSeverity represents the severity level of a review comment

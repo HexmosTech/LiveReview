@@ -36,6 +36,87 @@ interface CommentThreadProps {
   onCommentRendered?: (commentKey: string) => void;
 }
 
+/** Distinct standard controls a finding's CWE maps to (deduped by control id). */
+function distinctRefs(comment: DiffReviewComment) {
+  const seen = new Set<number>();
+  return (comment.security_refs || []).filter((r) => (seen.has(r.control_id) ? false : (seen.add(r.control_id), true)));
+}
+
+/**
+ * Collapsed by default: a single muted "Standards" toggle in the header. The
+ * detail (one neutral chip per control + CWE link) only shows on click, so a
+ * finding doesn't open with a wall of red tags.
+ */
+const StandardsToggle: React.FC<{ comment: DiffReviewComment; open: boolean; onToggle: () => void }> = ({ comment, open, onToggle }) => {
+  const count = distinctRefs(comment).length;
+  const cwes = comment.cwe || [];
+  if (count === 0 && cwes.length === 0) return null;
+  const label = count > 0 ? `${count} security rule${count === 1 ? '' : 's'}` : `Weakness CWE-${cwes[0]}`;
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={open}
+      title="Security rules this finding violates"
+      className="inline-flex items-center gap-1 rounded-full border border-slate-700 px-2 py-[2px] text-[11px] font-medium text-slate-400 hover:border-slate-600 hover:text-slate-200"
+    >
+      <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 3l8 3v6c0 4.5-3.2 8.4-8 9-4.8-.6-8-4.5-8-9V6l8-3z" />
+      </svg>
+      {label}
+      <svg width={10} height={10} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={open ? 'rotate-180' : ''}>
+        <path d="M6 9l6 6 6-6" />
+      </svg>
+    </button>
+  );
+};
+
+const StandardsDetail: React.FC<{ comment: DiffReviewComment }> = ({ comment }) => {
+  const refs = distinctRefs(comment);
+  const cwes = comment.cwe || [];
+  const link = 'text-slate-200 underline decoration-slate-600 underline-offset-2 hover:text-white hover:decoration-slate-400';
+  return (
+    <div className="mb-3 overflow-hidden rounded-md border border-slate-700/70 text-[12px]">
+      <table className="w-full border-collapse">
+        <thead>
+          <tr className="bg-slate-800/60 text-left text-[11px] uppercase tracking-[0.04em] text-slate-500">
+            <th className="px-3 py-1.5 font-semibold">Standard</th>
+            <th className="px-3 py-1.5 font-semibold">Security rule</th>
+            <th className="px-3 py-1.5 font-semibold">Mapping</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-800">
+          {refs.map((r) => (
+            <tr key={r.control_id} className="align-top text-slate-300">
+              <td className="whitespace-nowrap px-3 py-1.5">{r.standard_name} <span className="text-slate-500">{r.version}</span></td>
+              <td className="px-3 py-1.5">
+                <a href={r.source_url} target="_blank" rel="noopener noreferrer" className={link}>
+                  <span className="font-medium">{r.control_ref}</span> — {r.title}
+                </a>
+              </td>
+              <td className="whitespace-nowrap px-3 py-1.5 text-slate-400"
+                title={r.basis === 'derived' ? 'LiveReview-derived mapping; the publisher provides no CWE crosswalk' : 'Published by the standard’s owner'}>
+                {r.basis === 'derived' ? 'Derived' : 'Official'}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {cwes.length > 0 && (
+        <div className="border-t border-slate-800 bg-slate-800/30 px-3 py-1.5 text-slate-400">
+          Weakness:{' '}
+          {cwes.map((n, i) => (
+            <React.Fragment key={n}>
+              {i > 0 && ', '}
+              <a href={`https://cwe.mitre.org/data/definitions/${n}.html`} target="_blank" rel="noopener noreferrer" className={link}>CWE-{n}</a>
+            </React.Fragment>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 function buildMetaItems(comment: DiffReviewComment): { label: string; value: string }[] {
   const items: { label: string; value: string }[] = [];
   if (comment.confidence) items.push({ label: 'Confidence', value: comment.confidence });
@@ -76,6 +157,7 @@ const CommentCard: React.FC<{
 }> = ({ id, reviewId, filePath, comment, hunkBlastDetail, hunkRiskScore, codeExcerpt, onOpenBreakdown, renderLabel, onRendered }) => {
   const [hidden, setHidden] = useState(false);
   const [copyLabel, setCopyLabel] = useState<string | null>(null);
+  const [standardsOpen, setStandardsOpen] = useState(false);
 
   // Mount-only: records the first moment this specific comment actually
   // rendered, for the "Appeared in Xs" meta item below (ported from
@@ -97,7 +179,7 @@ const CommentCard: React.FC<{
 
   if (hidden) {
     return (
-      <div className="flex items-center gap-2 rounded-md border border-dashed border-slate-700 bg-slate-900/60 px-3 py-2">
+      <div className="flex items-center gap-2 rounded-md border border-dashed border-slate-700 bg-slate-900/60 px-3 py-2 font-sans">
         <span className="font-mono text-xs text-slate-600">{filePath}:{comment.line}</span>
         <span className="flex-1 text-xs text-slate-600">
           Issue hidden — {(comment.content || '').slice(0, 80)}{(comment.content || '').length > 80 ? '…' : ''}
@@ -118,7 +200,7 @@ const CommentCard: React.FC<{
   }
 
   return (
-    <div id={id} className="scroll-mt-24 rounded-lg border border-slate-700/80 bg-slate-900 p-5 shadow-lg shadow-black/40 target:border-blue-500">
+    <div id={id} className="scroll-mt-24 rounded-lg border border-slate-700/80 bg-slate-900 p-5 font-sans shadow-lg shadow-black/40 target:border-blue-500">
       {/* Header row — mb: 10px, gap: 12px matches git-lrc .comment-header */}
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -129,8 +211,9 @@ const CommentCard: React.FC<{
             {(comment.severity || 'info').toUpperCase()}
           </span>
           <span className="font-mono text-xs text-slate-500">{filePath}:{comment.line}</span>
+          <StandardsToggle comment={comment} open={standardsOpen} onToggle={() => setStandardsOpen((v) => !v)} />
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="ml-auto flex items-center gap-1.5">
           {hunkBlastDetail && typeof hunkRiskScore === 'number' && (
             <RiskBadge score={hunkRiskScore} detail={hunkBlastDetail} size="small" onOpen={onOpenBreakdown} />
           )}
@@ -172,6 +255,7 @@ const CommentCard: React.FC<{
           </button>
         </div>
       </div>
+      {standardsOpen && <StandardsDetail comment={comment} />}
       {/* Meta row — gap: 8px, mb: 12px matches git-lrc .comment-meta-line */}
       {metaItems.length > 0 && (
         <div className="mb-3.5 flex flex-wrap items-center gap-2">

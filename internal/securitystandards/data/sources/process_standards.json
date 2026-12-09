@@ -1,0 +1,220 @@
+{
+ "standards": [
+  {
+   "slug": "pci-dss-v4.0.1",
+   "name": "PCI DSS",
+   "version": "4.0.1",
+   "publisher": "PCI Security Standards Council",
+   "source_url": "https://docs-prv.pcisecuritystandards.org/PCI%20DSS/Standard/PCI-DSS-v4_0_1.pdf",
+   "coverage": "partial",
+   "controls": [
+    {
+     "control_ref": "6.2.1",
+     "title": "Bespoke and custom software are developed securely (industry standards/best practices for secure development)",
+     "source_url": "https://docs-prv.pcisecuritystandards.org/PCI%20DSS/Standard/PCI-DSS-v4_0_1.pdf",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Text read from a copy of the official PCI SSC v4.0.1 PDF (June 2024) hosted at https://www.middlebury.edu/sites/default/files/2025-01/PCI-DSS-v4_0_1.pdf; official docs-prv.pcisecuritystandards.org URL returned HTTP 403 to automated fetch."
+    },
+    {
+     "control_ref": "6.2.2",
+     "title": "Software development personnel are trained at least once every 12 months (secure software design and coding techniques)",
+     "source_url": "https://docs-prv.pcisecuritystandards.org/PCI%20DSS/Standard/PCI-DSS-v4_0_1.pdf",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Same PCI provenance; requirement text (training of development personnel on secure coding, at least every 12 months) seen in PDF text at 6.2.2 but title is a paraphrase."
+    },
+    {
+     "control_ref": "6.2.3",
+     "title": "Bespoke and custom software is reviewed prior to release to identify and correct potential coding vulnerabilities",
+     "source_url": "https://docs-prv.pcisecuritystandards.org/PCI%20DSS/Standard/PCI-DSS-v4_0_1.pdf",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Text read from a copy of the official PCI SSC v4.0.1 PDF (June 2024) hosted at https://www.middlebury.edu/sites/default/files/2025-01/PCI-DSS-v4_0_1.pdf; official docs-prv.pcisecuritystandards.org URL returned HTTP 403 to automated fetch."
+    },
+    {
+     "control_ref": "6.2.3.1",
+     "title": "Manual code reviews: reviewed by individuals other than author, and approved by management prior to release",
+     "source_url": "https://docs-prv.pcisecuritystandards.org/PCI%20DSS/Standard/PCI-DSS-v4_0_1.pdf",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Text read from a copy of the official PCI SSC v4.0.1 PDF (June 2024) hosted at https://www.middlebury.edu/sites/default/files/2025-01/PCI-DSS-v4_0_1.pdf; official docs-prv.pcisecuritystandards.org URL returned HTTP 403 to automated fetch. Guidance cites 'OWASP Code Review Guide' as Further Information (not a CWE mapping)."
+    },
+    {
+     "control_ref": "6.2.4",
+     "title": "Software engineering techniques or other methods defined and in use to prevent or mitigate common software attacks and related vulnerabilities (injection, data/buffer attacks, crypto, business logic incl. XSS/CSRF, access control, high-risk vulns from 6.3.1)",
+     "source_url": "https://docs-prv.pcisecuritystandards.org/PCI%20DSS/Standard/PCI-DSS-v4_0_1.pdf",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Text read from a copy of the official PCI SSC v4.0.1 PDF (June 2024) hosted at https://www.middlebury.edu/sites/default/files/2025-01/PCI-DSS-v4_0_1.pdf; official docs-prv.pcisecuritystandards.org URL returned HTTP 403 to automated fetch. No CWE mention anywhere in the document (grep). OWASP appears only in glossary, 6.2.3 Code Review Guide pointer, and OWASP Risk Rating Methodology under 6.3.1."
+    },
+    {
+     "control_ref": "6.3.1",
+     "title": "Security vulnerabilities are identified and managed (industry-recognized sources, risk ranking)",
+     "source_url": "https://docs-prv.pcisecuritystandards.org/PCI%20DSS/Standard/PCI-DSS-v4_0_1.pdf",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Text read from a copy of the official PCI SSC v4.0.1 PDF (June 2024) hosted at https://www.middlebury.edu/sites/default/files/2025-01/PCI-DSS-v4_0_1.pdf; official docs-prv.pcisecuritystandards.org URL returned HTTP 403 to automated fetch. Guidance mentions CVSS and OWASP Risk Rating Methodology as examples; not CWE."
+    },
+    {
+     "control_ref": "6.3.2",
+     "title": "Inventory of bespoke/custom software and third-party components is maintained",
+     "source_url": "https://docs-prv.pcisecuritystandards.org/PCI%20DSS/Standard/PCI-DSS-v4_0_1.pdf",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Text read from a copy of the official PCI SSC v4.0.1 PDF (June 2024) hosted at https://www.middlebury.edu/sites/default/files/2025-01/PCI-DSS-v4_0_1.pdf; official docs-prv.pcisecuritystandards.org URL returned HTTP 403 to automated fetch."
+    },
+    {
+     "control_ref": "6.3.3",
+     "title": "All system components protected from known vulnerabilities by installing security patches/updates",
+     "source_url": "https://docs-prv.pcisecuritystandards.org/PCI%20DSS/Standard/PCI-DSS-v4_0_1.pdf",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Text read from a copy of the official PCI SSC v4.0.1 PDF (June 2024) hosted at https://www.middlebury.edu/sites/default/files/2025-01/PCI-DSS-v4_0_1.pdf; official docs-prv.pcisecuritystandards.org URL returned HTTP 403 to automated fetch."
+    }
+   ]
+  },
+  {
+   "slug": "nist-ssdf-1.1",
+   "name": "NIST SP 800-218 Secure Software Development Framework (SSDF)",
+   "version": "1.1",
+   "publisher": "NIST",
+   "source_url": "https://csrc.nist.gov/pubs/sp/800/218/final",
+   "coverage": "partial",
+   "controls": [
+    {
+     "control_ref": "PW.5",
+     "title": "Create Source Code by Adhering to Secure Coding Practices",
+     "source_url": "https://csrc.nist.gov/pubs/sp/800/218/final",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Read from official NIST SP 800-218 PDF. PW.5.1 informative references include OWASP ASVS (1.1.7, 1.5, 1.7, 5, 7) and OWASP MASVS 7.6 (also BSIMM, SAFECode, ISO 27034); no SP 800-53 or CWE reference listed.",
+     "note": "Task PW.5.1; informative-reference OWASP ASVS present but no CWE"
+    },
+    {
+     "control_ref": "PW.7",
+     "title": "Review and/or Analyze Human-Readable Code to Identify Vulnerabilities and Verify Compliance with Security Requirements",
+     "source_url": "https://csrc.nist.gov/pubs/sp/800/218/final",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Read from official NIST SP 800-218 PDF (nvlpubs.nist.gov). PW.7.1 references SP 800-53 SA-11 and SP 800-161 SA-11. No CWE."
+    },
+    {
+     "control_ref": "PW.8",
+     "title": "Test Executable Code to Identify Vulnerabilities and Verify Compliance with Security Requirements",
+     "source_url": "https://csrc.nist.gov/pubs/sp/800/218/final",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Read from official NIST SP 800-218 PDF (nvlpubs.nist.gov). PW.8.1 references SP 800-53 SA-11. No CWE."
+    }
+   ],
+   "official_800_53_crosswalk": "SSDF tasks carry informative references to SP 800-53 (e.g. PW.7.1 and PW.8.1 -> SA-11) in the SP 800-218 PDF tables and the Excel version at csrc.nist.gov/pubs/sp/800/218/final"
+  },
+  {
+   "slug": "iso-iec-27001-2022",
+   "name": "ISO/IEC 27001:2022 Annex A",
+   "version": "2022",
+   "publisher": "ISO/IEC",
+   "source_url": "https://www.iso.org/standard/82875.html",
+   "coverage": "partial",
+   "controls": [
+    {
+     "control_ref": "A.8.28",
+     "title": "Secure coding",
+     "source_url": "https://www.iso.org/standard/82875.html",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "UNVERIFIED against official ISO source (iso.org returned 403; search returned no control text). Title is from general knowledge."
+    },
+    {
+     "control_ref": "A.8.29",
+     "title": "Security testing in development and acceptance",
+     "source_url": "https://www.iso.org/standard/82875.html",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "UNVERIFIED against official ISO source; title from general knowledge."
+    }
+   ]
+  },
+  {
+   "slug": "aicpa-soc2-tsc",
+   "name": "AICPA 2017 Trust Services Criteria (SOC 2)",
+   "version": "2017 with revised points of focus 2022",
+   "publisher": "AICPA",
+   "source_url": "https://www.aicpa-cima.com/resources/download/2017-trust-services-criteria-with-revised-points-of-focus-2022",
+   "coverage": "partial",
+   "controls": [
+    {
+     "control_ref": "CC8.1",
+     "title": "Change management: entity authorizes, designs, develops or acquires, configures, documents, tests, approves, and implements changes to infrastructure, data, software, and procedures",
+     "source_url": "https://www.aicpa-cima.com/resources/download/2017-trust-services-criteria-with-revised-points-of-focus-2022",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "UNVERIFIED: AICPA download is login-gated; wording is from general knowledge/search query, not fetched. Not a secure-coding control per se (change management)."
+    }
+   ]
+  },
+  {
+   "slug": "nist-sp-800-53-r5",
+   "name": "NIST SP 800-53 Security and Privacy Controls",
+   "version": "Rev 5 (OSCAL catalog 5.2.0)",
+   "publisher": "NIST",
+   "source_url": "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final",
+   "coverage": "partial",
+   "controls": [
+    {
+     "control_ref": "SA-11",
+     "title": "Developer Testing and Evaluation",
+     "source_url": "https://csrc.nist.gov/projects/cprt/catalog#/cprt/framework/version/SP_800_53_5_1_1/home?element=SA-11",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Title verified from NIST OSCAL Rev5 catalog (usnistgov/oscal-content, catalog version 5.2.0)."
+    },
+    {
+     "control_ref": "SA-11(1)",
+     "title": "Static Code Analysis",
+     "source_url": "https://csrc.nist.gov/projects/cprt/catalog#/cprt/framework/version/SP_800_53_5_1_1/home?element=SA-11(1)",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Title verified from NIST OSCAL Rev5 catalog (usnistgov/oscal-content, catalog version 5.2.0)."
+    },
+    {
+     "control_ref": "SA-11(4)",
+     "title": "Manual Code Reviews",
+     "source_url": "https://csrc.nist.gov/projects/cprt/catalog#/cprt/framework/version/SP_800_53_5_1_1/home?element=SA-11(4)",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Title verified from NIST OSCAL Rev5 catalog (usnistgov/oscal-content, catalog version 5.2.0)."
+    },
+    {
+     "control_ref": "SI-10",
+     "title": "Information Input Validation",
+     "source_url": "https://csrc.nist.gov/projects/cprt/catalog#/cprt/framework/version/SP_800_53_5_1_1/home?element=SI-10",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Title verified from NIST OSCAL Rev5 catalog (usnistgov/oscal-content, catalog version 5.2.0)."
+    },
+    {
+     "control_ref": "SA-15",
+     "title": "Development Process, Standards, and Tools",
+     "source_url": "https://csrc.nist.gov/projects/cprt/catalog#/cprt/framework/version/SP_800_53_5_1_1/home?element=SA-15",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Title verified from NIST OSCAL Rev5 catalog (usnistgov/oscal-content, catalog version 5.2.0)."
+    },
+    {
+     "control_ref": "SA-15(7)",
+     "title": "Automated Vulnerability Analysis",
+     "source_url": "https://csrc.nist.gov/projects/cprt/catalog#/cprt/framework/version/SP_800_53_5_1_1/home?element=SA-15(7)",
+     "official_cwe_crosswalk": false,
+     "crosswalk_url": null,
+     "provenance": "Title verified from NIST OSCAL Rev5 catalog (usnistgov/oscal-content, catalog version 5.2.0)."
+    }
+   ],
+   "machine_readable": "https://raw.githubusercontent.com/usnistgov/oscal-content/main/nist.gov/SP800-53/rev5/json/NIST_SP-800-53_rev5_catalog.json",
+   "note": "Only RA-5 prose in the OSCAL catalog mentions 'Common Weakness Enumeration (CWE)' as a vulnerability information source (not a mapping). SA-11/SI-10/SA-15 do not mention CWE."
+  }
+ ],
+ "retrieved": "2026-12-09",
+ "notes": "No official NIST or MITRE CWE->SP 800-53 or CWE->SSDF crosswalk found (searched; CWE mapping_navigation guide and CWE-1 page have none; csrc SSDF page and references page have none; SSDF PDF has zero CWE mentions; PCI DSS 4.0.1 has zero CWE mentions). Existing CWE->800-53 mappings are community/third party (e.g. Columbus Collaboratory Rev4 effort, MITRE Heimdall HDF mappings) - not official standards crosswalks, provenance not verified here. Official related crosswalks: SSDF->SP 800-53 (in SP 800-218), SP 800-53 Rev5.2 -> ISO 27001:2022 (NIST), MITRE CTID 800-53->ATT&CK (not CWE). OWASP cross-refs: SSDF PW.5.1 cites OWASP ASVS; PCI 6.2.3 cites OWASP Code Review Guide. Consequently a CWE->control mapping basis must be authored by us (e.g. via category-level mapping CWE class -> PCI 6.2.4 attack bullet / SSDF PW.5/7/8 / SA-11/SI-10), flagged as derived, not official. ISO 8.28/8.29 and SOC2 CC8.1 titles are unverified from official sources (paywalled/gated). Some PCI 6.2.2 title was only partially read."
+}

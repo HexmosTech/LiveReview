@@ -800,7 +800,7 @@ func filterCommentsForFile(filePath string, hunks []models.DiffHunk, comments []
 		if !lineWithinHunks(comment.Line, hunks) {
 			log.Printf("[WARN] comment line %d is out of range for file %s", comment.Line, filePath)
 		}
-		matched = append(matched, map[string]interface{}{
+		entry := map[string]interface{}{
 			"line":        comment.Line,
 			"content":     comment.Content,
 			"severity":    string(comment.Severity),
@@ -808,7 +808,14 @@ func filterCommentsForFile(filePath string, hunks []models.DiffHunk, comments []
 			"type":        comment.Type,
 			"category":    comment.Category,
 			"subcategory": comment.Subcategory,
-		})
+		}
+		if len(comment.CWE) > 0 {
+			entry["cwe"] = comment.CWE
+		}
+		if len(comment.SecurityRefs) > 0 {
+			entry["security_refs"] = comment.SecurityRefs
+		}
+		matched = append(matched, entry)
 	}
 	return matched
 }
