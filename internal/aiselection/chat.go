@@ -66,7 +66,12 @@ func MessageConnector(db *sql.DB, orgID int64) func(context.Context) (*aiconnect
 		}
 		var lastErr error
 		for _, record := range records {
-			c, err := aiconnectors.NewConnector(ctx, storage.GetConnectorOptions(ctx, record))
+			options, err := storage.ResolveConnectorOptions(ctx, record)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			c, err := aiconnectors.NewConnector(ctx, options)
 			if err == nil {
 				return c, nil
 			}

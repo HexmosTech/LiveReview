@@ -242,6 +242,7 @@ export const buildMegaMenuSections = (): MegaMenuSection[] => [
                 link('View Learnings', React.createElement(Icons.List), '/settings#learnings', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
                 link('Auto Approve Policies', React.createElement(Icons.Success), '/settings#auto-approve', (ctx) => ctx.isSuperAdmin || ctx.orgRole === 'owner'),
                 link('Security Standards (OWASP, PCI DSS, ...)', React.createElement(Icons.Success), '/settings#security-standards', (ctx) => ctx.isSuperAdmin || ctx.orgRole === 'owner'),
+                link('Review Performance', React.createElement(Icons.Clock), '/settings#review-performance', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
             ], React.createElement(Icons.AI)),
             group('Manage API Access', [
                 link('Manage API Keys', React.createElement(Icons.Settings), '/settings#api-keys', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),

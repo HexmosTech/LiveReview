@@ -422,6 +422,29 @@ For everyday verification after frontend changes, use `npx tsc --noEmit`
 something genuinely requires it (e.g. confirming a bundler-only error or
 asset output), and only after the user says yes.
 
+## Run the OSV Scanner Before Raising a PR (Mandatory)
+
+**Rule: run `make security-osv-gate` and get it green before opening a pull
+request** (and before pushing new commits to an open one). CI's `osv-scanner`
+workflow fails every PR while any unwaived advisory exists anywhere in the
+repo, including in `ui/` and `extension/livereview/` npm lockfiles the PR never
+touched: new advisories land daily, so a PR can go red through no change of its
+own.
+
+```bash
+GOMAXPROCS=2 GOGC=50 nice -n 19 timeout 600 make security-osv-gate
+```
+
+- On a finding, fix it in the same PR: bump the package to its patched version
+  (npm: the `overrides` entry in `package.json`, then
+  `npm install --package-lock-only --ignore-scripts`).
+- Waive it in `config/osv-scanner.toml` (`ignoreUntil` + a `reason` saying why
+  it can't be bumped and why it doesn't reach production) only when no
+  compatible fix exists, e.g. the fix is a major version a dependency can't
+  take.
+- This is the only scan required before a PR. The other scanners (govulncheck,
+  gitleaks, semgrep) stay part of the release process below.
+
 ## Running Tests and Scans on a Resource-Constrained Machine
 
 The full test suite and the security scanners are heavy enough to crash WSL

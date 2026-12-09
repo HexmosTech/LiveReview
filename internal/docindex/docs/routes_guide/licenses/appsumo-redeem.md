@@ -26,8 +26,10 @@ per organization) run on the LiveReview AI Model for free; after that,
 reviews, Livi chat and the helper model use the organization's own key
 (OpenAI, Gemini, Anthropic, DeepSeek, OpenRouter or Ollama). An own key, once
 added in [AI Providers](../ai/ai-providers.md), is always used first.
-The Slack, Discord and Teams bots follow the same rule on every message, and ask for your own key once the
-free LOC are used up and none is set.
+Until then, Livi also answers on the LiveReview AI Model (Livi chats don't count toward the 30K; only
+reviews do). The Slack, Discord and Teams bots follow the same rule on every message, and ask for your own key
+once the free LOC are used up and none is set. Livi's chat page then says "Your free LOC on our model is used
+up" with an **Add an AI provider** button that opens AI Providers.
 
 ## Who can claim
 

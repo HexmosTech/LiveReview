@@ -15,6 +15,7 @@ import { Button, Icons, Tabs, Tooltip } from '../../components/UIPrimitives';
 import { ReviewEventsPage, DiffViewerPanel, PushNotificationBanner } from '../../components/reviews';
 import AutoApprovePanel from '../../components/reviews/AutoApprovePanel';
 import { getReviewPolicyLog } from '../../api/riskPolicy';
+import { findProviderOverload, ProviderIssue, reviewAIModelLabel } from '../../utils/aiProviderErrors';
 import {
   getReview,
   getReviewEvents,
@@ -492,6 +493,34 @@ const ReviewDetail: React.FC = () => {
         });
         return { high, medium, low };
     }, [events]);
+
+    // Did the review fail because its AI provider was overloaded (e.g. Google's 503 "high demand")? Read from its
+    // error and completion events, which carry the provider's error even when no failure_reason was stored. The
+    // Findings banner and the Events tab then say so, so the user doesn't take a provider outage for a LiveReview bug.
+    const providerIssue = useMemo<ProviderIssue>(() => {
+        const failureReason = typeof review?.metadata?.failure_reason === 'string' ? review.metadata.failure_reason : null;
+        const texts = review?.status === 'failed'
+            ? [
+                failureReason,
+                ...events
+                    .filter(e => e.level === 'error' || e.type === 'completion')
+                    .map(e => JSON.stringify(e.data ?? {})),
+            ]
+            : [];
+        return {
+            overloaded: findProviderOverload(texts) !== null,
+            modelLabel: reviewAIModelLabel(review?.metadata),
+        };
+    }, [events, review?.status, review?.metadata]);
+
+    // "Click here to view detail." on a failed review: open the Events tab and highlight the failure there. A counter,
+    // so clicking it again highlights it again.
+    const [focusFailureToken, setFocusFailureToken] = useState(0);
+    const viewFailureDetail = useCallback(() => {
+        setActiveTab('events');
+        setFocusFailureToken(t => t + 1);
+    }, [setActiveTab]);
+    const openAIProviders = useCallback(() => navigate('/ai'), [navigate]);
 
     // Initial load
     useEffect(() => {
@@ -1053,6 +1082,8 @@ const ReviewDetail: React.FC = () => {
                         onRiskScores={setRiskScores}
                         onCommentCount={setCommentCount}
                         reviewStartedAt={review.startedAt}
+                        providerIssue={providerIssue}
+                        onViewFailureDetail={viewFailureDetail}
                     />
                 </div>
             )}
@@ -1217,6 +1248,9 @@ const ReviewDetail: React.FC = () => {
                         }))}
                         isLive={review?.status === 'in_progress'}
                         reviewStatus={review?.status}
+                        focusFailureToken={focusFailureToken}
+                        modelLabel={providerIssue.modelLabel}
+                        onConfigureAI={openAIProviders}
                     />
             </div>
         </div>

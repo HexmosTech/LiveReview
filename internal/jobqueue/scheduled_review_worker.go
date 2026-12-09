@@ -244,7 +244,7 @@ func (w *ScheduledReviewWorker) Work(ctx context.Context, job *river.Job[Schedul
 	}
 	// Record where the leader's AI comes from, as the other review paths do: the AppSumo free allowance is
 	// counted from leader_ai_execution_source, so without it scheduled reviews would never use it up.
-	for k, v := range queuedAIExecutionMetadataForRole("leader", selection.Leader.Config) {
+	for k, v := range queuedAIExecutionMetadataForRole("leader", selection.Leader) {
 		initialMeta[k] = v
 	}
 	reviewRecord, err := rm.CreateReviewWithOrg(cfg.ProjectFullName, branch, headSHA, "", "scheduled", "", provider, &connectorID, initialMeta, cfg.OrgID, friendlyName, "", "", nil)

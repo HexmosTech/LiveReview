@@ -322,6 +322,11 @@ func (w *DiffReviewWorker) Work(ctx context.Context, job *river.Job[DiffReviewJo
 		PreloadedChanges: modelDiffs,
 		RepoRules:        repoRules,
 	}
+	// Record which AI runs this review now, not only on success: a failed review is where the UI most needs to
+	// name the model (e.g. when the provider is overloaded).
+	if err := rm.MergeReviewMetadata(args.ReviewID, queuedReviewStartAIMetadata(&reviewRequest)); err != nil {
+		log.Warn().Err(err).Int64("review_id", args.ReviewID).Msg("[review_worker] failed to persist AI selection metadata")
+	}
 
 	if logger != nil {
 		logger.LogSection("PROCESSING REVIEW")
@@ -501,15 +506,26 @@ func buildQueuedReviewAIMetadata(request *review.ReviewRequest, result *review.R
 		meta["stage_breakdown"] = stages
 	}
 
-	for k, v := range queuedAIExecutionMetadataForRole("leader", request.AI.Config) {
+	for k, v := range queuedAIExecutionMetadataForRole("leader", request.AI) {
 		meta[k] = v
 	}
 	if request.HelperAI != nil {
-		for k, v := range queuedAIExecutionMetadataForRole("helper", request.HelperAI.Config) {
+		for k, v := range queuedAIExecutionMetadataForRole("helper", *request.HelperAI) {
 			meta[k] = v
 		}
 	}
 
+	return meta
+}
+
+// queuedReviewStartAIMetadata is the leader's (and helper's) <role>_ai_* metadata, known before the review runs.
+func queuedReviewStartAIMetadata(request *review.ReviewRequest) map[string]interface{} {
+	meta := queuedAIExecutionMetadataForRole("leader", request.AI)
+	if request.HelperAI != nil {
+		for k, v := range queuedAIExecutionMetadataForRole("helper", *request.HelperAI) {
+			meta[k] = v
+		}
+	}
 	return meta
 }
 
@@ -532,9 +548,11 @@ func queuedStageUsageToMetadata(usage *review.AIStageUsage) map[string]interface
 	return meta
 }
 
-func queuedAIExecutionMetadataForRole(role string, config map[string]interface{}) map[string]interface{} {
+// queuedAIExecutionMetadataForRole records where a role's AI came from, and its model, as <role>_ai_* review metadata.
+func queuedAIExecutionMetadataForRole(role string, ai review.AIConfig) map[string]interface{} {
 	meta := map[string]interface{}{}
-	if len(config) == 0 {
+	config := ai.Config
+	if len(config) == 0 && strings.TrimSpace(ai.Model) == "" {
 		return meta
 	}
 	prefix := strings.TrimSpace(role)
@@ -554,6 +572,10 @@ func queuedAIExecutionMetadataForRole(role string, config map[string]interface{}
 	}
 	if connectorName, ok := config["connector_name"].(string); ok && strings.TrimSpace(connectorName) != "" {
 		meta[prefix+"_connector_name"] = strings.TrimSpace(connectorName)
+	}
+	// Shown to the user when the provider fails the review (e.g. "gemini-3-flash has higher traffic than usual").
+	if model := strings.TrimSpace(ai.Model); model != "" {
+		meta[prefix+"_model"] = model
 	}
 	return meta
 }

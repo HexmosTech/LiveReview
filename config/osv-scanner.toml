@@ -26,5 +26,5 @@ reason = "echo v4 reverse proxy forwards attacker-supplied X-Real-IP to the upst
 
 [[ignoredVulns]]
 id = "GHSA-c6wh-w8c3-cv3g"
-ignoreUntil = 2027-03-31
-reason = "glob@7.2.3 is pulled in only by jest 29 / rimraf / test-exclude (dev and test tooling, never shipped in the UI bundle). The advisory concerns an absolute `ignore` pattern being bypassed when `root`/`cwd` contains braces; no code here passes attacker-controlled glob options. The patched glob 14 changed to a promise/ESM API that jest 29 cannot consume, so forcing an override would break the test runner. Re-check on the jest major upgrade."
+ignoreUntil = 2027-03-06
+reason = "glob 7.2.3: an absolute `ignore` pattern is skipped when the root/cwd path contains braces. Fixed only in glob 14.0.6, but glob 7 comes only from jest 29's internals (jest-config, jest-runtime, @jest/reporters, test-exclude) and rimraf 3, which use glob 7's callback API that glob 9+ removed, so overriding it would break the test runner. Dev tooling only: `npm ls glob --omit=dev` is empty, so it never ships, and it only globs our own repo paths, which contain no braces. Re-check when jest moves off glob 7."
