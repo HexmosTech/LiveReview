@@ -1745,6 +1745,8 @@ func (s *Server) setupRoutes() {
 	securityStandardsGroup.Use(authMiddleware.ValidateOrgAccess())
 	securityStandardsGroup.Use(authMiddleware.BuildPermissionContext())
 	securityStandardsGroup.GET("", s.GetSecurityStandards)
+	securityStandardsGroup.GET("/stats", s.GetSecurityStandardsStats)
+	securityStandardsGroup.GET("/catalog/:standard_id", s.InspectSecurityStandard)
 	securityStandardsGroup.GET("/reviews/:id", s.GetReviewSecurityReport)
 	securityStandardsGroup.GET("/certificates/:cid", s.GetReviewCertificate)
 	s.audited(securityStandardsGroup, echo.POST, "/reviews/:id/certificate", auditlog.Spec{

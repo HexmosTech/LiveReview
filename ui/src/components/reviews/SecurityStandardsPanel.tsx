@@ -110,13 +110,15 @@ export const SecurityStandardsPanel: React.FC<Props> = ({
                 ))}{' '}
                 <span className="text-slate-500">CWE-{finding.cwe}</span> {finding.file_path}:{finding.line}
               </span>
-              {canTriage && onTriage && (
+              {onTriage && (
                 <button
                   type="button"
-                  className="shrink-0 text-slate-400 hover:text-white underline decoration-dotted"
+                  disabled={!canTriage}
+                  title={canTriage ? undefined : 'Only organization owners can mark a finding as a false positive'}
+                  className="shrink-0 text-slate-400 hover:text-white underline decoration-dotted disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline disabled:hover:text-slate-400"
                   onClick={() => setDialog({ finding, status: 'false_positive' })}
                 >
-                  False positive
+                  Mark as false positive
                 </button>
               )}
             </li>

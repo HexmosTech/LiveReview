@@ -7,12 +7,15 @@ import {
   RepoMode,
   getInstanceSecurityStandardsDefault,
   getSecurityStandards,
+  getSecurityStandardsStats,
+  StandardStats,
   putInstanceSecurityStandardsDefault,
   putOrgSecurityStandards,
   putRepoSecurityStandards,
 } from '../../api/securityStandards';
 import { getRepositories } from '../../api/repositories';
 import { Repository } from '../../types/explore';
+import StandardRulesDialog from '../../components/StandardRulesDialog';
 import { isCloudMode } from '../../utils/deploymentMode';
 
 const SOURCE_LABEL: Record<EffectiveStandard['source'], string> = {
@@ -48,12 +51,17 @@ const SecurityStandardsTab: React.FC = () => {
   const [repoId, setRepoId] = useState<number | null>(null);
   const [repoView, setRepoView] = useState<EffectiveStandard[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [stats, setStats] = useState<Record<number, StandardStats>>({});
+  const [inspectId, setInspectId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
     try {
       const view = await getSecurityStandards();
       setOrgView(view.org);
+      getSecurityStandardsStats()
+        .then((l) => setStats(Object.fromEntries(l.map((x) => [x.standard_id, x]))))
+        .catch((): void => undefined);
       if (canEditInstance) {
         setInstanceSlugs((await getInstanceSecurityStandardsDefault()).enabled_slugs);
       }
@@ -169,6 +177,17 @@ const SecurityStandardsTab: React.FC = () => {
                   <CoverageBadge coverage={e.standard.coverage} />
                 </div>
                 <div className="text-xs text-slate-500 mt-0.5">Currently {e.enabled ? 'on' : 'off'} — {SOURCE_LABEL[e.source]}</div>
+                {stats[e.standard.id] && (
+                  <div className="text-xs text-slate-400 mt-0.5">
+                    {stats[e.standard.id].controls} controls · {stats[e.standard.id].distinct_cwes} CWEs ·{' '}
+                    {stats[e.standard.id].official_mappings} official / {stats[e.standard.id].derived_mappings} derived mappings ·{' '}
+                    {stats[e.standard.id].org_findings} finding{stats[e.standard.id].org_findings === 1 ? '' : 's'} in {stats[e.standard.id].org_reviews} review{stats[e.standard.id].org_reviews === 1 ? '' : 's'}
+                    {' · '}
+                    <button type="button" className="text-blue-400 hover:text-blue-300 underline decoration-dotted" onClick={() => setInspectId(e.standard.id)}>
+                      Inspect rules
+                    </button>
+                  </div>
+                )}
               </div>
               <Toggle
                 checked={e.enabled}
@@ -255,6 +274,7 @@ const SecurityStandardsTab: React.FC = () => {
           </ul>
         )}
       </Card>
+      {inspectId !== null && <StandardRulesDialog standardId={inspectId} onClose={() => setInspectId(null)} />}
     </div>
   );
 };

@@ -138,14 +138,19 @@ const StandardsDetail: React.FC<{ comment: DiffReviewComment; filePath: string }
                   {fp.marked_by.name ? `${fp.marked_by.name} (${fp.marked_by.email})` : fp.marked_by.email} · {new Date(fp.marked_at).toLocaleString()}
                 </div>
               </div>
-            ) : triage.canTriage ? (
+            ) : (
               <div key={n}>
-                <button type="button" className={link} onClick={() => setDialog({ cwe: n, status: 'false_positive' })}>
+                <button
+                  type="button"
+                  disabled={!triage.canTriage}
+                  title={triage.canTriage ? undefined : 'Only organization owners can mark a finding as a false positive'}
+                  className={`${link} disabled:opacity-50 disabled:cursor-not-allowed`}
+                  onClick={() => setDialog({ cwe: n, status: 'false_positive' })}
+                >
                   Mark CWE-{n} as false positive
                 </button>
+                {!triage.canTriage && <span className="ml-2 text-[11px] text-slate-500">Owners only</span>}
               </div>
-            ) : (
-              <div key={n} className="text-[11px] text-slate-500">Only organization owners can mark this as a false positive.</div>
             );
           })}
         </div>

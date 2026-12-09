@@ -3,6 +3,7 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -280,4 +281,41 @@ func (s *Server) PutInstanceSecurityStandardsDefault(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to save"})
 	}
 	return c.JSON(http.StatusOK, def)
+}
+
+// GetSecurityStandardsStats returns per-standard catalog stats and this org's usage.
+func (s *Server) GetSecurityStandardsStats(c echo.Context) error {
+	orgID, ok := auth.GetOrgIDFromContext(c)
+	if !ok {
+		return JSONErrorWithEnvelope(c, http.StatusUnauthorized, "org context required")
+	}
+	stats, err := securitystandards.LoadStats(c.Request().Context(), s.db, orgID)
+	if err != nil {
+		return JSONErrorWithEnvelope(c, http.StatusInternalServerError, "failed to load stats")
+	}
+	list := make([]securitystandards.StandardStats, 0, len(stats))
+	for _, st := range stats {
+		list = append(list, st)
+	}
+	return JSONWithEnvelope(c, http.StatusOK, map[string]interface{}{"stats": list})
+}
+
+// InspectSecurityStandard returns every control and CWE mapping of one standard.
+func (s *Server) InspectSecurityStandard(c echo.Context) error {
+	orgID, ok := auth.GetOrgIDFromContext(c)
+	if !ok {
+		return JSONErrorWithEnvelope(c, http.StatusUnauthorized, "org context required")
+	}
+	id, err := strconv.ParseInt(c.Param("standard_id"), 10, 64)
+	if err != nil || id <= 0 {
+		return JSONErrorWithEnvelope(c, http.StatusBadRequest, "invalid standard id")
+	}
+	insp, err := securitystandards.InspectStandard(c.Request().Context(), s.db, orgID, id)
+	if errors.Is(err, securitystandards.ErrStandardNotFound) {
+		return JSONErrorWithEnvelope(c, http.StatusNotFound, "standard not found")
+	}
+	if err != nil {
+		return JSONErrorWithEnvelope(c, http.StatusInternalServerError, "failed to load standard")
+	}
+	return JSONWithEnvelope(c, http.StatusOK, map[string]interface{}{"inspection": insp})
 }

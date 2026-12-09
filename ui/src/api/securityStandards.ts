@@ -145,3 +145,49 @@ export const triageFinding = (
   reason: string
 ): Promise<{ triage: TriageEntry }> =>
   apiClient.put(`/api/v1/security-standards/reviews/${reviewId}/findings/triage`, { ...finding, status, reason });
+
+export interface StandardStats {
+  standard_id: number;
+  controls: number;
+  controls_with_cwe: number;
+  distinct_cwes: number;
+  mappings: number;
+  official_mappings: number;
+  derived_mappings: number;
+  org_findings: number;
+  org_reviews: number;
+  org_controls_hit: number;
+  org_dismissed: number;
+  last_finding_at?: string;
+  latest_vetted_at?: string;
+}
+
+export interface InspectMapping {
+  cwe: number;
+  basis: 'official' | 'derived';
+  derivation_note?: string;
+  source: string;
+  source_version: string;
+  vetted_at: string;
+  vetted_by: string;
+}
+
+export interface InspectControl {
+  control_ref: string;
+  title: string;
+  source_url: string;
+  org_findings: number;
+  mappings: InspectMapping[];
+}
+
+export interface StandardInspection {
+  standard: SecurityStandard & { publisher: string; source_url: string };
+  stats: StandardStats;
+  controls: InspectControl[];
+}
+
+export const getSecurityStandardsStats = (): Promise<StandardStats[]> =>
+  apiClient.get<{ stats: StandardStats[] }>('/api/v1/security-standards/stats').then((r) => r.stats);
+
+export const inspectSecurityStandard = (standardId: number): Promise<StandardInspection> =>
+  apiClient.get<{ inspection: StandardInspection }>(`/api/v1/security-standards/catalog/${standardId}`).then((r) => r.inspection);

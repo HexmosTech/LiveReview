@@ -33,6 +33,22 @@ Each row shows where its effective state comes from.
 - **Repository overrides** — search/select a repository, then set each standard
   to *Inherit*, *Always on* or *Always off*.
 
+## Inspecting the stored rules and stats
+
+Each standard row shows a one-line summary: number of controls, distinct CWEs, official vs derived
+mappings, and how many findings your organization has had against it (and in how many reviews).
+Click **Inspect rules** to open a read-only dialog (any member can open it; Escape closes it) with:
+
+- stat tiles: controls, distinct CWEs, mappings, official/derived split, your org's findings, reviews
+  affected, controls hit, and findings dismissed as false positives;
+- every control with a link to the official rule; expand a control to see its mapped CWEs, grouped by
+  provenance (official or derived, the cited source and version, who vetted it and when, and any
+  derivation note). Mappings still marked "human security sign-off pending" say so here;
+- a filter by control, title or CWE number, a basis filter (all/official/derived) and an
+  "only controls with findings" toggle.
+
+Catalog counts are instance-wide; usage counts cover only your organization.
+
 ## Mapping honesty
 
 Only OWASP, MITRE and OWASP ASVS publish CWE mappings (*official*). PCI DSS,
