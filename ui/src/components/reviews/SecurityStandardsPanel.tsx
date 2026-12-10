@@ -87,7 +87,7 @@ export const SecurityStandardsPanel: React.FC<Props> = ({
               {s.name} <span className="text-slate-400">{s.version}</span>
               {s.coverage === 'partial' && <span className="ml-1 text-amber-400" title="Only the code-checkable subset of controls is covered">(partial)</span>}
             </span>
-            <span className={s.violations > 0 ? 'font-semibold text-red-400' : 'text-green-400'}>
+            <span className={`shrink-0 whitespace-nowrap ${s.violations > 0 ? 'font-semibold text-red-400' : 'text-green-400'}`}>
               {s.violations > 0 ? `${s.violations} violation${s.violations === 1 ? '' : 's'}` : 'none'}
             </span>
           </li>
