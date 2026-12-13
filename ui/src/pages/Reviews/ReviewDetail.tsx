@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { riskAssessment, RiskScore } from '../../components/reviews/RiskAssessment';
 import { ReviewRepositoryBlock } from '../../components/reviews/ReviewRepositoryBlock';
 import { SecurityStandardsPanel, distinctFindings } from '../../components/reviews/SecurityStandardsPanel';
@@ -11,7 +11,6 @@ import { CertificateListItem, ReviewSecurityReport, TriageEntry, getReviewSecuri
 import { findProviderOverload, ProviderIssue, reviewAIModelLabel } from '../../utils/aiProviderErrors';
 import { Button, Icons, Tabs } from '../../components/UIPrimitives';
 import { ReviewEventsPage, DiffViewerPanel } from '../../components/reviews';
-import { ReviewDetailHeader } from '../../components/reviews/ReviewDetailHeader';
 import AutoApprovePanel from '../../components/reviews/AutoApprovePanel';
 import { getReviewPolicyLog } from '../../api/riskPolicy';
 import { ToolAccountingData, ToolBreakdownItem } from '../../components/reviews/ToolAnalysisCard';
@@ -167,8 +166,6 @@ const ReviewDetail: React.FC<{ sharedReviewId?: string }> = ({ sharedReviewId })
             inflight?.abort();
             inflight = null;
         };
-    }, [reviewId, review?.status]);
-
     }, [reviewId, review?.status]);
 
     // Security-standards report + certificates for this review (re-fetched when the review's status changes,
