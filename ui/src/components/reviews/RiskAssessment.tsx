@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { BlastRadiusReport, BlastRadiusSkipped, isBlastRadiusSkipped } from '../../types/reviews';
 import { blastRadiusTier, blastRadiusTierLabel, BlastRadiusTier } from '../../lib/blastRadius';
 import { useOrgContext } from '../../hooks/useOrgContext';
+import { useReadOnly } from '../../contexts/ReadOnlyContext';
 import { isCloudMode } from '../../utils/deploymentMode';
 
 export type RiskPoll = 'checking' | 'waiting' | 'gave_up';
@@ -101,13 +102,16 @@ const TIER_ORDER: { tier: BlastRadiusTier; label: string }[] = [
 // Expanded-panel column: the breakdown when ready, otherwise why not and how to fix it.
 export const RiskAssessmentDetails: React.FC<{ risk: RiskAssessment; connectorId?: number }> = ({ risk, connectorId }) => {
   const { isSuperAdmin, currentOrg } = useOrgContext();
+  const readOnly = useReadOnly();
   const isOwner = isSuperAdmin || currentOrg?.role === 'owner';
   const canManageCache = isSuperAdmin || (currentOrg?.role === 'owner' && !isCloudMode()); // Settings → Storage gate
 
   if (risk.kind !== 'ready' || !risk.report) {
     const link = 'font-semibold text-blue-400 hover:text-blue-300';
     let fix: React.ReactNode = null;
-    if (risk.fix === 'cache') {
+    if (readOnly) {
+      fix = null;
+    } else if (risk.fix === 'cache') {
       fix = canManageCache
         ? <Link to="/settings?section=repo-cache#storage" className={link}>Open Repo Cache settings</Link>
         : 'Ask an admin to check Settings → Storage → Repo Cache.';

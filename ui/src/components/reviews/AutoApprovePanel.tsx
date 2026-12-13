@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { useAppSelector } from '../../store/configureStore';
 import { useOrgContext } from '../../hooks/useOrgContext';
+import { useReadOnly } from '../../contexts/ReadOnlyContext';
 import { Alert, Button, Card, Spinner } from '../UIPrimitives';
 import { getReviewPolicyLog, forceApproveReview, markReviewOutcome, PolicyLogResponse } from '../../api/riskPolicy';
 import { InfoHint } from '../AutoApprove/InfoHint';
@@ -127,7 +128,9 @@ const AutoApprovePanel: React.FC<{ reviewId: number }> = ({ reviewId }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const { canManageCurrentOrg } = useOrgContext();
+  const readOnly = useReadOnly();
+  const { canManageCurrentOrg: canManageOrg } = useOrgContext();
+  const canManageCurrentOrg = canManageOrg && !readOnly;
   const viewerId = useAppSelector((state) => state.Auth.user?.id);
 
   const [forceReason, setForceReason] = useState('');
@@ -277,7 +280,7 @@ const AutoApprovePanel: React.FC<{ reviewId: number }> = ({ reviewId }) => {
         </div>
       )}
 
-      {log.blocked && (
+      {log.blocked && !readOnly && (
         <Card className="p-4">
           <h3 className="text-sm font-semibold text-white mb-2 inline-flex items-center gap-1.5">
             Force approve
@@ -316,30 +319,32 @@ const AutoApprovePanel: React.FC<{ reviewId: number }> = ({ reviewId }) => {
         </Card>
       )}
 
-      <Card className="p-4">
-        <h3 className="text-sm font-semibold text-white mb-2 inline-flex items-center gap-1.5">
-          Mark production outcome
-          <InfoHint text={HELP.markOutcomeSection} />
-        </h3>
-        <div className="flex flex-wrap items-center gap-2 mb-2">
-          {(['revert', 'incident', 'confirmed_safe'] as const).map((t) => (
-            <label key={t} className="flex items-center gap-1 text-xs text-slate-300">
-              <input type="radio" checked={outcomeType === t} onChange={() => setOutcomeType(t)} />
-              {t.replace('_', ' ')}
-            </label>
-          ))}
-        </div>
-        <textarea
-          className="w-full rounded-lg border border-slate-600 bg-slate-700 text-white px-3 py-2 text-sm mb-2"
-          rows={2}
-          placeholder="What happened in production?"
-          value={outcomeReason}
-          onChange={(e) => setOutcomeReason(e.target.value)}
-        />
-        <Button variant="secondary" onClick={mark} disabled={outcomeBusy || !outcomeReason.trim()}>
-          {outcomeDone ? 'Recorded' : 'Record outcome'}
-        </Button>
-      </Card>
+      {!readOnly && (
+        <Card className="p-4">
+          <h3 className="text-sm font-semibold text-white mb-2 inline-flex items-center gap-1.5">
+            Mark production outcome
+            <InfoHint text={HELP.markOutcomeSection} />
+          </h3>
+          <div className="flex flex-wrap items-center gap-2 mb-2">
+            {(['revert', 'incident', 'confirmed_safe'] as const).map((t) => (
+              <label key={t} className="flex items-center gap-1 text-xs text-slate-300">
+                <input type="radio" checked={outcomeType === t} onChange={() => setOutcomeType(t)} />
+                {t.replace('_', ' ')}
+              </label>
+            ))}
+          </div>
+          <textarea
+            className="w-full rounded-lg border border-slate-600 bg-slate-700 text-white px-3 py-2 text-sm mb-2"
+            rows={2}
+            placeholder="What happened in production?"
+            value={outcomeReason}
+            onChange={(e) => setOutcomeReason(e.target.value)}
+          />
+          <Button variant="secondary" onClick={mark} disabled={outcomeBusy || !outcomeReason.trim()}>
+            {outcomeDone ? 'Recorded' : 'Record outcome'}
+          </Button>
+        </Card>
+      )}
     </div>
   );
 };

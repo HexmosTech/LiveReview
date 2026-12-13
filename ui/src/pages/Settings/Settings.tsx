@@ -15,6 +15,7 @@ import ManagedAITab from './ManagedAITab';
 import CompactionSettingsTab from './CompactionSettingsTab';
 import AutoApprovePolicyTab from './AutoApprovePolicyTab';
 import SecurityStandardsTab from './SecurityStandardsTab';
+import SharingTab from './SharingTab';
 import ReviewPerformanceTab from './ReviewPerformanceTab';
 import AccountTab from './AccountTab';
 import NotificationsTab from './NotificationsTab';
@@ -343,6 +344,8 @@ const Settings = () => {
         // Learnings tab visible to all org members
         ...((isSuperAdmin || currentOrg) ? [{ id: 'learnings', name: 'Learnings', icon: <Icons.List />, group: 'review' }] : []),
         ...(canAccessPrompts ? [{ id: 'prompts', name: 'Prompts', icon: <Icons.AI />, group: 'review' }] : []),
+        // Review sharing: read-only links for guests; owners only
+        ...(canManageCurrentOrg ? [{ id: 'sharing', name: 'Sharing', icon: <Icons.Share />, group: 'review' }] : []),
         // Security standards: which standards (OWASP, PCI DSS, ...) reviews are checked against; owners only
         ...(canManageCurrentOrg ? [{
             id: 'security-standards',
@@ -1057,6 +1060,12 @@ const Settings = () => {
 
                     {activeTab === 'auto-approve' && canManageCurrentOrg && (
                         <AutoApprovePolicyTab />
+                    )}
+
+                    {activeTab === 'sharing' && canManageCurrentOrg && (
+                        <Card>
+                            <SharingTab />
+                        </Card>
                     )}
 
                     {activeTab === 'security-standards' && canManageCurrentOrg && (

@@ -303,6 +303,32 @@ $$;
 
 
 --
+-- Name: scan_certificates_append_only(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.scan_certificates_append_only() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    RAISE EXCEPTION 'scan_certificates is append-only';
+END;
+$$;
+
+
+--
+-- Name: security_finding_triage_append_only(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.security_finding_triage_append_only() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    RAISE EXCEPTION 'security_finding_triage is append-only';
+END;
+$$;
+
+
+--
 -- Name: set_sso_identities_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -475,7 +501,7 @@ CREATE TABLE public.api_keys (
     expires_at timestamp without time zone,
     revoked_at timestamp without time zone,
     kind character varying(20) DEFAULT 'standard'::character varying NOT NULL,
-    CONSTRAINT chk_api_keys_kind CHECK (((kind)::text = ANY ((ARRAY['standard'::character varying, 'audit_reader'::character varying])::text[]))),
+    CONSTRAINT chk_api_keys_kind CHECK (((kind)::text = ANY (ARRAY[('standard'::character varying)::text, ('audit_reader'::character varying)::text]))),
     CONSTRAINT valid_expiry CHECK (((expires_at IS NULL) OR (expires_at > created_at)))
 );
 
@@ -2564,6 +2590,19 @@ CREATE TABLE public.org_review_ai_settings (
 
 
 --
+-- Name: org_security_standards; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.org_security_standards (
+    org_id bigint NOT NULL,
+    standard_id bigint NOT NULL,
+    enabled boolean NOT NULL,
+    updated_by bigint,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: org_sentry_configs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2605,6 +2644,19 @@ CREATE SEQUENCE public.org_sentry_configs_id_seq
 --
 
 ALTER SEQUENCE public.org_sentry_configs_id_seq OWNED BY public.org_sentry_configs.id;
+
+
+--
+-- Name: org_share_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.org_share_settings (
+    org_id bigint NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    default_expiry_days integer,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT org_share_settings_default_expiry_days_check CHECK ((default_expiry_days > 0))
+);
 
 
 --
@@ -2687,7 +2739,7 @@ CREATE TABLE public.org_sso_configs (
     reconciliation_enabled boolean DEFAULT false NOT NULL,
     reconciliation_interval text DEFAULT 'daily'::text NOT NULL,
     last_reconciled_at timestamp with time zone,
-    CONSTRAINT org_sso_configs_provider_type_check CHECK (((provider_type)::text = ANY ((ARRAY['oidc'::character varying, 'saml'::character varying])::text[]))),
+    CONSTRAINT org_sso_configs_provider_type_check CHECK (((provider_type)::text = ANY (ARRAY[('oidc'::character varying)::text, ('saml'::character varying)::text]))),
     CONSTRAINT org_sso_configs_reconciliation_interval_check CHECK ((reconciliation_interval = ANY (ARRAY['hourly'::text, 'daily'::text, 'weekly'::text])))
 );
 
@@ -3269,6 +3321,21 @@ ALTER SEQUENCE public.recent_activity_id_seq OWNED BY public.recent_activity.id;
 
 
 --
+-- Name: repo_security_standards; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.repo_security_standards (
+    org_id bigint NOT NULL,
+    repository_id bigint NOT NULL,
+    standard_id bigint NOT NULL,
+    mode text NOT NULL,
+    updated_by bigint,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT repo_security_standards_mode_check CHECK ((mode = ANY (ARRAY['inherit'::text, 'enabled'::text, 'disabled'::text])))
+);
+
+
+--
 -- Name: repositories; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3633,6 +3700,87 @@ ALTER SEQUENCE public.review_policy_overrides_id_seq OWNED BY public.review_poli
 
 
 --
+-- Name: review_security_findings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.review_security_findings (
+    id bigint NOT NULL,
+    review_id bigint NOT NULL,
+    org_id bigint NOT NULL,
+    comment_id bigint,
+    file_path text DEFAULT ''::text NOT NULL,
+    line_number integer DEFAULT 0 NOT NULL,
+    cwe_id integer NOT NULL,
+    control_id bigint,
+    standard_id bigint,
+    severity text DEFAULT 'info'::text NOT NULL,
+    confidence integer,
+    source text DEFAULT 'llm'::text NOT NULL,
+    rule_id text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT review_security_findings_source_check CHECK ((source = ANY (ARRAY['llm'::text, 'sast'::text])))
+);
+
+
+--
+-- Name: review_security_findings_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.review_security_findings_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: review_security_findings_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.review_security_findings_id_seq OWNED BY public.review_security_findings.id;
+
+
+--
+-- Name: review_share_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.review_share_links (
+    id bigint NOT NULL,
+    org_id bigint NOT NULL,
+    review_id bigint NOT NULL,
+    token_hash text NOT NULL,
+    created_by_user_id bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    revoked_by_user_id bigint,
+    last_viewed_at timestamp with time zone,
+    view_count bigint DEFAULT 0 NOT NULL,
+    token_encrypted text
+);
+
+
+--
+-- Name: review_share_links_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.review_share_links_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: review_share_links_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.review_share_links_id_seq OWNED BY public.review_share_links.id;
+
+
+--
 -- Name: reviews; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3945,6 +4093,23 @@ ALTER SEQUENCE public.roles_id_seq OWNED BY public.roles.id;
 
 
 --
+-- Name: scan_certificates; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.scan_certificates (
+    id uuid NOT NULL,
+    org_id bigint NOT NULL,
+    review_id bigint NOT NULL,
+    content_hash text NOT NULL,
+    payload jsonb NOT NULL,
+    signature text NOT NULL,
+    key_id text NOT NULL,
+    issued_by bigint,
+    issued_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: scheduled_review_configs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4108,6 +4273,167 @@ ALTER SEQUENCE public.scim_tokens_id_seq OWNED BY public.scim_tokens.id;
 
 
 --
+-- Name: security_catalog_releases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.security_catalog_releases (
+    id bigint NOT NULL,
+    version text NOT NULL,
+    content_sha256 text NOT NULL,
+    source text NOT NULL,
+    standards jsonb NOT NULL,
+    loaded_by bigint,
+    loaded_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: security_catalog_releases_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.security_catalog_releases_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: security_catalog_releases_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.security_catalog_releases_id_seq OWNED BY public.security_catalog_releases.id;
+
+
+--
+-- Name: security_controls; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.security_controls (
+    id bigint NOT NULL,
+    standard_id bigint NOT NULL,
+    control_ref text NOT NULL,
+    title text NOT NULL,
+    source_url text NOT NULL
+);
+
+
+--
+-- Name: security_controls_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.security_controls_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: security_controls_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.security_controls_id_seq OWNED BY public.security_controls.id;
+
+
+--
+-- Name: security_cwe_controls; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.security_cwe_controls (
+    cwe_id integer NOT NULL,
+    control_id bigint NOT NULL,
+    mapping_basis text NOT NULL,
+    derivation_note text DEFAULT ''::text NOT NULL,
+    mapping_source text NOT NULL,
+    mapping_version text NOT NULL,
+    vetted_at timestamp with time zone NOT NULL,
+    vetted_by text NOT NULL,
+    CONSTRAINT security_cwe_controls_mapping_basis_check CHECK ((mapping_basis = ANY (ARRAY['official'::text, 'derived'::text])))
+);
+
+
+--
+-- Name: security_finding_triage; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.security_finding_triage (
+    id bigint NOT NULL,
+    org_id bigint NOT NULL,
+    review_id bigint NOT NULL,
+    file_path text DEFAULT ''::text NOT NULL,
+    line_number integer DEFAULT 0 NOT NULL,
+    cwe_id integer NOT NULL,
+    status text NOT NULL,
+    reason text NOT NULL,
+    actor_user_id bigint NOT NULL,
+    actor_email text NOT NULL,
+    actor_name text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT security_finding_triage_reason_check CHECK ((length(btrim(reason)) > 0)),
+    CONSTRAINT security_finding_triage_status_check CHECK ((status = ANY (ARRAY['false_positive'::text, 'open'::text])))
+);
+
+
+--
+-- Name: security_finding_triage_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.security_finding_triage_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: security_finding_triage_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.security_finding_triage_id_seq OWNED BY public.security_finding_triage.id;
+
+
+--
+-- Name: security_standards; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.security_standards (
+    id bigint NOT NULL,
+    slug text NOT NULL,
+    name text NOT NULL,
+    version text NOT NULL,
+    publisher text NOT NULL,
+    source_url text NOT NULL,
+    coverage text NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT security_standards_coverage_check CHECK ((coverage = ANY (ARRAY['full'::text, 'partial'::text])))
+);
+
+
+--
+-- Name: security_standards_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.security_standards_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: security_standards_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.security_standards_id_seq OWNED BY public.security_standards.id;
+
+
+--
 -- Name: sentry_file_signals; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4219,7 +4545,7 @@ CREATE TABLE public.sso_identities (
     last_checked_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT sso_identities_provider_type_check CHECK (((provider_type)::text = ANY ((ARRAY['oidc'::character varying, 'saml'::character varying])::text[])))
+    CONSTRAINT sso_identities_provider_type_check CHECK (((provider_type)::text = ANY (ARRAY[('oidc'::character varying)::text, ('saml'::character varying)::text])))
 );
 
 
@@ -5390,6 +5716,20 @@ ALTER TABLE ONLY public.review_policy_overrides ALTER COLUMN id SET DEFAULT next
 
 
 --
+-- Name: review_security_findings id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_security_findings ALTER COLUMN id SET DEFAULT nextval('public.review_security_findings_id_seq'::regclass);
+
+
+--
+-- Name: review_share_links id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_share_links ALTER COLUMN id SET DEFAULT nextval('public.review_share_links_id_seq'::regclass);
+
+
+--
 -- Name: reviews id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -5443,6 +5783,34 @@ ALTER TABLE ONLY public.scheduled_review_runs ALTER COLUMN id SET DEFAULT nextva
 --
 
 ALTER TABLE ONLY public.scim_tokens ALTER COLUMN id SET DEFAULT nextval('public.scim_tokens_id_seq'::regclass);
+
+
+--
+-- Name: security_catalog_releases id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_catalog_releases ALTER COLUMN id SET DEFAULT nextval('public.security_catalog_releases_id_seq'::regclass);
+
+
+--
+-- Name: security_controls id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_controls ALTER COLUMN id SET DEFAULT nextval('public.security_controls_id_seq'::regclass);
+
+
+--
+-- Name: security_finding_triage id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_finding_triage ALTER COLUMN id SET DEFAULT nextval('public.security_finding_triage_id_seq'::regclass);
+
+
+--
+-- Name: security_standards id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_standards ALTER COLUMN id SET DEFAULT nextval('public.security_standards_id_seq'::regclass);
 
 
 --
@@ -6071,6 +6439,14 @@ ALTER TABLE ONLY public.org_review_ai_settings
 
 
 --
+-- Name: org_security_standards org_security_standards_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_security_standards
+    ADD CONSTRAINT org_security_standards_pkey PRIMARY KEY (org_id, standard_id);
+
+
+--
 -- Name: org_sentry_configs org_sentry_configs_org_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6084,6 +6460,14 @@ ALTER TABLE ONLY public.org_sentry_configs
 
 ALTER TABLE ONLY public.org_sentry_configs
     ADD CONSTRAINT org_sentry_configs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: org_share_settings org_share_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_share_settings
+    ADD CONSTRAINT org_share_settings_pkey PRIMARY KEY (org_id);
 
 
 --
@@ -6239,6 +6623,14 @@ ALTER TABLE ONLY public.recent_activity
 
 
 --
+-- Name: repo_security_standards repo_security_standards_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.repo_security_standards
+    ADD CONSTRAINT repo_security_standards_pkey PRIMARY KEY (repository_id, standard_id);
+
+
+--
 -- Name: repositories repositories_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6300,6 +6692,30 @@ ALTER TABLE ONLY public.review_policy_log
 
 ALTER TABLE ONLY public.review_policy_overrides
     ADD CONSTRAINT review_policy_overrides_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: review_security_findings review_security_findings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_security_findings
+    ADD CONSTRAINT review_security_findings_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: review_share_links review_share_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_share_links
+    ADD CONSTRAINT review_share_links_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: review_share_links review_share_links_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_share_links
+    ADD CONSTRAINT review_share_links_token_hash_key UNIQUE (token_hash);
 
 
 --
@@ -6407,6 +6823,14 @@ ALTER TABLE ONLY public.roles
 
 
 --
+-- Name: scan_certificates scan_certificates_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scan_certificates
+    ADD CONSTRAINT scan_certificates_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: scheduled_review_configs scheduled_review_configs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6452,6 +6876,70 @@ ALTER TABLE ONLY public.scim_tokens
 
 ALTER TABLE ONLY public.scim_tokens
     ADD CONSTRAINT scim_tokens_token_hash_key UNIQUE (token_hash);
+
+
+--
+-- Name: security_catalog_releases security_catalog_releases_content_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_catalog_releases
+    ADD CONSTRAINT security_catalog_releases_content_sha256_key UNIQUE (content_sha256);
+
+
+--
+-- Name: security_catalog_releases security_catalog_releases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_catalog_releases
+    ADD CONSTRAINT security_catalog_releases_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: security_controls security_controls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_controls
+    ADD CONSTRAINT security_controls_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: security_controls security_controls_standard_id_control_ref_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_controls
+    ADD CONSTRAINT security_controls_standard_id_control_ref_key UNIQUE (standard_id, control_ref);
+
+
+--
+-- Name: security_cwe_controls security_cwe_controls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_cwe_controls
+    ADD CONSTRAINT security_cwe_controls_pkey PRIMARY KEY (cwe_id, control_id);
+
+
+--
+-- Name: security_finding_triage security_finding_triage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_finding_triage
+    ADD CONSTRAINT security_finding_triage_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: security_standards security_standards_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_standards
+    ADD CONSTRAINT security_standards_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: security_standards security_standards_slug_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_standards
+    ADD CONSTRAINT security_standards_slug_key UNIQUE (slug);
 
 
 --
@@ -8787,6 +9275,13 @@ CREATE INDEX idx_recent_activity_type ON public.recent_activity USING btree (act
 
 
 --
+-- Name: idx_repo_security_standards_org; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_repo_security_standards_org ON public.repo_security_standards USING btree (org_id);
+
+
+--
 -- Name: idx_repositories_connector_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -8941,6 +9436,27 @@ CREATE INDEX idx_review_policy_overrides_review ON public.review_policy_override
 
 
 --
+-- Name: idx_review_security_findings_review; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_review_security_findings_review ON public.review_security_findings USING btree (org_id, review_id);
+
+
+--
+-- Name: idx_review_security_findings_standard; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_review_security_findings_standard ON public.review_security_findings USING btree (org_id, standard_id);
+
+
+--
+-- Name: idx_review_share_links_review; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_review_share_links_review ON public.review_share_links USING btree (org_id, review_id);
+
+
+--
 -- Name: idx_reviews_connector_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -9032,6 +9548,13 @@ CREATE INDEX idx_risk_model_versions_org_active ON public.risk_model_versions US
 
 
 --
+-- Name: idx_scan_certificates_review; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_scan_certificates_review ON public.scan_certificates USING btree (org_id, review_id);
+
+
+--
 -- Name: idx_scheduled_review_configs_due; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -9057,6 +9580,20 @@ CREATE INDEX idx_scheduled_review_runs_config_id ON public.scheduled_review_runs
 --
 
 CREATE INDEX idx_scim_tokens_org_id ON public.scim_tokens USING btree (org_id);
+
+
+--
+-- Name: idx_security_cwe_controls_control; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_security_cwe_controls_control ON public.security_cwe_controls USING btree (control_id);
+
+
+--
+-- Name: idx_security_finding_triage_review; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_security_finding_triage_review ON public.security_finding_triage USING btree (org_id, review_id, file_path, line_number, cwe_id, id);
 
 
 --
@@ -10761,6 +11298,20 @@ CREATE TRIGGER orgs_default_auto_approve_policy AFTER INSERT ON public.orgs FOR 
 
 
 --
+-- Name: scan_certificates scan_certificates_no_update_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER scan_certificates_no_update_delete BEFORE DELETE OR UPDATE ON public.scan_certificates FOR EACH ROW EXECUTE FUNCTION public.scan_certificates_append_only();
+
+
+--
+-- Name: security_finding_triage security_finding_triage_no_update_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER security_finding_triage_no_update_delete BEFORE DELETE OR UPDATE ON public.security_finding_triage FOR EACH ROW EXECUTE FUNCTION public.security_finding_triage_append_only();
+
+
+--
 -- Name: ai_models trg_ai_models_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -11285,11 +11836,35 @@ ALTER TABLE ONLY public.org_review_ai_settings
 
 
 --
+-- Name: org_security_standards org_security_standards_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_security_standards
+    ADD CONSTRAINT org_security_standards_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id);
+
+
+--
+-- Name: org_security_standards org_security_standards_standard_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_security_standards
+    ADD CONSTRAINT org_security_standards_standard_id_fkey FOREIGN KEY (standard_id) REFERENCES public.security_standards(id) ON DELETE CASCADE;
+
+
+--
 -- Name: org_sentry_configs org_sentry_configs_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.org_sentry_configs
     ADD CONSTRAINT org_sentry_configs_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: org_share_settings org_share_settings_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.org_share_settings
+    ADD CONSTRAINT org_share_settings_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
 
 
 --
@@ -11469,6 +12044,30 @@ ALTER TABLE ONLY public.recent_activity
 
 
 --
+-- Name: repo_security_standards repo_security_standards_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.repo_security_standards
+    ADD CONSTRAINT repo_security_standards_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id);
+
+
+--
+-- Name: repo_security_standards repo_security_standards_repository_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.repo_security_standards
+    ADD CONSTRAINT repo_security_standards_repository_id_fkey FOREIGN KEY (repository_id) REFERENCES public.repositories(id);
+
+
+--
+-- Name: repo_security_standards repo_security_standards_standard_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.repo_security_standards
+    ADD CONSTRAINT repo_security_standards_standard_id_fkey FOREIGN KEY (standard_id) REFERENCES public.security_standards(id) ON DELETE CASCADE;
+
+
+--
 -- Name: repositories repositories_connector_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -11629,6 +12228,70 @@ ALTER TABLE ONLY public.review_policy_overrides
 
 
 --
+-- Name: review_security_findings review_security_findings_control_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_security_findings
+    ADD CONSTRAINT review_security_findings_control_id_fkey FOREIGN KEY (control_id) REFERENCES public.security_controls(id);
+
+
+--
+-- Name: review_security_findings review_security_findings_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_security_findings
+    ADD CONSTRAINT review_security_findings_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id);
+
+
+--
+-- Name: review_security_findings review_security_findings_review_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_security_findings
+    ADD CONSTRAINT review_security_findings_review_id_fkey FOREIGN KEY (review_id) REFERENCES public.reviews(id);
+
+
+--
+-- Name: review_security_findings review_security_findings_standard_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_security_findings
+    ADD CONSTRAINT review_security_findings_standard_id_fkey FOREIGN KEY (standard_id) REFERENCES public.security_standards(id);
+
+
+--
+-- Name: review_share_links review_share_links_created_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_share_links
+    ADD CONSTRAINT review_share_links_created_by_user_id_fkey FOREIGN KEY (created_by_user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: review_share_links review_share_links_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_share_links
+    ADD CONSTRAINT review_share_links_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: review_share_links review_share_links_review_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_share_links
+    ADD CONSTRAINT review_share_links_review_id_fkey FOREIGN KEY (review_id) REFERENCES public.reviews(id) ON DELETE CASCADE;
+
+
+--
+-- Name: review_share_links review_share_links_revoked_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.review_share_links
+    ADD CONSTRAINT review_share_links_revoked_by_user_id_fkey FOREIGN KEY (revoked_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
 -- Name: reviews reviews_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -11685,6 +12348,22 @@ ALTER TABLE ONLY public.river_client_queue
 
 
 --
+-- Name: scan_certificates scan_certificates_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scan_certificates
+    ADD CONSTRAINT scan_certificates_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id);
+
+
+--
+-- Name: scan_certificates scan_certificates_review_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scan_certificates
+    ADD CONSTRAINT scan_certificates_review_id_fkey FOREIGN KEY (review_id) REFERENCES public.reviews(id);
+
+
+--
 -- Name: scheduled_review_configs scheduled_review_configs_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -11730,6 +12409,46 @@ ALTER TABLE ONLY public.scim_tokens
 
 ALTER TABLE ONLY public.scim_tokens
     ADD CONSTRAINT scim_tokens_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: security_controls security_controls_standard_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_controls
+    ADD CONSTRAINT security_controls_standard_id_fkey FOREIGN KEY (standard_id) REFERENCES public.security_standards(id) ON DELETE CASCADE;
+
+
+--
+-- Name: security_cwe_controls security_cwe_controls_control_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_cwe_controls
+    ADD CONSTRAINT security_cwe_controls_control_id_fkey FOREIGN KEY (control_id) REFERENCES public.security_controls(id) ON DELETE CASCADE;
+
+
+--
+-- Name: security_finding_triage security_finding_triage_actor_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_finding_triage
+    ADD CONSTRAINT security_finding_triage_actor_user_id_fkey FOREIGN KEY (actor_user_id) REFERENCES public.users(id);
+
+
+--
+-- Name: security_finding_triage security_finding_triage_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_finding_triage
+    ADD CONSTRAINT security_finding_triage_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id);
+
+
+--
+-- Name: security_finding_triage security_finding_triage_review_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.security_finding_triage
+    ADD CONSTRAINT security_finding_triage_review_id_fkey FOREIGN KEY (review_id) REFERENCES public.reviews(id);
 
 
 --
@@ -12211,4 +12930,8 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20261205120000'),
     ('20261205120100'),
     ('20261205120200'),
-    ('20261205130000');
+    ('20261205130000'),
+    ('20261209100000'),
+    ('20261209110000'),
+    ('20261213100000'),
+    ('20261213110000');

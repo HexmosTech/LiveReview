@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import TriageDialog, { FindingRef } from './TriageDialog';
+import { useReadOnly } from '../../contexts/ReadOnlyContext';
+import { shareTokenFromLocation } from '../../utils/shareMode';
 import {
   CertificateListItem,
   ReviewSecurityReport,
@@ -46,6 +48,8 @@ export const SecurityStandardsPanel: React.FC<Props> = ({
   onTriage,
 }) => {
   const [dialog, setDialog] = useState<{ finding: FindingRef; status: 'false_positive' | 'open' } | null>(null);
+  const readOnly = useReadOnly();
+  const guest = shareTokenFromLocation() !== null;
   const [showHistory, setShowHistory] = useState(false);
   const falsePositives = report.false_positives ?? [];
   const rulesByFinding = new Map<string, { finding: FindingRef; violations: Violation[] }>();
@@ -60,7 +64,7 @@ export const SecurityStandardsPanel: React.FC<Props> = ({
       <div>
         <h3 className="text-xs font-semibold text-white uppercase tracking-wide mb-2">Security standards</h3>
         <p className="text-xs text-slate-400">
-          No security standards were enabled when this review ran. Enable them under Settings → Security Standards.
+          No security standards were enabled when this review ran.{!readOnly && ' Enable them under Settings → Security Standards.'}
         </p>
       </div>
     );
@@ -214,14 +218,15 @@ export const SecurityStandardsPanel: React.FC<Props> = ({
                 <span className="text-slate-300">
                   {fmt(c.issued_at)} · {c.result === 'VIOLATIONS_DETECTED' ? 'violations' : 'no violations'}
                 </span>
-                <span className="flex gap-2">
+                {/* Downloads are not part of the guest API. */}
+                {!guest && <span className="flex gap-2">
                   <button type="button" className="text-blue-400 hover:text-blue-300" onClick={() => downloadCertificate(c.id, 'pdf')}>
                     PDF
                   </button>
                   <button type="button" className="text-blue-400 hover:text-blue-300" onClick={() => downloadCertificate(c.id, 'json')}>
                     Signed JSON
                   </button>
-                </span>
+                </span>}
               </li>
             ))}
           </ul>

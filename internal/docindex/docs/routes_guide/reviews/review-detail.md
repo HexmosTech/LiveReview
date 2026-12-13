@@ -108,6 +108,35 @@ temporary, so re-running the review later also works. Reviews record their
 model when they start (`leader_ai_model`); reviews from before that show the
 connector or provider name instead.
 
+## Sharing a review
+
+The **Share** button in the page header opens a dialog with two choices under
+**Who can view**:
+
+- **Anyone with the link** (selected by default) — public, view-only links (`#/share/<token>`) that
+  open this one review without an account.
+- **Sign-in required** — copies the ordinary review link. Only members of the
+  organization can open it; people in several organizations are switched to the
+  right one.
+
+Public links:
+
+- Any org member can create one. It never expires unless you choose an expiry
+  (1, 7, 30 or 90 days) or the organization has a default.
+- Active links are listed with their URL (**Copy link**, open), creator, expiry
+  and view count. Members can **Revoke** their own links; owners can revoke any.
+- Choosing "Sign-in required" does not revoke public links; the dialog says how
+  many still work.
+- A link also stops working when an owner turns public links off, or when the
+  person who created it is deactivated or leaves the organization.
+
+A guest sees the full review page view-only: findings and diff, events,
+accounting, blast radius, security report and production signals. Guests cannot
+vote, triage, issue certificates, force-approve or open anything else. Email
+addresses, AI prompt and response previews, and matches in other repositories
+are removed. Owners manage sharing in
+[Settings → Sharing](../settings/sharing.md).
+
 ## Auto Approve tab
 
 Reviews started from a PR/MR "Start a review" link show an **Auto Approve** tab

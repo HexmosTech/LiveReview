@@ -20,6 +20,7 @@ import { prefetchRoutes } from './utils/routePrefetch';
 const Dashboard = React.lazy(() => import('./components/Dashboard/Dashboard').then((m) => ({ default: m.Dashboard })));
 const GitProviders = React.lazy(() => import('./pages/GitProviders/GitProviders'));
 const AIProviders = React.lazy(() => import('./pages/AIProviders/AIProviders'));
+const SharedReviewPage = React.lazy(() => import('./pages/Share/SharedReviewPage'));
 const Settings = React.lazy(() => import('./pages/Settings/Settings'));
 const ReviewsRoutes = React.lazy(() => import('./pages/Reviews/ReviewsRoutes'));
 const ExploreRoutes = React.lazy(() => import('./pages/Explore/ExploreRoutes'));
@@ -142,6 +143,7 @@ const AppContent: React.FC = () => {
             hashPath !== '#/' && 
             !hashPath.startsWith('#/oauth-callback') && 
             !hashPath.startsWith('#/gh-login') &&
+            !hashPath.startsWith('#/share/') &&
             !hashPath.startsWith('#/admin');
         
         if (isProtectedRoute && !isAuthenticated) {
@@ -294,7 +296,10 @@ const AppContent: React.FC = () => {
 
     // Decide what to render based on auth/setup states AFTER all hooks declared (avoid hook order issues)
     let body: React.ReactNode;
-    if (isLoading) {
+    if (location.pathname.startsWith('/share/')) {
+        // Share links need no account, so they come before every auth and setup gate.
+        body = <SharedReviewPage />;
+    } else if (isLoading) {
         body = <FullScreenLoader text="Loading LiveReview…" />;
     } else if (isSetupRequired) {
         body = <Setup />;

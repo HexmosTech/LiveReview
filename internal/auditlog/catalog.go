@@ -178,6 +178,10 @@ const (
 	ActionReviewCertificateIssue    Action = "review.certificate.issue"
 	ActionReviewFindingTriage       Action = "review.security_finding.triage"
 	ActionReviewCertificateDownload Action = "review.certificate.download"
+	ActionReviewShareCreate         Action = "review.share.create"
+	ActionReviewShareRevoke         Action = "review.share.revoke"
+	ActionReviewShareView           Action = "review.share.view"
+	ActionSettingsReviewSharing     Action = "settings.review_sharing.update"
 
 	ActionConnectorCreate       Action = "connector.create"
 	ActionConnectorUpdate       Action = "connector.update"
@@ -341,6 +345,10 @@ var actionCatalog = func() map[Action]ActionMeta {
 		sensitive(meta(ActionReviewFindingTriage, CategoryReview, "review", "Security finding triaged", "A security finding was marked as a false positive, or reopened, with a reason.", SeverityWarning)),
 		sensitive(meta(ActionReviewCertificateIssue, CategoryReview, "review", "Scan certificate issued", "A signed security-standards scan certificate was issued for a review.", SeverityInfo)),
 		sensitive(meta(ActionReviewCertificateDownload, CategoryExport, "review", "Scan certificate downloaded", "A scan certificate was downloaded.", SeverityInfo)),
+		sensitive(meta(ActionReviewShareCreate, CategoryReview, "review", "Share link created", "A read-only link that lets anyone holding it view a review was created.", SeverityWarning)),
+		sensitive(meta(ActionReviewShareRevoke, CategoryReview, "review", "Share link revoked", "A review share link was revoked.", SeverityInfo)),
+		sensitive(meta(ActionReviewShareView, CategoryReview, "review", "Shared review viewed", "A guest opened a review through a share link (recorded at most hourly per link).", SeverityInfo)),
+		sensitive(meta(ActionSettingsReviewSharing, CategorySettings, "setting", "Review sharing updated", "The organization's review sharing switch or default link expiry was changed.", SeverityWarning)),
 		sensitive(meta(ActionSettingsAutoApprove, CategorySettings, "setting", "Auto-approve updated", "The auto-approve policy was changed.", SeverityWarning)),
 		sensitive(meta(ActionSettingsRiskModel, CategorySettings, "setting", "Risk model updated", "Risk model configuration was changed.", SeverityWarning)),
 		sensitive(meta(ActionSettingsRetention, CategorySettings, "setting", "Audit retention updated", "The audit retention policy was changed.", SeverityCritical)),

@@ -214,7 +214,15 @@ func (s *Server) GetDiffReviewStatus(c echo.Context) error {
 	// comments from GetReviewEvents on top of them. Before this, a
 	// non-completed review returned no "files" at all, so there was nothing
 	// to merge incremental findings into (see the incremental-findings plan).
-	preloaded, liveFetch := s.resolvePreloadedChanges(c.Request().Context(), orgID, reviewID, reviewRecord, rm, meta)
+	// Share-link guests only get what is already stored: a live fetch would use
+	// the org's git credentials (see snapshotSharedDiff).
+	var preloaded []models.CodeDiff
+	var liveFetch bool
+	if isShareGuest(c) {
+		preloaded, _ = s.fetchPreloadedChanges(c.Request().Context(), orgID, reviewID, meta)
+	} else {
+		preloaded, liveFetch = s.resolvePreloadedChanges(c.Request().Context(), orgID, reviewID, reviewRecord, rm, meta)
+	}
 
 	if reviewRecord.Status != "completed" {
 		failureReason, _ := meta["failure_reason"].(string)

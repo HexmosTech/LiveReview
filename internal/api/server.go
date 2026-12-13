@@ -157,6 +157,7 @@ type Server struct {
 	ssoStore                        *sso.Store // nil only if the secret box failed to init (see SetSSO wiring)
 	scimTokens                      *scim.TokenStore
 	githubApp                       *githubapp.Config // nil unless GITHUB_APP_* is configured
+	shareBox                        *sso.SecretBox    // encrypts share-link tokens so they can be shown again
 	githubAppSecret                 []byte            // HMAC key for the GitHub App OAuth state
 	tokenService                    *auth.TokenService
 	userHandlers                    *users.UserHandlers
@@ -356,6 +357,12 @@ func appContext(port int, versionInfo *VersionInfo) (*Server, error) {
 		authHandlers.SetSSOIdentities(ssoIdentities)
 	}
 
+	// Separate key from SSO's, derived from the same secret.
+	shareBox, err := sso.NewSecretBox(jwtSecret + ":share-links")
+	if err != nil {
+		log.Printf("[share] links cannot be shown again after creation: %v", err)
+	}
+
 	// Audit trail framework: recorder + route-spec registry. The HTTP
 	// middleware records mutations automatically; see AGENTS.md.
 	auditRecorder := auditlog.NewRecorder(db)
@@ -409,6 +416,7 @@ func appContext(port int, versionInfo *VersionInfo) (*Server, error) {
 		eventCompactionManager:          eventCompactionManager,
 		preloadedChangesArchivalManager: preloadedChangesArchivalManager,
 		auditRecorder:                   auditRecorder,
+		shareBox:                        shareBox,
 		auditRegistry:                   auditRegistry,
 		autoWebhookInstaller:            autoWebhookInstaller,
 		versionInfo:                     versionInfo,
@@ -528,6 +536,7 @@ func NewServer(port int, versionInfo *VersionInfo) (*Server, error) {
 			echo.HeaderAuthorization,
 			"X-Requested-With",
 			"X-Org-Context",
+			shareTokenHeader,
 		},
 		AllowCredentials: true,
 	}))
@@ -2088,6 +2097,21 @@ func (s *Server) setupRoutes() {
 	reviewsGroup.GET("/:id/policy-log", s.getReviewPolicyLog)
 	reviewsGroup.POST("/:id/force-approve", s.forceApproveReview)
 	reviewsGroup.POST("/:id/outcomes", s.markReviewOutcome)
+
+	// Read-only share links: management here, guest reads under /shared.
+	s.audited(reviewsGroup, echo.POST, "/:id/share-links", auditlog.Spec{
+		Action: auditlog.ActionReviewShareCreate, ResourceIDParam: "id",
+	}, s.CreateShareLink)
+	reviewsGroup.GET("/:id/share-links", s.ListReviewShareLinks)
+	s.audited(reviewsGroup, echo.DELETE, "/:id/share-links/:link_id", auditlog.Spec{
+		Action: auditlog.ActionReviewShareRevoke, ResourceIDParam: "id",
+	}, s.RevokeShareLink)
+	orgGroup.GET("/share-links", s.ListOrgShareLinks)
+	orgGroup.GET("/share-settings", s.GetShareSettings)
+	s.audited(orgGroup, echo.PUT, "/share-settings", auditlog.Spec{
+		Action: auditlog.ActionSettingsReviewSharing,
+	}, s.PutShareSettings)
+	s.registerShareRoutes(v1)
 
 	// Subscription endpoints (organization scoped)
 	subscriptionsHandler := NewSubscriptionsHandler(s.db)
