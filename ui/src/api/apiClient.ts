@@ -5,6 +5,7 @@
 import { AppStore, StoreDispatch } from '../store/configureStore';
 import { logout, setTokens } from '../store/Auth/reducer';
 import { refreshToken } from './auth';
+import { shareTokenFromLocation, sharedPathFor } from '../utils/shareMode';
 import { tokenManager } from '../utils/tokenManager';
 
 // Extend window interface to include our configuration
@@ -163,6 +164,24 @@ export const injectStore = (_store: AppStore) => {
   tokenManager.injectStore(_store);
 };
 
+// A share-link guest sends the share token and nothing else: no session, no
+// organization header, and no refresh/logout handling.
+async function sharedRequest<T>(method: string, path: string, shareToken: string): Promise<T> {
+  if (method !== 'GET') {
+    throw new Error('This shared review is read-only');
+  }
+  const base = BASE_URL.endsWith('/api') ? BASE_URL.slice(0, -'/api'.length) : BASE_URL;
+  const response = await fetch(`${base}${path}`, { headers: { 'X-Share-Token': shareToken } });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error: any = new Error(data?.error || data?.message || `Request failed with status ${response.status}`);
+    error.status = response.status;
+    error.data = data;
+    throw error;
+  }
+  return data as T;
+}
+
 /**
  * Make an API request with authentication and common handling
  */
@@ -172,6 +191,13 @@ async function apiRequest<T>(
   options: RequestInit = {},
   isFormData = false
 ): Promise<T> {
+  const shareToken = shareTokenFromLocation();
+  if (shareToken) {
+    const sharedPath = sharedPathFor(path);
+    // Anything outside the guest mirror takes the normal, signed-in path below.
+    if (sharedPath) return sharedRequest<T>(method, sharedPath, shareToken);
+  }
+
   const { accessToken } = store.getState().Auth;
   const { currentOrgId: selectedOrgId } = store.getState().Organizations;
 

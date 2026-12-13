@@ -2,6 +2,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FeedbackSourceType, retractFeedback, submitFeedback, getImpactStats, ImpactStat } from '../../../api/feedback';
+import { useReadOnly } from '../../../contexts/ReadOnlyContext';
 
 const DOWN_TAGS = ['False positive', 'Wrong severity', 'Missed something', 'Hard to act on'];
 
@@ -50,6 +51,7 @@ const VoteButtons: React.FC<VoteButtonsProps> = ({
   severity,
   size = 'sm',
 }) => {
+  const readOnly = useReadOnly();
   const wrapperRef = useRef<HTMLDivElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
 
@@ -307,6 +309,9 @@ const VoteButtons: React.FC<VoteButtonsProps> = ({
   };
 
   const dimClass = size === 'sm' ? 'h-7 w-7' : 'h-8 w-8';
+
+  // Guests on a share link cannot leave feedback.
+  if (readOnly) return null;
 
   if (denied) {
     return (

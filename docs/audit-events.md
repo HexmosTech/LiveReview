@@ -17,6 +17,10 @@ Generated from `internal/auditlog/catalog.go`.
 | `repository.security_standards.update` | `repository` | repository | warning | Repository security standards updated | A repository's security standards override was changed. |
 | `review.certificate.download` | `export` | review | info | Scan certificate downloaded | A scan certificate was downloaded. |
 | `review.security_finding.triage` | `review` | review | warning | Security finding triaged | A security finding was marked as a false positive, or reopened, with a reason. |
+| `review.share.create` | `review` | review | warning | Share link created | A read-only link that lets anyone holding it view a review was created. |
+| `review.share.revoke` | `review` | review | info | Share link revoked | A review share link was revoked. |
+| `review.share.view` | `review` | review | info | Shared review viewed | A guest opened a review through a share link (recorded at most hourly per link). |
+| `settings.review_sharing.update` | `settings` | setting | warning | Review sharing updated | The organization's review sharing switch or default link expiry was changed. |
 | `review.certificate.issue` | `review` | review | info | Scan certificate issued | A signed security-standards scan certificate was issued for a review. |
 | `settings.security_standards.update` | `settings` | setting | warning | Security standards updated | The set of security standards checked on reviews was changed at the organization or instance level. |
 | `user` | Users & roles |

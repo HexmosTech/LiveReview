@@ -45,6 +45,9 @@ Allowed full administrative controls within their organization. Can access all M
 - **Subscriptions & Billing**:
   - `POST /api/v1/subscriptions` ➔ `subscriptionsHandler.CreateSubscription`
   - `POST /api/v1/subscriptions/confirm-purchase` ➔ `subscriptionsHandler.ConfirmPurchase`
+- **Review sharing**:
+  - `GET /api/v1/orgs/:org_id/share-links` ➔ `s.ListOrgShareLinks`
+  - `GET|PUT /api/v1/orgs/:org_id/share-settings` ➔ `s.GetShareSettings` / `s.PutShareSettings`
 - **Learnings**:
   - `POST /api/v1/learnings` ➔ `learningsHandler.Upsert`
   - `PUT /api/v1/learnings/:id` ➔ `learningsHandler.Update`
@@ -71,12 +74,21 @@ Restricted strictly to read-only views and review execution.
 - **Learnings**:
   - `GET /api/v1/learnings` ➔ `learningsHandler.List`
   - `GET /api/v1/learnings/:id` ➔ `learningsHandler.Get`
+- **Share links** (members create them and revoke their own; owners revoke any):
+  - `GET|POST /api/v1/reviews/:id/share-links`, `DELETE /api/v1/reviews/:id/share-links/:link_id`
 - **Subscriptions**:
   - `GET /api/v1/subscriptions/:id` ➔ `subscriptionsHandler.GetSubscription`
   - `GET /api/v1/subscriptions/current` ➔ `subscriptionsHandler.GetCurrentSubscription`
 - **GitHub App** (a deliberate exception to read-only: anyone who can access a GitHub account on GitHub may connect it to their org; disconnecting stays owner-only):
   - `POST /api/v1/github-app/start` ➔ `s.GitHubAppConnectStart`
   - `POST /api/v1/github-app/installations/:connector_id/connect` ➔ `s.GitHubAppConnect`
+
+##### Share-link guests (no account)
+`/api/v1/shared/*` is unauthenticated: the `X-Share-Token` header scopes the request to
+one review (`internal/api/share_links.go`). Every guest route is listed in
+`registerShareRoutes` and wraps the member handler in `guestFilter`. Adding a field to a
+review response means checking it is safe for a guest; adding a guest route means GET
+only, no provider or AI calls, and a case in `TestShareLinksEndToEnd`.
 
 #### Dynamic Role Checks & Middlewares
 

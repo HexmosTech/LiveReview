@@ -19,6 +19,7 @@ import {
     UpdateOrganizationPayload,
     ChangeUserRolePayload
 } from '../store/Organizations/types';
+import { shareTokenFromLocation } from '../utils/shareMode';
 
 /**
  * Custom hook for organization context and operations
@@ -44,6 +45,8 @@ export const useOrgContext = () => {
 
     // Initialize organization context on mount
     useEffect(() => {
+        // A share-link guest has no account, so there are no organizations to load.
+        if (shareTokenFromLocation()) return;
         if (!userOrganizations.length) {
             dispatch(loadUserOrganizations() as any);
         }

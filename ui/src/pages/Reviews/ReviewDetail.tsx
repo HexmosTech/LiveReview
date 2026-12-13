@@ -8,6 +8,8 @@ import { ReviewRepositoryBlock } from '../../components/reviews/ReviewRepository
 import { SecurityStandardsPanel, distinctFindings } from '../../components/reviews/SecurityStandardsPanel';
 import { SecurityTriageContext } from '../../components/reviews/SecurityTriageContext';
 import { useOrgContext } from '../../hooks/useOrgContext';
+import { useReadOnly } from '../../contexts/ReadOnlyContext';
+import ShareReviewDialog from '../../components/reviews/ShareReviewDialog';
 import { CertificateListItem, ReviewSecurityReport, TriageEntry, getReviewSecurityReport, issueReviewCertificate, triageFinding } from '../../api/securityStandards';
 import apiClient from '../../api/apiClient';
 import { reviewStatusBadge } from '../../utils/reviewDisplay';
@@ -137,8 +139,11 @@ const hasAccountingDetails = (value: ReviewAccounting | null): boolean => {
                 !!value.latestOperation;
 };
 
-const ReviewDetail: React.FC = () => {
-    const { id } = useParams<{ id: string }>();
+const ReviewDetail: React.FC<{ sharedReviewId?: string }> = ({ sharedReviewId }) => {
+    const params = useParams<{ id: string }>();
+    const id = sharedReviewId ?? params.id;
+    const readOnly = useReadOnly();
+    const [shareOpen, setShareOpen] = useState(false);
     const navigate = useNavigate();
     const reviewId = parseInt(id || '0', 10);
 
@@ -241,7 +246,7 @@ const ReviewDetail: React.FC = () => {
     const [secIssuing, setSecIssuing] = useState(false);
     const [secError, setSecError] = useState<string | null>(null);
     const { currentOrg: secOrg, canManageCurrentOrg: secCanManage, isSuperAdmin: secSuper } = useOrgContext();
-    const canTriageFindings = secCanManage || secOrg?.role === 'owner' || secSuper;
+    const canTriageFindings = !readOnly && (secCanManage || secOrg?.role === 'owner' || secSuper);
     const [secTriage, setSecTriage] = useState<TriageEntry[]>([]);
     const reviewStatusForSec = review?.status;
     const loadSecurityReport = useCallback(() => {
@@ -779,18 +784,21 @@ const ReviewDetail: React.FC = () => {
     return (
         <SecurityTriageContext.Provider value={{ canTriage: !!canTriageFindings, falsePositives: secReport?.false_positives ?? [], onTriage: handleTriage }}>
         <div className="container mx-auto px-4 py-8">
-            <PushNotificationBanner />
+            {!readOnly && <PushNotificationBanner />}
+            {shareOpen && <ShareReviewDialog reviewId={reviewId} onClose={() => setShareOpen(false)} />}
 
             {/* Header */}
-            <Button
-                as={Link}
-                to="/reviews"
-                variant="ghost"
-                icon={<Icons.Back />}
-                className="-ml-4 mb-2"
-            >
-                Back to Reviews
-            </Button>
+            {!readOnly && (
+                <Button
+                    as={Link}
+                    to="/reviews"
+                    variant="ghost"
+                    icon={<Icons.Back />}
+                    className="-ml-4 mb-2"
+                >
+                    Back to Reviews
+                </Button>
+            )}
             <div className="flex items-center justify-between mb-8">
                 <div className="flex items-center">
                     <div>
@@ -820,6 +828,11 @@ const ReviewDetail: React.FC = () => {
                     </div>
                 </div>
                 <div className="flex items-center space-x-4">
+                    {!readOnly && (
+                        <Button size="sm" icon={<Icons.Share />} onClick={() => setShareOpen(true)}>
+                            Share
+                        </Button>
+                    )}
                     <span
                         className="inline-flex items-center rounded-md px-2 py-0.5 text-sm font-medium"
                         style={{ color: statusBadge.color, border: `1px solid ${statusBadge.borderColor}` }}
@@ -891,7 +904,7 @@ const ReviewDetail: React.FC = () => {
                 {detailsExpanded && (
                     <div className="border-t border-slate-700 px-4 py-4 grid grid-cols-1 md:grid-cols-3 gap-6 text-sm">
                         <div>
-                            <ReviewRepositoryBlock repository={review.repository} repositoryId={secReport?.repository_id} branch={review.branch || undefined} />
+                            {!readOnly && <ReviewRepositoryBlock repository={review.repository} repositoryId={secReport?.repository_id} branch={review.branch || undefined} />}
                             <h3 className="text-xs font-semibold text-white uppercase tracking-wide mb-2">
                                 Commits{commitsLoaded && ` (${commits.length})`}
                             </h3>
@@ -960,10 +973,13 @@ const ReviewDetail: React.FC = () => {
                         <div>
                             <h3 className="text-xs font-semibold text-white uppercase tracking-wide mb-2">Review details</h3>
                             <dl className="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-1 text-xs">
-                                <div className="contents">
-                                    <dt className="text-slate-400">Created by</dt>
-                                    <dd className="text-white">{review.userEmail || '-'}</dd>
-                                </div>
+                                {/* Guests never receive email addresses. */}
+                                {(!readOnly || review.userEmail) && (
+                                    <div className="contents">
+                                        <dt className="text-slate-400">Created by</dt>
+                                        <dd className="text-white">{review.userEmail || '-'}</dd>
+                                    </div>
+                                )}
                                 <div className="contents">
                                     <dt className="text-slate-400">Created</dt>
                                     <dd className="text-white">{new Date(review.createdAt).toLocaleString()}</dd>
@@ -1011,13 +1027,13 @@ const ReviewDetail: React.FC = () => {
                             <SecurityStandardsPanel
                                 report={secReport}
                                 certificates={secCerts}
-                                canIssue
+                                canIssue={!readOnly}
                                 issuing={secIssuing}
                                 actionError={secError}
                                 onIssue={handleIssueCertificate}
                                 canTriage={canTriageFindings}
                                 triageHistory={secTriage}
-                                onTriage={handleTriage}
+                                onTriage={readOnly ? undefined : handleTriage}
                             />
                         )}
                     </div>
@@ -1211,8 +1227,8 @@ const ReviewDetail: React.FC = () => {
                             <p className="text-slate-300"><span className="text-slate-500">Trigger:</span> {accounting.latestOperation.triggerSource}</p>
                             <p className="text-slate-300"><span className="text-slate-500">Provider/Model:</span> {(accounting.latestOperation.provider || 'unknown')} / {(accounting.latestOperation.model || 'unknown')}</p>
                             <p className="text-slate-300"><span className="text-slate-500">Pricing version:</span> {accounting.latestOperation.pricingVersion || 'unknown'}</p>
-                            <p className="text-slate-300"><span className="text-slate-500">Operation ID:</span> {accounting.latestOperation.operationId}</p>
-                            <p className="text-slate-300"><span className="text-slate-500">Idempotency key:</span> {accounting.latestOperation.idempotencyKey}</p>
+                            {accounting.latestOperation.operationId && <p className="text-slate-300"><span className="text-slate-500">Operation ID:</span> {accounting.latestOperation.operationId}</p>}
+                            {accounting.latestOperation.idempotencyKey && <p className="text-slate-300"><span className="text-slate-500">Idempotency key:</span> {accounting.latestOperation.idempotencyKey}</p>}
                             {(leaderAIExecutionMode || leaderAIExecutionSource) && (
                                 <p className="text-slate-300"><span className="text-slate-500">Leader execution:</span> {(leaderAIExecutionMode || 'unknown')} via {(leaderAIExecutionSource || 'unknown')}</p>
                             )}
@@ -1250,7 +1266,7 @@ const ReviewDetail: React.FC = () => {
                         reviewStatus={review?.status}
                         focusFailureToken={focusFailureToken}
                         modelLabel={providerIssue.modelLabel}
-                        onConfigureAI={openAIProviders}
+                        onConfigureAI={readOnly ? undefined : openAIProviders}
                     />
             </div>
         </div>
