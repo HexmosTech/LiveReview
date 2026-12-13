@@ -43,6 +43,7 @@ import {
   toggleSeverityFilter,
   toggleSubcategoryFilter,
   toggleTypeFilter,
+  toggleToolFilter,
 } from './issueFilters';
 import FileBlock from './FileBlock';
 import Sidebar, { HunkNav } from './Sidebar';
@@ -53,6 +54,8 @@ import { buildPerformanceSnapshot, getFirstRenderTime, getPerformanceNow, record
 
 interface DiffViewerPanelProps {
   reviewId: number;
+  // Optional static fixture data (e.g. /reviews/test UI sandbox); skips all API calls when provided.
+  initialData?: DiffReviewStatusResponse;
   // Fetched by the review page, which also shows the "skipped" alert at the top.
   blastReport?: BlastRadiusReport;
   // Receives each scored change's badge score (blended with its findings) for the page header.
@@ -163,6 +166,7 @@ const ViewDetailLink: React.FC<{ onViewFailureDetail?: () => void }> = ({ onView
 
 const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   reviewId,
+  initialData,
   blastReport,
   onRiskScores,
   onCommentCount,
@@ -170,8 +174,8 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   providerIssue,
   onViewFailureDetail,
 }) => {
-  const [data, setData] = useState<DiffReviewStatusResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<DiffReviewStatusResponse | null>(initialData ?? null);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
   // Comments streamed in live via batch events while the review is still
   // running (see reviewStreamState.ts). Cleared once the final, authoritative
@@ -202,7 +206,13 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   }, [hasFirstComment, data?.status]);
   const blastLookup = useMemo(() => (blastReport ? buildBlastLookup(blastReport) : undefined), [blastReport]);
   const [sortMode, setSortMode] = useState<SortMode>('risk-flat');
-  const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>({});
+  const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    (initialData?.files || []).forEach((f) => {
+      initial[f.file_path] = true;
+    });
+    return initial;
+  });
   const [activeFileId, setActiveFileId] = useState<string | null>(null);
   const [filters, setFilters] = useState<IssueFilters>(createDefaultIssueFilters());
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied'>('idle');
@@ -236,6 +246,15 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   };
 
   useEffect(() => {
+    if (initialData) {
+      setData(initialData);
+      setLoading(false);
+      setError(null);
+      const expanded: Record<string, boolean> = {};
+      (initialData.files || []).forEach((f) => { expanded[f.file_path] = true; });
+      setExpandedFiles(expanded);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -269,7 +288,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [reviewId]);
+  }, [reviewId, initialData]);
 
   // While the review is still running, poll the same events endpoint
   // git-lrc's local review UI polls, merge each batch's streamed comments
@@ -303,12 +322,9 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
               .then((finalRes) => {
                 if (cancelled) return;
                 setData(finalRes);
-                // See shouldClearStreamedComments's doc comment: a 'failed'
-                // review's final fetch can legitimately have fewer comments
-                // than what already streamed (one bad batch wipes the whole
-                // result) - keep the stream in that case instead of wiping
-                // already-shown, real findings.
-                if (shouldClearStreamedComments(inferredStatus)) {
+                // Only clear streamed comments once the backend row itself is terminal
+                // 'completed' (never while finalRes.status is still 'in_progress' or 'failed').
+                if (shouldClearStreamedComments(finalRes.status === 'completed' ? 'completed' : 'failed')) {
                   setStreamedComments([]);
                 }
               })
@@ -364,7 +380,24 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   useEffect(() => {
     onCommentCount?.(navComments.length);
   }, [navComments, onCommentCount]);
-  const allExpanded = files.length > 0 && files.every((f) => expandedFiles[f.file_path]);
+
+  // Ensure files default to expanded so diff hunks are immediately visible on page load
+  useEffect(() => {
+    if (!files || files.length === 0) return;
+    setExpandedFiles((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      files.forEach((f) => {
+        if (next[f.file_path] === undefined) {
+          next[f.file_path] = true;
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [files]);
+
+  const allExpanded = files.length > 0 && files.every((f) => !!expandedFiles[f.file_path]);
   // Sidebar always shows the real, unflattened file list (git-lrc's
   // Sidebar.js receives `filesInDiffOrder`, never the sort-mode-dependent
   // `files`) — only the main content area's ordering changes with sortMode.
@@ -379,7 +412,8 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
 
   const toggleAll = () => {
     const next: Record<string, boolean> = {};
-    files.forEach((f) => { next[f.file_path] = !allExpanded; });
+    const willExpand = !allExpanded;
+    files.forEach((f) => { next[f.file_path] = willExpand; });
     setExpandedFiles(next);
   };
 
@@ -602,6 +636,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
           onToggleType={(v) => setFilters((f) => toggleTypeFilter(f, v))}
           onToggleCategory={(v, children) => setFilters((f) => toggleCategoryFilter(f, v, children))}
           onToggleSubcategory={(v) => setFilters((f) => toggleSubcategoryFilter(f, v))}
+          onToggleTool={(v) => setFilters((f) => toggleToolFilter(f, v))}
           onReset={() => setFilters(createDefaultIssueFilters())}
           onCopyVisibleIssues={copyVisibleIssues}
           copyStatus={copyStatus}

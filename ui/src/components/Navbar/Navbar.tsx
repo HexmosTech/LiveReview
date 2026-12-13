@@ -32,6 +32,8 @@ type NavbarBillingStatusResponse = {
         current_plan_code: string;
         billing_period_end?: string;
         loc_used_month: number;
+        tool_credits_used_month?: number;
+        tool_credits_limit_month?: number;
         trial_active?: boolean;
         trial_ends_at?: string | null;
         trial_can_cancel?: boolean;
@@ -45,6 +47,7 @@ type NavbarBillingStatusResponse = {
     available_plans: Array<{
         plan_code: string;
         monthly_loc_limit: number;
+        monthly_tool_credits_limit?: number;
         trial_days?: number;
     }>;
 };
@@ -156,6 +159,8 @@ type BillingChipState = {
     blocked: boolean;
     locUsed: number;
     locLimit: number;
+    toolCreditsUsed: number;
+    toolCreditsLimit: number;
     resetAt: string;
     myUsageLoc: number;
     myOperationCount: number;
@@ -222,6 +227,8 @@ const BillingChip: React.FC = () => {
                 blocked: Boolean(quota.envelope.blocked),
                 locUsed,
                 locLimit,
+                toolCreditsUsed: 0,
+                toolCreditsLimit: 0,
                 resetAt: quota.envelope.billing_period_end ?? quota.envelope.reset_at ?? '',
                 myUsageLoc: Number(myUsage?.member?.total_billable_loc || 0),
                 myOperationCount: Number(myUsage?.member?.operation_count || 0),
@@ -246,6 +253,8 @@ const BillingChip: React.FC = () => {
         const plan = availablePlans.find((item) => item.plan_code === planCode);
         const locUsed = Number(billing.billing.loc_used_month || quota?.envelope?.loc_used_month || 0);
         const locLimit = Number(plan?.monthly_loc_limit || quota?.envelope?.loc_limit_month || 0);
+        const toolCreditsUsed = Number(billing.billing.tool_credits_used_month ?? 0);
+        const toolCreditsLimit = Number(billing.billing.tool_credits_limit_month ?? plan?.monthly_tool_credits_limit ?? 0);
 
         const fallbackPct = plan && plan.monthly_loc_limit > 0
             ? Math.min(100, Math.round((locUsed * 100) / Number(plan.monthly_loc_limit || 1)))
@@ -277,6 +286,8 @@ const BillingChip: React.FC = () => {
             blocked: Boolean(quota?.envelope?.blocked),
             locUsed,
             locLimit,
+            toolCreditsUsed,
+            toolCreditsLimit,
             resetAt: String(billing.billing.billing_period_end || '').trim(),
             myUsageLoc: Number(myUsage?.member?.total_billable_loc || 0),
             myOperationCount: Number(myUsage?.member?.operation_count || 0),
@@ -549,6 +560,14 @@ const BillingChip: React.FC = () => {
                                 </>
                             )}
                         </div>
+                        {cloudMode && !chip.isFreePlan && chip.toolCreditsLimit > 0 && (
+                            <div className="col-span-2 rounded bg-slate-800/70 border border-slate-700 p-2 flex items-center justify-between gap-2">
+                                <p className="text-slate-400">SAST Tools Credits</p>
+                                <p className="text-slate-100 font-medium tabular-nums">
+                                    {chip.toolCreditsUsed.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} / {chip.toolCreditsLimit.toLocaleString()} credits
+                                </p>
+                            </div>
+                        )}
                     </div>
                     {appSumoAllowanceKnown && (
                         <div className={classNames(
@@ -684,12 +703,14 @@ export const Navbar: React.FC<NavbarProps> = ({ title, activePage = 'dashboard',
     // Conditionally include test middleware link based on dev mode
     const navLinks = isDevMode ? [...filteredBaseLinks, testNavLink] : filteredBaseLinks;
 
+    const isPaidPlan = Boolean(currentOrg?.plan_type && currentOrg.plan_type !== 'free' && currentOrg.plan_type !== 'free_30k');
     const megaMenuContext: MegaMenuContext = {
         isSuperAdmin,
         hasOrg: Boolean(currentOrg),
         orgRole: currentOrg?.role,
         isDevMode,
         hasGitHubApp,
+        isPaidPlan,
     };
 
     const filteredMegaMenuSections = buildMegaMenuSections()

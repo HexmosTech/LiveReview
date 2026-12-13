@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/livereview/internal/lrcfetch"
 	networkgitlabin "github.com/livereview/network/providers/gitlab"
 )
 
@@ -94,6 +95,8 @@ func (p *GitLabV2Provider) GetRepoConfigFiles(ctx context.Context, repoFullName,
 		relPath := strings.TrimPrefix(entry.Path, ".lrc/")
 		switch {
 		case relPath == "ignore":
+			// ok
+		case lrcfetch.IsToolsPolicyRelPath(relPath):
 			// ok
 		case strings.HasPrefix(relPath, "rules/") && strings.HasSuffix(entry.Name, ".md"):
 			// Direct child of rules/ only — no further slash after "rules/"

@@ -18,6 +18,7 @@ import SecurityStandardsTab from './SecurityStandardsTab';
 import ReviewPerformanceTab from './ReviewPerformanceTab';
 import AccountTab from './AccountTab';
 import NotificationsTab from './NotificationsTab';
+import ThirdPartyToolsTab from './ThirdPartyToolsTab';
 import { UserManagement } from '../../components/UserManagement';
 import LicenseManagement from '../Licenses/LicenseManagement';
 import { useOrgContext } from '../../hooks/useOrgContext';
@@ -274,7 +275,7 @@ const Settings = () => {
     const location = useLocation();
     const navigate = useNavigate();
     const { domain } = useAppSelector((state) => state.Settings);
-    const { isSuperAdmin, canManageCurrentOrg, currentOrg, isFreePlan, userOrganizations } = useOrgContext();
+    const { isSuperAdmin, canManageCurrentOrg, currentOrg, isFreePlan, isPaidPlan, userOrganizations } = useOrgContext();
     // The tab list below depends on currentOrg (org-scoped tabs like Integrations are only
     // added once it is known). On a hard refresh the org context loads asynchronously, so for
     // the first render(s) a perfectly valid deep link - e.g. /settings?section=datadog#integrations
@@ -286,10 +287,16 @@ const Settings = () => {
     // Instance-wide config (production URL, blob storage): self-hosted owners may manage it,
     // but in cloud it's shared across every tenant, so it stays super-admin-only there
     const canManageInstanceConfig = isSuperAdmin || (currentOrg?.role === 'owner' && !isCloudMode());
+    const showToolsTab = isCloudMode() && Boolean(isPaidPlan) && (isSuperAdmin || currentOrg?.role === 'owner');
     
     // Check if we're on a subscription sub-route
     const isSubscriptionRoute = location.pathname.startsWith('/settings-subscriptions-');
-    const activeTab = isSubscriptionRoute ? 'subscriptions' : (location.hash.substring(1) || 'general');
+    const rawHashTab = location.hash.substring(1);
+    const activeTab = isSubscriptionRoute
+        ? 'subscriptions'
+        : rawHashTab === 'third-party-tools'
+            ? 'sast-tools'
+            : rawHashTab || 'general';
     
     const [productionUrl, setProductionUrl] = useState('');
     const [showSaved, setShowSaved] = useState(false);
@@ -356,6 +363,14 @@ const Settings = () => {
         }] : []),
         // The org's own concurrency/timeout preferences (clamped to the instance ceiling in Storage → AI Review Performance)
         ...((isSuperAdmin || currentOrg) ? [{ id: 'review-performance', name: 'Review Performance', icon: <Icons.Clock />, group: 'review' }] : []),
+        // SAST Tools tab visible only in cloud mode for org owners on paid plans
+        // (super admins may access every owner surface — mirrors RequireOrgOwner)
+        ...(showToolsTab ? [{
+            id: 'sast-tools',
+            name: 'SAST Tools',
+            group: 'review',
+            icon: <Icons.Tools />
+        }] : []),
 
         // Integrations tab: visible in both modes; cloud mode shows an Enterprise "not available" notice instead of the connect options
         ...((isSuperAdmin || currentOrg) ? [{
@@ -564,6 +579,10 @@ const Settings = () => {
         if (!orgContextReady) return;
         if (location.hash === '#compaction') {
             navigate('#storage', { replace: true });
+            return;
+        }
+        if (location.hash === '#third-party-tools') {
+            navigate('#sast-tools', { replace: true });
             return;
         }
         if (!isSubscriptionRoute && !location.hash && firstTab) {
@@ -1092,6 +1111,19 @@ const Settings = () => {
                     {activeTab === 'subscriptions' && (isSuperAdmin || currentOrg) && (
                         <Card>
                             {isCloudMode() ? <SubscriptionTab /> : <LicenseManagement />}
+                        </Card>
+                    )}
+
+                    {activeTab === 'sast-tools' && isCloudMode() && showToolsTab && (
+                        <Card>
+                            <ThirdPartyToolsTab />
+                        </Card>
+                    )}
+                    {activeTab === 'sast-tools' && isCloudMode() && !showToolsTab && (
+                        <Card>
+                            <div className="p-4 text-sm text-slate-400">
+                                SAST Tools are only available to organization owners on paid plans.
+                            </div>
                         </Card>
                     )}
 
