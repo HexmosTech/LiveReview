@@ -49,11 +49,12 @@ func TestShareLinksEndToEnd(t *testing.T) {
 		t.Skip("database with the review_share_links migration not available")
 	}
 
+	// Names are made unique in SQL, so no query is built from Go strings.
 	stamp := time.Now().UnixNano()
 	var orgID, userID, roleID, reviewID, otherReviewID int64
-	require.NoError(t, db.QueryRow(`INSERT INTO orgs (name) VALUES ($1) RETURNING id`, fmt.Sprintf("share-%d", stamp)).Scan(&orgID))
-	email := fmt.Sprintf("share-%d@example.com", stamp)
-	require.NoError(t, db.QueryRow(`INSERT INTO users (email, password_hash) VALUES ($1, 'x') RETURNING id`, email).Scan(&userID))
+	var email string
+	require.NoError(t, db.QueryRow(`INSERT INTO orgs (name) VALUES ('share-' || $1::bigint) RETURNING id`, stamp).Scan(&orgID))
+	require.NoError(t, db.QueryRow(`INSERT INTO users (email, password_hash) VALUES ('share-' || $1::bigint || '@example.com', 'x') RETURNING id, email`, stamp).Scan(&userID, &email))
 	require.NoError(t, db.QueryRow(`INSERT INTO roles (name) VALUES ('member') ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id`).Scan(&roleID))
 	_, err = db.Exec(`INSERT INTO user_roles (user_id, role_id, org_id) VALUES ($1, $2, $3)`, userID, roleID, orgID)
 	require.NoError(t, err)
