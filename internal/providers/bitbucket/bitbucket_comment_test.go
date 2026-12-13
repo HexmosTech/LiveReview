@@ -9,13 +9,14 @@ import (
 
 func TestFormatBitbucketComment_WithToolName(t *testing.T) {
 	c := &models.ReviewComment{
-		Content:  "Detected a generic API key: potentially exposing access to sensitive operations.",
-		Severity: models.SeverityCritical,
-		ToolName: "gitleaks",
+		Content:      "Detected a generic API key: potentially exposing access to sensitive operations.",
+		Severity:     models.SeverityCritical,
+		ToolName:     "gitleaks",
+		ToolCategory: "Secrets Detection",
 	}
 
 	formatted := formatBitbucketComment(c)
-	expected := "**Severity: critical** **Tool: gitleaks**\n\nDetected a generic API key: potentially exposing access to sensitive operations."
+	expected := "**Severity: critical**  \n**Tool: gitleaks** **SAST Category: Secrets Detection**\n\nDetected a generic API key: potentially exposing access to sensitive operations."
 	assert.Equal(t, expected, formatted)
 }
 

@@ -1,9 +1,12 @@
 package jobqueue
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +20,7 @@ import (
 	"github.com/livereview/internal/database"
 	"github.com/livereview/internal/license"
 	"github.com/livereview/internal/lrcconfig"
+	"github.com/livereview/pkg/models"
 	storagetools "github.com/livereview/storage/tools"
 )
 
@@ -1432,5 +1436,78 @@ include = ["**/*.py"]
 	}
 	if countMD != 0 {
 		t.Fatalf("expected ruff skipped on README.md via preserved .lrc globs, got count=%d", countMD)
+	}
+}
+
+func TestBuildPlannedToolDispatches_PerToolDiffZips(t *testing.T) {
+	diffs := []*models.CodeDiff{
+		{
+			FilePath: "app.py",
+			Hunks:    []models.DiffHunk{{NewStartLine: 1, NewLineCount: 2, Content: "@@ -0,0 +1,2 @@\n+x = 1\n"}},
+		},
+		{
+			FilePath: "main.go",
+			Hunks:    []models.DiffHunk{{NewStartLine: 1, NewLineCount: 2, Content: "@@ -0,0 +1,2 @@\n+package main\n"}},
+		},
+	}
+
+	candidates := []plannedToolCandidate{
+		{
+			tool:    storagetools.AvailableTool{ID: 1, Name: "ruff"},
+			ruleCfg: &lrcconfig.ToolRuleConfig{Include: []string{"*.py"}},
+		},
+		{
+			tool:    storagetools.AvailableTool{ID: 2, Name: "golangci-lint"},
+			ruleCfg: &lrcconfig.ToolRuleConfig{Exclude: []string{"*.py"}},
+		},
+		{
+			tool:    storagetools.AvailableTool{ID: 3, Name: "eslint"},
+			ruleCfg: &lrcconfig.ToolRuleConfig{Include: []string{"*.ts"}},
+		},
+	}
+
+	planned, err := buildPlannedToolDispatches(candidates, diffs, nil, "", func(string, ...interface{}) {})
+	if err != nil {
+		t.Fatalf("buildPlannedToolDispatches failed: %v", err)
+	}
+	if len(planned) != 2 {
+		t.Fatalf("expected 2 matched tools (eslint skipped), got %d", len(planned))
+	}
+
+	extractDiffText := func(payload []byte) string {
+		var body struct {
+			ZipFile string `json:"zip_file"`
+		}
+		if err := json.Unmarshal(payload, &body); err != nil {
+			t.Fatalf("unmarshal payload: %v", err)
+		}
+		rawZip, err := base64.StdEncoding.DecodeString(body.ZipFile)
+		if err != nil {
+			t.Fatalf("decode zip_file: %v", err)
+		}
+		zr, err := zip.NewReader(bytes.NewReader(rawZip), int64(len(rawZip)))
+		if err != nil {
+			t.Fatalf("open zip: %v", err)
+		}
+		if len(zr.File) != 1 || zr.File[0].Name != "diff.txt" {
+			t.Fatalf("expected only diff.txt in tool zip, got %d files", len(zr.File))
+		}
+		rc, err := zr.File[0].Open()
+		if err != nil {
+			t.Fatalf("open diff.txt: %v", err)
+		}
+		defer rc.Close()
+		b, _ := io.ReadAll(rc)
+		return string(b)
+	}
+
+	ruffDiff := extractDiffText(planned[0].payloadBytes)
+	if !strings.Contains(ruffDiff, "app.py") || strings.Contains(ruffDiff, "main.go") {
+		t.Fatalf("expected ruff zip to contain only app.py, got:\n%s", ruffDiff)
+	}
+
+	goDiff := extractDiffText(planned[1].payloadBytes)
+	if !strings.Contains(goDiff, "main.go") || strings.Contains(goDiff, "app.py") {
+		t.Fatalf("expected golangci-lint zip to contain only main.go, got:\n%s", goDiff)
 	}
 }

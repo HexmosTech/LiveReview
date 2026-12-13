@@ -45,6 +45,11 @@ import {
 } from './reviewDetailHelpers';
 import { getMockReviewData } from './reviewDetailMocks';
 import { ReviewDetailHeader } from '../../components/reviews/ReviewDetailHeader';
+import {
+    SentrySignalsArtifact,
+    NewRelicSignalsArtifact,
+    DatadogSignalsArtifact,
+} from '../../components/reviews/ProductionSignals';
 import { ReviewAccountingPanel } from '../../components/reviews/ReviewAccountingPanel';
 
 type TabId = 'findings' | 'accounting' | 'events' | 'auto-approve';
@@ -67,6 +72,9 @@ const ReviewDetail: React.FC = () => {
     const [accountingRouteUnavailable, setAccountingRouteUnavailable] = useState(false);
     const [commits, setCommits] = useState<ReviewCommit[]>([]);
     const [commitsLoaded, setCommitsLoaded] = useState(false);
+    const [sentrySignals, setSentrySignals] = useState<SentrySignalsArtifact | null>(null);
+    const [newrelicSignals, setNewrelicSignals] = useState<NewRelicSignalsArtifact | null>(null);
+    const [datadogSignals, setDatadogSignals] = useState<DatadogSignalsArtifact | null>(null);
     const [sentrySignalsCount, setSentrySignalsCount] = useState<number | null>(null);
     const [newrelicSignalsCount, setNewrelicSignalsCount] = useState<number | null>(null);
     const [datadogSignalsCount, setDatadogSignalsCount] = useState<number | null>(null);
@@ -581,50 +589,72 @@ const ReviewDetail: React.FC = () => {
         let cancelled = false;
         let retryTimer: ReturnType<typeof setTimeout> | undefined;
         if (!reviewId) {
+            setSentrySignals(null);
+            setNewrelicSignals(null);
+            setDatadogSignals(null);
             setSentrySignalsCount(null);
+            setNewrelicSignalsCount(null);
             setDatadogSignalsCount(null);
             setDatadogServiceSignalsCount(null);
             return;
         }
-        const loadSignals = () => {
-            apiClient
-                .get<{ matches?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/sentry-signals`)
-                .then((artifact) => {
-                    if (!cancelled) setSentrySignalsCount(artifact?.matches?.length || 0);
-                })
-                .catch(() => {
-                    if (!cancelled) setSentrySignalsCount(0);
-                });
-            apiClient
-                .get<{ matches?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/newrelic-signals`)
-                .then((artifact) => {
-                    if (!cancelled) setNewrelicSignalsCount(artifact?.matches?.length || 0);
-                })
-                .catch(() => {
-                    if (!cancelled) setNewrelicSignalsCount(0);
-                });
-            apiClient
-                .get<{ matches?: unknown[]; service_signals?: unknown[] }>(`/api/v1/diff-review/${reviewId}/artifacts/datadog-signals`)
-                .then((artifact) => {
-                    if (!cancelled) {
-                        setDatadogSignalsCount(artifact?.matches?.length || 0);
-                        setDatadogServiceSignalsCount(artifact?.service_signals?.length || 0);
-                    }
-                })
-                .catch(() => {
-                    if (!cancelled) {
-                        setDatadogSignalsCount(0);
-                        setDatadogServiceSignalsCount(0);
-                    }
-                });
+        const loadSignals = async (): Promise<boolean> => {
+            const [sentryRes, newrelicRes, datadogRes] = await Promise.allSettled([
+                apiClient.get<SentrySignalsArtifact>(`/api/v1/diff-review/${reviewId}/artifacts/sentry-signals`),
+                apiClient.get<NewRelicSignalsArtifact>(`/api/v1/diff-review/${reviewId}/artifacts/newrelic-signals`),
+                apiClient.get<DatadogSignalsArtifact>(`/api/v1/diff-review/${reviewId}/artifacts/datadog-signals`),
+            ]);
+            if (cancelled) return false;
+
+            let anySignals = false;
+            if (sentryRes.status === 'fulfilled') {
+                const artifact = sentryRes.value;
+                setSentrySignals(artifact);
+                const count = artifact?.matches?.length || 0;
+                setSentrySignalsCount(count);
+                if (count > 0) anySignals = true;
+            } else {
+                setSentrySignals(null);
+                setSentrySignalsCount(0);
+            }
+
+            if (newrelicRes.status === 'fulfilled') {
+                const artifact = newrelicRes.value;
+                setNewrelicSignals(artifact);
+                const count = artifact?.matches?.length || 0;
+                setNewrelicSignalsCount(count);
+                if (count > 0) anySignals = true;
+            } else {
+                setNewrelicSignals(null);
+                setNewrelicSignalsCount(0);
+            }
+
+            if (datadogRes.status === 'fulfilled') {
+                const artifact = datadogRes.value;
+                setDatadogSignals(artifact);
+                const fileCount = artifact?.matches?.length || 0;
+                const svcCount = artifact?.service_signals?.length || 0;
+                setDatadogSignalsCount(fileCount);
+                setDatadogServiceSignalsCount(svcCount);
+                if (fileCount > 0 || svcCount > 0) anySignals = true;
+            } else {
+                setDatadogSignals(null);
+                setDatadogSignalsCount(0);
+                setDatadogServiceSignalsCount(0);
+            }
+            return anySignals;
         };
-        loadSignals();
-        // The status flips to completed a moment before the worker has
-        // written its artifacts, so a fetch on that transition can 404 across
-        // the board. One delayed retry closes that window without polling.
-        if (review?.status === 'completed') {
-            retryTimer = setTimeout(loadSignals, 2500);
-        }
+
+        void loadSignals().then((anySignals) => {
+            // The status flips to completed a moment before the worker has
+            // written its artifacts, so a fetch on that transition can 404 across
+            // the board. One delayed retry closes that window when nothing arrived yet.
+            if (!cancelled && !anySignals && review?.status === 'completed') {
+                retryTimer = setTimeout(() => {
+                    void loadSignals();
+                }, 2500);
+            }
+        });
         return () => {
             cancelled = true;
             if (retryTimer) clearTimeout(retryTimer);
@@ -728,6 +758,11 @@ const ReviewDetail: React.FC = () => {
                         onTriage={handleTriage}
                     />
                 ) : undefined}
+                initialProductionSignals={{
+                    sentry: sentrySignals,
+                    newrelic: newrelicSignals,
+                    datadog: datadogSignals,
+                }}
             />
             <Tabs
                 className="mb-6"

@@ -220,11 +220,16 @@ func (s *Server) GetDiffReviewStatus(c echo.Context) error {
 		failureReason, _ := meta["failure_reason"].(string)
 		var comments []*models.ReviewComment
 
+		var summaryText string
+		var quiz []models.QuizQuestion
+
 		// Retain any tool or partial findings present in metadata (for in_progress or failed)
 		if res, err := decodeReviewResult(meta); err == nil {
 			if len(res.Comments) > 0 {
 				comments = res.Comments
 			}
+			summaryText = res.Summary
+			quiz = res.Quiz
 		} else if reviewRecord.Status == "failed" {
 			if _, ok := meta["review_result"]; ok {
 				log.Printf("[WARN] DiffReview: failed to decode review_result for failed review %d: %v", reviewRecord.ID, err)
@@ -246,6 +251,12 @@ func (s *Server) GetDiffReviewStatus(c echo.Context) error {
 			"status":    reviewRecord.Status,
 			"review_id": fmt.Sprintf("%d", reviewRecord.ID),
 			"files":     buildDiffFiles(preloaded, comments),
+		}
+		if summaryText != "" {
+			response["summary"] = summaryText
+		}
+		if len(quiz) > 0 {
+			response["quiz"] = quiz
 		}
 
 		if reviewRecord.FriendlyName != nil {

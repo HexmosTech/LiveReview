@@ -36,14 +36,14 @@ interface ToolAnalysisCardProps {
   onToolSelect?: (item: ToolBreakdownItem) => void;
 }
 
-const formatConfigSourceName = (source: string): string => {
+const formatConfigSourceName = (source: string, lrcPolicyPath?: string): string => {
   switch (source) {
     case 'org':
       return 'Org Settings';
     case 'repo_ui':
       return 'Repository Settings';
     case 'lrc_policy':
-      return '.lrc/policy/tools.toml';
+      return lrcPolicyPath || '.lrc/policy/sast.toml';
     default:
       return source;
   }
@@ -91,7 +91,7 @@ const resolveAppliedToolsConfig = (configSource?: ToolsConfigSource | null): App
 
   return {
     source: applied,
-    label: formatConfigSourceName(applied),
+    label: formatConfigSourceName(applied, configSource.lrc_policy_path),
     updatedAt: rawTimestamp ? formatShortConfigTimestamp(rawTimestamp) : undefined,
   };
 };
@@ -128,22 +128,23 @@ const deriveRepoWebBaseUrl = (repoContext?: ToolAnalysisRepoContext): string | u
   return undefined;
 };
 
-const buildLrcPolicyExternalUrl = (repoContext?: ToolAnalysisRepoContext): string | undefined => {
+const buildLrcPolicyExternalUrl = (repoContext?: ToolAnalysisRepoContext, lrcPolicyPath?: string): string | undefined => {
   const baseUrl = deriveRepoWebBaseUrl(repoContext);
   if (!baseUrl) return undefined;
   const branchPath = (repoContext?.branch || 'HEAD')
     .split('/')
     .map((segment) => encodeURIComponent(segment))
     .join('/');
+  const policyPath = (lrcPolicyPath || '.lrc/policy/sast.toml').replace(/^\/+/, '');
   const provider = (repoContext?.provider || '').toLowerCase();
   const host = baseUrl.toLowerCase();
-  let candidate = `${baseUrl}/blob/${branchPath}/.lrc/policy/tools.toml`;
+  let candidate = `${baseUrl}/blob/${branchPath}/${policyPath}`;
   if (provider.startsWith('gitlab') || host.includes('gitlab')) {
-    candidate = `${baseUrl}/-/blob/${branchPath}/.lrc/policy/tools.toml`;
+    candidate = `${baseUrl}/-/blob/${branchPath}/${policyPath}`;
   } else if (provider.startsWith('bitbucket') || host.includes('bitbucket.org')) {
-    candidate = `${baseUrl}/src/${branchPath}/.lrc/policy/tools.toml`;
+    candidate = `${baseUrl}/src/${branchPath}/${policyPath}`;
   } else if (provider.startsWith('gitea') || host.includes('gitea')) {
-    candidate = `${baseUrl}/src/branch/${branchPath}/.lrc/policy/tools.toml`;
+    candidate = `${baseUrl}/src/branch/${branchPath}/${policyPath}`;
   }
   return isSafeExternalUrl(candidate) ? candidate : undefined;
 };
@@ -183,12 +184,12 @@ const buildConfigLayerRows = (
         ? `/explore/repositories/${configSource.repository_id}/settings#sast-tools`
         : '/explore/repositories';
     } else if (src === 'lrc_policy') {
-      externalHref = buildLrcPolicyExternalUrl(repoContext);
+      externalHref = buildLrcPolicyExternalUrl(repoContext, configSource.lrc_policy_path);
     }
 
     rows.push({
       source: src,
-      label: formatConfigSourceName(src),
+      label: formatConfigSourceName(src, configSource.lrc_policy_path),
       timestamp: rawTs ? formatShortConfigTimestamp(rawTs) : undefined,
       roleLabel,
       isApplied,
@@ -391,7 +392,7 @@ const ConfigSourceInfoPopover: React.FC<{
             </div>
             {hasConflict && (
               <p className="mt-2.5 pt-2 border-t border-slate-800 text-[10px] text-slate-400 leading-relaxed">
-                Latest update wins conflicts between Repository Settings and .lrc/policy/tools.toml.
+                Latest update wins conflicts between Repository Settings and {configSource.lrc_policy_path || '.lrc/policy/sast.toml'}.
               </p>
             )}
           </div>,

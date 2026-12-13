@@ -112,8 +112,11 @@ func (w *ManualReviewWorker) Work(ctx context.Context, job *river.Job[ManualRevi
 		log.Warn().Err(err).Int64("review_id", args.ReviewID).Msg("[review_worker] Failed to unmarshal request_json in ManualReviewWorker")
 	} else {
 		changes, lrcBundle, postingID := w.extractChangesAndLRC(ctx, &req)
+		if ignorePatterns, _ := lrcconfig.LoadIgnorePatterns(lrcBundle); len(ignorePatterns) > 0 && len(changes) > 0 {
+			changes, _ = lrcconfig.FilterCodeDiffs(changes, ignorePatterns)
+		}
 		if len(changes) > 0 {
-			// Update req.PreloadedChanges so ProcessManualReview reuses them without refetching
+			// Update req.PreloadedChanges so ProcessManualReview reuses hunks without refetching
 			if len(req.PreloadedChanges) == 0 {
 				req.PreloadedChanges = changes
 				updatedJSON, err := json.Marshal(req)
@@ -124,43 +127,39 @@ func (w *ManualReviewWorker) Work(ctx context.Context, job *river.Job[ManualRevi
 				}
 			}
 
-			// Package changed files into memory-safe diffZipBase64
-			diffZipBase64, err := diffutil.PackageModelDiffsToZipBase64WithExtras(changes, lrcBundle.Files)
-			if err != nil {
-				log.Warn().Err(err).Int64("review_id", args.ReviewID).Msg("[review_worker] Failed to package diff zip for static analysis tools")
-			} else if diffZipBase64 != "" {
-				localDiffs := diffutil.ConvertModelDiffsToLocal(changes)
-				repoID := resolvePRRepositoryID(ctx, w.jq.db, args.OrgID, args.ReviewID, req.URL)
-				eventSink := reviewprocessor.NewDatabaseEventSink(w.jq.db)
-				startedHandle, dispatchErr := w.jq.StartToolsAsync(ctx, ToolDispatchParams{
-					OrgID:          args.OrgID,
-					RepositoryID:   repoID,
-					ReviewID:       args.ReviewID,
-					PlanCode:       args.PlanCode,
-					DiffZipBase64:  diffZipBase64,
-					LocalDiffs:     localDiffs,
-					LRCBundle:      lrcBundle,
-					EventSink:      eventSink,
-					ProviderConfig: &req.Provider,
-					PostingID:      postingID,
-				})
-				if dispatchErr != nil {
-					log.Warn().Err(dispatchErr).Int64("review_id", args.ReviewID).Msg("[review_worker] ManualReviewWorker: failed to start inline tools")
-				} else {
-					toolsHandle = startedHandle
-					toolsCfg, _ := w.jq.ensureToolsRuntime()
-					providerCfgCopy := req.Provider
-					toolsOpts = &reviewprocessor.ManualToolsOptions{
-						WaitForTools: func(waitCtx context.Context) []*models.ReviewComment {
-							return toolsHandle.Wait()
-						},
-						PostConfig: reviewprocessor.ToolPostConfig{
-							ProviderConfig: &providerCfgCopy,
-							PostingID:      postingID,
-							PacingDelay:    toolsCfg.PostPacingDelay,
-							MaxRetries:     toolsCfg.PostMaxRetries,
-						},
-					}
+			localDiffs := diffutil.ConvertModelDiffsToLocal(changes)
+			repoID := resolvePRRepositoryID(ctx, w.jq.db, args.OrgID, args.ReviewID, req.URL)
+			eventSink := reviewprocessor.NewDatabaseEventSink(w.jq.db)
+			startedHandle, dispatchErr := w.jq.StartToolsAsync(ctx, ToolDispatchParams{
+				OrgID:          args.OrgID,
+				RepositoryID:   repoID,
+				ReviewID:       args.ReviewID,
+				PlanCode:       args.PlanCode,
+				LocalDiffs:     localDiffs,
+				ChangedDiffs:   changes,
+				LRCBundle:      lrcBundle,
+				EventSink:      eventSink,
+				ProviderConfig: &req.Provider,
+				PostingID:      postingID,
+			})
+			if dispatchErr != nil {
+				log.Warn().Err(dispatchErr).Int64("review_id", args.ReviewID).Msg("[review_worker] ManualReviewWorker: failed to start inline tools")
+			} else {
+				toolsHandle = startedHandle
+				toolsCfg, _ := w.jq.ensureToolsRuntime()
+				providerCfgCopy := req.Provider
+				toolsOpts = &reviewprocessor.ManualToolsOptions{
+					WaitForTools: func(waitCtx context.Context) []*models.ReviewComment {
+						return toolsHandle.Wait()
+					},
+					PostConfig: reviewprocessor.ToolPostConfig{
+						ProviderConfig: &providerCfgCopy,
+						PostingID:      postingID,
+						ReviewURL:      req.URL,
+						ChangedDiffs:   changes,
+						PacingDelay:    toolsCfg.PostPacingDelay,
+						MaxRetries:     toolsCfg.PostMaxRetries,
+					},
 				}
 			}
 		}
@@ -280,9 +279,9 @@ func (w *ManualReviewWorker) extractChangesAndLRC(ctx context.Context, req *revi
 				policyTS = ts
 			}
 		}
-		// If the PR modifies .lrc/policy/tools.toml (or .lrc/tools.toml) directly and
+		// If the PR modifies .lrc/policy/sast.toml (or legacy tools.toml) directly and
 		// no commit timestamp was resolved, treat the in-PR edit as current.
-		if policyTS.IsZero() && (len(inPRFiles["policy/tools.toml"]) > 0 || len(inPRFiles["tools.toml"]) > 0) {
+		if policyTS.IsZero() && (len(inPRFiles["policy/sast.toml"]) > 0 || len(inPRFiles["sast.toml"]) > 0 || len(inPRFiles["policy/tools.toml"]) > 0 || len(inPRFiles["tools.toml"]) > 0) {
 			policyTS = time.Now().UTC()
 		}
 		bundle.PolicyUpdatedAt = policyTS
@@ -378,29 +377,34 @@ func resolvePostingID(req *review.ReviewRequest, mrDetails *providers.MergeReque
 	if req == nil || req.URL == "" {
 		return ""
 	}
-	switch req.Provider.Type {
-	case "github":
-		if u, err := neturl.Parse(req.URL); err == nil {
-			parts := strings.Split(u.Path, "/")
-			if len(parts) >= 5 && parts[3] == "pull" {
-				return parts[1] + "/" + parts[2] + "/" + parts[4]
+	u, err := neturl.Parse(req.URL)
+	if err != nil {
+		return ""
+	}
+	segments := strings.Split(strings.Trim(u.Path, "/"), "/")
+	switch {
+	case strings.HasPrefix(req.Provider.Type, "github"):
+		if len(segments) >= 4 && segments[2] == "pull" {
+			return segments[0] + "/" + segments[1] + "/" + segments[3]
+		}
+	case strings.HasPrefix(req.Provider.Type, "bitbucket"):
+		if len(segments) >= 4 && segments[2] == "pull-requests" {
+			return segments[0] + "/" + segments[1] + "/" + segments[3]
+		}
+	case strings.HasPrefix(req.Provider.Type, "gitlab"):
+		for i, p := range segments {
+			if p == "merge_requests" && i+1 < len(segments) {
+				return segments[i+1]
 			}
 		}
-	case "bitbucket":
-		if u, err := neturl.Parse(req.URL); err == nil {
-			parts := strings.Split(u.Path, "/")
-			if len(parts) >= 5 && parts[3] == "pull-requests" {
-				return parts[1] + "/" + parts[2] + "/" + parts[4]
-			}
+	case strings.HasPrefix(req.Provider.Type, "gitea"):
+		if len(segments) >= 4 && (segments[2] == "pulls" || segments[2] == "pull") {
+			return segments[0] + "/" + segments[1] + "/" + segments[3]
 		}
-	case "gitlab":
-		if u, err := neturl.Parse(req.URL); err == nil {
-			parts := strings.Split(u.Path, "/")
-			for i, p := range parts {
-				if p == "merge_requests" && i+1 < len(parts) {
-					return parts[i+1]
-				}
-			}
+	case strings.HasPrefix(req.Provider.Type, "azuredevops"):
+		// /{org}/{project}/_git/{repo}/pullrequest/{id}
+		if len(segments) >= 6 && segments[2] == "_git" && segments[4] == "pullrequest" {
+			return segments[0] + "/" + segments[1] + "/" + segments[3] + "/" + segments[5]
 		}
 	}
 	return ""

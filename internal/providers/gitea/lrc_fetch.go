@@ -54,12 +54,12 @@ func (p *Provider) GetRepoConfigFiles(ctx context.Context, repoFullName, ref str
 				return nil, false, err
 			}
 			files["ignore"] = data
-		case entry.Type == "file" && entry.Name == "tools.toml":
-			data, err := gtLRCFetchFile(ctx, p.httpClient, p.baseURL, owner, repo, ".lrc/tools.toml", ref, p.token)
+		case entry.Type == "file" && lrcfetch.IsToolsPolicyFileName(entry.Name):
+			data, err := gtLRCFetchFile(ctx, p.httpClient, p.baseURL, owner, repo, ".lrc/"+entry.Name, ref, p.token)
 			if err != nil {
 				return nil, false, err
 			}
-			files["tools.toml"] = data
+			files[entry.Name] = data
 		case entry.Type == "dir" && entry.Name == "policy":
 			hasPolicyDir = true
 		case entry.Type == "dir" && entry.Name == "rules":
@@ -74,14 +74,14 @@ func (p *Provider) GetRepoConfigFiles(ctx context.Context, repoFullName, ref str
 		}
 		if found {
 			for _, entry := range policyEntries {
-				if entry.Type != "file" || entry.Name != "tools.toml" {
+				if entry.Type != "file" || !lrcfetch.IsToolsPolicyFileName(entry.Name) {
 					continue
 				}
 				data, err := gtLRCFetchFile(ctx, p.httpClient, p.baseURL, owner, repo, entry.Path, ref, p.token)
 				if err != nil {
 					return nil, false, err
 				}
-				files["policy/tools.toml"] = data
+				files["policy/"+entry.Name] = data
 			}
 		}
 	}
@@ -141,7 +141,12 @@ func gtLRCListDir(ctx context.Context, client *http.Client, baseURL, owner, repo
 // gtLRCFetchFile fetches a single file. Gitea returns base64-encoded content
 // with embedded newlines — strip them before decoding.
 func gtLRCFetchFile(ctx context.Context, client *http.Client, baseURL, owner, repo, filePath, ref, token string) ([]byte, error) {
-	reqURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/contents/%s?ref=%s", baseURL, owner, repo, filePath, ref)
+	segs := strings.Split(strings.TrimPrefix(filePath, "/"), "/")
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	reqURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/contents/%s?ref=%s",
+		strings.TrimSuffix(baseURL, "/"), url.PathEscape(owner), url.PathEscape(repo), strings.Join(segs, "/"), url.QueryEscape(ref))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("gitea lrc: create file request for %s: %w", filePath, err)

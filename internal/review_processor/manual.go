@@ -96,6 +96,10 @@ func ProcessManualReviewWithTools(
 		log.Printf("[WARN] failed to persist AI selection metadata for review %d: %v", reviewID, err)
 	}
 
+	if toolsOpts != nil {
+		request.DeferCompletionEvents = true
+	}
+
 	// Call ProcessReview (runs concurrently with any inline SAST tool goroutines).
 	result := reviewService.ProcessReview(ctx, request)
 
@@ -104,35 +108,14 @@ func ProcessManualReviewWithTools(
 		logger.Log("Review processing completed")
 	}
 
-	var toolComments []*models.ReviewComment
-	if toolsOpts != nil && toolsOpts.WaitForTools != nil {
-		toolComments = toolsOpts.WaitForTools(ctx)
-	}
-
+	// Persist AI metadata + review_result immediately (same durability as master) BEFORE awaiting
+	// SAST tools or posting to the Git provider, so an interrupted worker never drops AI findings.
 	if result != nil && result.Success {
-		// Dedup against AI comments BEFORE posting so the PR never receives a tool
-		// comment on a line the AI already covered, keeping PR and UI identical.
-		toolCommentsToPost, mergedComments := DedupeToolCommentsAgainstAI(result.Comments, toolComments)
-
-		if toolsOpts != nil && len(toolCommentsToPost) > 0 {
-			postCtx, postCancel := boundedPostContext(ctx, 2*time.Second)
-			PostToolCommentsToProvider(postCtx, db, orgID, reviewID, toolCommentsToPost, toolsOpts.PostConfig, eventSink)
-			postCancel()
-		}
-
-		// Preserve DB persistence budget even if PR posting consumed the job deadline.
 		persistCtx, persistCancel := persistenceGraceContext(ctx, 10*time.Second)
-		defer persistCancel()
-
 		if err := rm.MergeReviewMetadata(reviewID, buildQueuedReviewAIMetadata(&request, result)); err != nil {
 			log.Printf("[WARN] failed to persist AI stage metadata for review %d: %v", reviewID, err)
 		}
-
-		// Same review_result shape the CLI path writes (summary + comments, no diff content) — this is what the dashboard and taxonomy reports both read.
-		// Written atomically WITH status='completed' when no tools remain so no
-		// poller ever observes status=='completed' before review_result lands.
 		if result.CommentsNotPosted != "" {
-			// The findings are stored below and shown in LiveReview; this tells the UI why nothing is on the PR.
 			if err := rm.MergeReviewMetadata(reviewID, map[string]interface{}{
 				"comments_not_posted": map[string]interface{}{
 					"reason":       result.CommentsNotPosted,
@@ -145,6 +128,43 @@ func ProcessManualReviewWithTools(
 				log.Printf("[WARN] failed to persist comments_not_posted for review %d: %v", reviewID, err)
 			}
 		}
+		if err := PersistAIReviewResultIncremental(persistCtx, db, reviewID, result.Summary, result.Comments, result.Quiz, result.DiffClassification); err != nil {
+			log.Printf("[WARN] failed to incrementally persist AI review_result for review %d: %v", reviewID, err)
+		}
+		persistCancel()
+	}
+
+	var toolComments []*models.ReviewComment
+	if toolsOpts != nil && toolsOpts.WaitForTools != nil {
+		toolComments = toolsOpts.WaitForTools(ctx)
+	}
+
+	if result != nil && result.Success {
+		// Dedup against AI comments BEFORE saving and BEFORE posting so the PR never receives
+		// a tool comment on a line AI already covered, keeping PR and UI identical.
+		toolCommentsToPost, mergedComments := DedupeToolCommentsAgainstAI(result.Comments, toolComments)
+
+		// Save combined AI + SAST review_result BEFORE posting to the Git provider so every
+		// generated finding stays visible in the UI even if posting fails or the worker restarts.
+		prePostCtx, prePostCancel := persistenceGraceContext(ctx, 10*time.Second)
+		if !persistManualReviewResultDBWithStatus(prePostCtx, db, reviewID, result.Summary, mergedComments, result.Quiz, result.DiffClassification, "", "") {
+			log.Printf("[WARN] ProcessManualReview: failed pre-post persistence of merged review_result for review %d", reviewID)
+		}
+		prePostCancel()
+
+		if toolsOpts != nil && len(toolCommentsToPost) > 0 {
+			postCfg := toolsOpts.PostConfig
+			if len(postCfg.ChangedDiffs) == 0 && len(request.PreloadedChanges) > 0 {
+				postCfg.ChangedDiffs = request.PreloadedChanges
+			}
+			postCtx, postCancel := boundedPostContext(ctx, 2*time.Second)
+			PostToolCommentsToProvider(postCtx, db, orgID, reviewID, toolCommentsToPost, postCfg, eventSink)
+			postCancel()
+		}
+
+		// Preserve DB persistence budget even if PR posting consumed the job deadline.
+		persistCtx, persistCancel := persistenceGraceContext(ctx, 10*time.Second)
+		defer persistCancel()
 
 		pendingTools := 0
 		if toolsOpts == nil {
@@ -214,7 +234,7 @@ func ProcessManualReviewWithTools(
 		}
 
 		if pendingTools == 0 {
-			if toolsOpts == nil && eventSink != nil {
+			if eventSink != nil {
 				_ = eventSink.EmitCompletionEvent(persistCtx, reviewID, orgID, result.Summary, len(mergedComments), "")
 			}
 		} else {
@@ -386,6 +406,140 @@ func persistManualReviewResultDBWithStatus(
 	}
 	rows, _ := res.RowsAffected()
 	return rows > 0
+}
+
+type reviewResultBlob struct {
+	Summary            string                     `json:"summary"`
+	Comments           []*models.ReviewComment    `json:"comments"`
+	Quiz               []models.QuizQuestion      `json:"quiz"`
+	DiffClassification *models.DiffClassification `json:"diffClassification"`
+}
+
+func splitReviewCommentsByOrigin(comments []*models.ReviewComment) (aiComments, toolComments []*models.ReviewComment) {
+	for _, c := range comments {
+		if c == nil {
+			continue
+		}
+		if c.Source == "tool" || strings.TrimSpace(c.ToolName) != "" {
+			toolComments = append(toolComments, c)
+		} else {
+			aiComments = append(aiComments, c)
+		}
+	}
+	return aiComments, toolComments
+}
+
+// PersistAIReviewResultIncremental persists the AI review summary/comments into reviews.metadata.review_result
+// inside a row-locked transaction while preserving any SAST tool comments already stored concurrently.
+func PersistAIReviewResultIncremental(
+	ctx context.Context,
+	db *sql.DB,
+	reviewID int64,
+	summary string,
+	aiComments []*models.ReviewComment,
+	quiz []models.QuizQuestion,
+	diffClassification *models.DiffClassification,
+) error {
+	return mergeReviewResultLocked(ctx, db, reviewID, true, summary, aiComments, quiz, diffClassification)
+}
+
+// MergeToolCommentsIntoReviewResult merges a finished SAST tool's comments into reviews.metadata.review_result
+// inside a row-locked transaction so findings stay visible in the UI even if later stages fail or restart.
+func MergeToolCommentsIntoReviewResult(ctx context.Context, db *sql.DB, reviewID int64, toolComments []*models.ReviewComment) error {
+	if len(toolComments) == 0 {
+		return nil
+	}
+	return mergeReviewResultLocked(ctx, db, reviewID, false, "", toolComments, nil, nil)
+}
+
+func mergeReviewResultLocked(
+	ctx context.Context,
+	db *sql.DB,
+	reviewID int64,
+	hasAI bool,
+	summary string,
+	incoming []*models.ReviewComment,
+	quiz []models.QuizQuestion,
+	diffClassification *models.DiffClassification,
+) error {
+	if db == nil || reviewID <= 0 {
+		return nil
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx for review %d incremental merge: %w", reviewID, err)
+	}
+	defer func() {
+		if rErr := tx.Rollback(); rErr != nil && rErr != sql.ErrTxDone {
+			log.Printf("[WARN] incremental review_result merge rollback for review %d: %v", reviewID, rErr)
+		}
+	}()
+
+	var rawResult []byte
+	if scanErr := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(metadata->'review_result', '{}'::jsonb)
+		FROM public.reviews
+		WHERE id = $1
+		FOR UPDATE
+	`, reviewID).Scan(&rawResult); scanErr != nil {
+		return fmt.Errorf("lock review %d for review_result merge: %w", reviewID, scanErr)
+	}
+
+	var existing reviewResultBlob
+	if len(rawResult) > 0 {
+		_ = json.Unmarshal(rawResult, &existing)
+	}
+	existingAI, existingTools := splitReviewCommentsByOrigin(existing.Comments)
+
+	var aiList, toolList []*models.ReviewComment
+	outSummary := existing.Summary
+	outQuiz := existing.Quiz
+	outClass := existing.DiffClassification
+	if hasAI {
+		aiList = incoming
+		toolList = existingTools
+		outSummary = summary
+		outQuiz = quiz
+		outClass = diffClassification
+	} else {
+		aiList = existingAI
+		toolList = MergeAndDedupeReviewComments(existingTools, incoming)
+	}
+
+	_, merged := DedupeToolCommentsAgainstAI(aiList, toolList)
+	payloadBytes, err := json.Marshal(reviewResultBlob{
+		Summary:            outSummary,
+		Comments:           merged,
+		Quiz:               outQuiz,
+		DiffClassification: outClass,
+	})
+	if err != nil {
+		return fmt.Errorf("marshal review_result for review %d: %w", reviewID, err)
+	}
+
+	if hasAI {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE public.reviews
+			SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{review_result}', $1::jsonb, true)
+			               || '{"ai_review_done":true}'::jsonb
+			WHERE id = $2
+		`, payloadBytes, reviewID); err != nil {
+			return fmt.Errorf("update AI review_result for review %d: %w", reviewID, err)
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE public.reviews
+			SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{review_result}', $1::jsonb, true)
+			WHERE id = $2
+		`, payloadBytes, reviewID); err != nil {
+			return fmt.Errorf("update tool review_result for review %d: %w", reviewID, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit review_result merge for review %d: %w", reviewID, err)
+	}
+	return nil
 }
 
 func marshalManualReviewResultMeta(

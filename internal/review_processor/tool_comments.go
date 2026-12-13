@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +25,8 @@ import (
 type ToolPostConfig struct {
 	ProviderConfig *reviewpkg.ProviderConfig
 	PostingID      string
+	ReviewURL      string
+	ChangedDiffs   []*models.CodeDiff
 	PacingDelay    time.Duration
 	MaxRetries     int
 }
@@ -208,7 +211,8 @@ func PostToolCommentsToProvider(
 	cfg ToolPostConfig,
 	eventSink logging.EventSink,
 ) {
-	if cfg.ProviderConfig == nil || cfg.ProviderConfig.Type == "" || cfg.ProviderConfig.Type == "cli" || cfg.PostingID == "" || len(comments) == 0 {
+	reviewURL := strings.TrimSpace(cfg.ReviewURL)
+	if cfg.ProviderConfig == nil || cfg.ProviderConfig.Type == "" || cfg.ProviderConfig.Type == "cli" || (cfg.PostingID == "" && reviewURL == "") || len(comments) == 0 {
 		return
 	}
 
@@ -234,7 +238,199 @@ func PostToolCommentsToProvider(
 		return
 	}
 
+	// Hydrate provider state (e.g. GitLab projectID) and canonical posting ID from the full MR/PR URL.
+	if reviewURL != "" {
+		mrDetails, mrErr := provider.GetMergeRequestDetails(ctx, reviewURL)
+		if mrErr != nil {
+			log.Printf("[WARN] PostToolCommentsToProvider: failed to load MR details for %s review %d (%s): %v",
+				providerCfg.Type, reviewID, reviewURL, mrErr)
+		} else if mrDetails != nil {
+			if resolved := providers.ResolveMRID(mrDetails); resolved != "" {
+				cfg.PostingID = resolved
+			}
+		}
+	}
+	if cfg.PostingID == "" {
+		return
+	}
+
+	if len(cfg.ChangedDiffs) > 0 {
+		comments = FilterToolCommentsToChangedDiffs(comments, cfg.ChangedDiffs)
+		if len(comments) == 0 {
+			return
+		}
+	}
+
 	postToolCommentsWithProvider(ctx, db, orgID, reviewID, comments, cfg, providerCfg.Type, provider, eventSink)
+}
+
+type diffLineRange struct {
+	start int
+	end   int
+}
+
+func normalizeDiffRelPath(p string) string {
+	clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))
+	clean = strings.TrimPrefix(clean, "./")
+	clean = strings.TrimPrefix(clean, "/")
+	if clean == "." {
+		return ""
+	}
+	return clean
+}
+
+type diffFileHunkSummary struct {
+	ranges          []diffLineRange
+	truncatedTop    bool
+}
+
+// DiffHunkIndex holds parsed changed-line hunk ranges per file for fast, race-free
+// diff-boundary and partial-hunk parser noise checks.
+type DiffHunkIndex struct {
+	byFile map[string]diffFileHunkSummary
+}
+
+// NewDiffHunkIndex indexes the changed new-file line ranges from diffs.
+func NewDiffHunkIndex(diffs []*models.CodeDiff) *DiffHunkIndex {
+	byFile := make(map[string]diffFileHunkSummary, len(diffs))
+	for _, d := range diffs {
+		if d == nil || d.IsDeleted {
+			continue
+		}
+		fp := normalizeDiffRelPath(d.FilePath)
+		if fp == "" {
+			continue
+		}
+		var ranges []diffLineRange
+		minStart := 0
+		for _, h := range d.Hunks {
+			parsedFromContent := false
+			for _, line := range strings.Split(h.Content, "\n") {
+				if !strings.HasPrefix(line, "@@") {
+					continue
+				}
+				if start, count, ok := parseUnifiedHunkNewRange(line); ok && start > 0 {
+					if count <= 0 {
+						count = 1
+					}
+					ranges = append(ranges, diffLineRange{start: start, end: start + count - 1})
+					if minStart == 0 || start < minStart {
+						minStart = start
+					}
+					parsedFromContent = true
+				}
+			}
+			if !parsedFromContent && h.NewStartLine > 0 {
+				count := h.NewLineCount
+				if count <= 0 {
+					count = 1
+				}
+				ranges = append(ranges, diffLineRange{start: h.NewStartLine, end: h.NewStartLine + count - 1})
+				if minStart == 0 || h.NewStartLine < minStart {
+					minStart = h.NewStartLine
+				}
+			}
+		}
+		truncatedTop := d.NewContent == "" && len(ranges) > 0 && minStart > 1
+		existing := byFile[fp]
+		existing.ranges = append(existing.ranges, ranges...)
+		if truncatedTop && len(existing.ranges) == len(ranges) {
+			existing.truncatedTop = true
+		} else if !truncatedTop {
+			existing.truncatedTop = false
+		}
+		byFile[fp] = existing
+	}
+	return &DiffHunkIndex{byFile: byFile}
+}
+
+func isPartialHunkParserArtifact(rule, message string) bool {
+	r := strings.ToLower(strings.TrimSpace(rule))
+	m := strings.ToLower(strings.TrimSpace(message))
+	if r == "typecheck" || strings.Contains(m, "expected 'package', found") {
+		return true
+	}
+	if strings.HasPrefix(m, "syntax error at line ") && strings.Contains(m, "was unexpected") {
+		return true
+	}
+	return false
+}
+
+// AllowsFinding reports whether a tool finding at (filePath, line) falls inside a changed
+// diff hunk and is not a partial-hunk parser/typecheck artifact caused by missing top-of-file headers.
+func (idx *DiffHunkIndex) AllowsFinding(filePath string, line int, rule, message string) bool {
+	if idx == nil || len(idx.byFile) == 0 {
+		return true
+	}
+	fp := normalizeDiffRelPath(filePath)
+	if fp == "" {
+		return !isPartialHunkParserArtifact(rule, message)
+	}
+	summary, exists := idx.byFile[fp]
+	if !exists {
+		return false
+	}
+	if summary.truncatedTop && isPartialHunkParserArtifact(rule, message) {
+		return false
+	}
+	if line <= 0 {
+		return true
+	}
+	if len(summary.ranges) == 0 {
+		return true
+	}
+	for _, r := range summary.ranges {
+		if line >= r.start && line <= r.end {
+			return true
+		}
+	}
+	return false
+}
+
+func parseUnifiedHunkNewRange(hunkHeader string) (int, int, bool) {
+	plusIdx := strings.Index(hunkHeader, "+")
+	if plusIdx == -1 {
+		return 0, 0, false
+	}
+	rest := hunkHeader[plusIdx+1:]
+	end := 0
+	for end < len(rest) && ((rest[end] >= '0' && rest[end] <= '9') || rest[end] == ',') {
+		end++
+	}
+	if end == 0 {
+		return 0, 0, false
+	}
+	token := rest[:end]
+	if comma := strings.IndexByte(token, ','); comma >= 0 {
+		start, err1 := strconv.Atoi(token[:comma])
+		count, err2 := strconv.Atoi(token[comma+1:])
+		if err1 != nil || err2 != nil {
+			return 0, 0, false
+		}
+		return start, count, true
+	}
+	start, err := strconv.Atoi(token)
+	if err != nil {
+		return 0, 0, false
+	}
+	return start, 1, true
+}
+
+// FilterToolCommentsToChangedDiffs keeps general comments and inline comments whose file and
+// line fall inside a changed diff hunk, avoiding out-of-diff findings, partial-hunk syntax noise,
+// and provider 400 fallback notes.
+func FilterToolCommentsToChangedDiffs(comments []*models.ReviewComment, diffs []*models.CodeDiff) []*models.ReviewComment {
+	idx := NewDiffHunkIndex(diffs)
+	out := make([]*models.ReviewComment, 0, len(comments))
+	for _, c := range comments {
+		if c == nil {
+			continue
+		}
+		if idx.AllowsFinding(c.FilePath, c.Line, c.Category, c.Content) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func postToolCommentsWithProvider(

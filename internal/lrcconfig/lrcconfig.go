@@ -35,6 +35,8 @@ const rulesPrefix = "rules/"
 const rulesReadmePath = rulesPrefix + "README.md"
 const rulesInstructionsPath = rulesPrefix + "INSTRUCTIONS.md"
 const ignorePath = "ignore"
+const policySastTomlPath = "policy/sast.toml"
+const sastTomlPath = "sast.toml"
 const policyToolsTomlPath = "policy/tools.toml"
 const toolsTomlPath = "tools.toml"
 
@@ -47,24 +49,23 @@ type Issue struct {
 
 // Bundle holds the raw contents of a repository's .lrc/ directory, keyed by
 // path relative to .lrc/ (e.g. "rules/design.md", "ignore").
-// PolicyUpdatedAt carries the last-modified UTC timestamp of policy/tools.toml
-// (or tools.toml) when known, used to resolve conflicts with Repo UI settings.
+// PolicyUpdatedAt carries the last-modified UTC timestamp of policy/sast.toml
+// (or sast.toml / legacy tools.toml) when known, used to resolve conflicts with Repo UI settings.
 type Bundle struct {
 	Files           map[string][]byte
 	PolicyUpdatedAt time.Time
 }
 
 // ResolveToolsPolicyPath returns the relative path within .lrc/ for the active
-// tools policy file ("policy/tools.toml" preferred over "tools.toml").
+// SAST policy file ("policy/sast.toml" -> "sast.toml" -> "policy/tools.toml" -> "tools.toml").
 func ResolveToolsPolicyPath(b Bundle) (string, bool) {
 	if b.Files == nil {
 		return "", false
 	}
-	if _, ok := b.Files[policyToolsTomlPath]; ok {
-		return policyToolsTomlPath, true
-	}
-	if _, ok := b.Files[toolsTomlPath]; ok {
-		return toolsTomlPath, true
+	for _, candidate := range []string{policySastTomlPath, sastTomlPath, policyToolsTomlPath, toolsTomlPath} {
+		if _, ok := b.Files[candidate]; ok {
+			return candidate, true
+		}
 	}
 	return "", false
 }
@@ -415,20 +416,22 @@ func ValidateToolsToml(tomlText string) ToolsTomlValidationResult {
 	}
 }
 
-// ParseToolRuleConfigs reads .lrc/policy/tools.toml or .lrc/tools.toml from a Bundle.
+// ParseToolRuleConfigs reads .lrc/policy/sast.toml (falling back to .lrc/sast.toml,
+// .lrc/policy/tools.toml, or .lrc/tools.toml) from a Bundle.
 // Returns a map of tool_name -> *ToolRuleConfig.
 func ParseToolRuleConfigs(b Bundle) (map[string]*ToolRuleConfig, error) {
-	data, ok := b.Files[policyToolsTomlPath]
-	if !ok || len(data) == 0 {
-		data, ok = b.Files[toolsTomlPath]
+	policyPath, ok := ResolveToolsPolicyPath(b)
+	if !ok {
+		return nil, nil
 	}
-	if !ok || len(data) == 0 {
+	data := b.Files[policyPath]
+	if len(data) == 0 {
 		return nil, nil
 	}
 
 	var raw map[string]interface{}
 	if err := toml.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("failed to parse tools.toml: %w", err)
+		return nil, fmt.Errorf("failed to parse %s: %w", policyPath, err)
 	}
 
 	results := make(map[string]*ToolRuleConfig)
@@ -490,58 +493,68 @@ func ParseToolRuleConfigs(b Bundle) (map[string]*ToolRuleConfig, error) {
 	return results, nil
 }
 
+type toolRulePathMatcher struct {
+	include *gitignore.GitIgnore
+	exclude *gitignore.GitIgnore
+}
+
+func newToolRulePathMatcher(cfg *ToolRuleConfig) toolRulePathMatcher {
+	var m toolRulePathMatcher
+	if cfg == nil {
+		return m
+	}
+	if len(cfg.Include) > 0 {
+		m.include = gitignore.CompileIgnoreLines(cfg.Include...)
+	}
+	if len(cfg.Exclude) > 0 {
+		m.exclude = gitignore.CompileIgnoreLines(cfg.Exclude...)
+	}
+	return m
+}
+
+func (m toolRulePathMatcher) hasFilters() bool {
+	return m.include != nil || m.exclude != nil
+}
+
+func (m toolRulePathMatcher) matches(path string) bool {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return false
+	}
+	if m.exclude != nil && m.exclude.MatchesPath(path) {
+		return false
+	}
+	if m.include != nil {
+		return m.include.MatchesPath(path)
+	}
+	return true
+}
+
 // ShouldRunToolRuleForDiff determines whether a tool should run against the given local diffs based on ToolRuleConfig.
 func ShouldRunToolRuleForDiff(cfg *ToolRuleConfig, diffs []lib.LocalCodeDiff) bool {
 	if cfg == nil {
 		return true
 	}
-
 	if cfg.Enabled != nil && !*cfg.Enabled {
 		return false
 	}
-
 	if len(diffs) == 0 {
 		return true
 	}
-
-	var includeMatcher *gitignore.GitIgnore
-	if len(cfg.Include) > 0 {
-		includeMatcher = gitignore.CompileIgnoreLines(cfg.Include...)
-	}
-
-	var excludeMatcher *gitignore.GitIgnore
-	if len(cfg.Exclude) > 0 {
-		excludeMatcher = gitignore.CompileIgnoreLines(cfg.Exclude...)
-	}
-
-	if includeMatcher == nil && excludeMatcher == nil {
+	matcher := newToolRulePathMatcher(cfg)
+	if !matcher.hasFilters() {
 		return true
 	}
-
-	matchingFilesCount := 0
 	for _, d := range diffs {
 		path := d.NewPath
 		if path == "" {
 			path = d.OldPath
 		}
-		if path == "" {
-			continue
-		}
-
-		if excludeMatcher != nil && excludeMatcher.MatchesPath(path) {
-			continue
-		}
-
-		if includeMatcher != nil {
-			if includeMatcher.MatchesPath(path) {
-				matchingFilesCount++
-			}
-		} else {
-			matchingFilesCount++
+		if matcher.matches(path) {
+			return true
 		}
 	}
-
-	return matchingFilesCount > 0
+	return false
 }
 
 // FilterLocalCodeDiffsForTool filters local code diffs according to a tool's ToolRuleConfig.
@@ -550,44 +563,62 @@ func FilterLocalCodeDiffsForTool(cfg *ToolRuleConfig, diffs []lib.LocalCodeDiff)
 	if cfg == nil || len(diffs) == 0 {
 		return diffs
 	}
-
-	var includeMatcher *gitignore.GitIgnore
-	if len(cfg.Include) > 0 {
-		includeMatcher = gitignore.CompileIgnoreLines(cfg.Include...)
+	if cfg.Enabled != nil && !*cfg.Enabled {
+		return nil
+	}
+	matcher := newToolRulePathMatcher(cfg)
+	if !matcher.hasFilters() {
+		out := make([]lib.LocalCodeDiff, len(diffs))
+		copy(out, diffs)
+		return out
 	}
 
-	var excludeMatcher *gitignore.GitIgnore
-	if len(cfg.Exclude) > 0 {
-		excludeMatcher = gitignore.CompileIgnoreLines(cfg.Exclude...)
-	}
-
-	if includeMatcher == nil && excludeMatcher == nil {
-		return diffs
-	}
-
-	var filtered []lib.LocalCodeDiff
+	filtered := make([]lib.LocalCodeDiff, 0, len(diffs))
 	for _, d := range diffs {
 		path := d.NewPath
 		if path == "" {
 			path = d.OldPath
 		}
-		if path == "" {
-			continue
-		}
-
-		if excludeMatcher != nil && excludeMatcher.MatchesPath(path) {
-			continue
-		}
-
-		if includeMatcher != nil {
-			if includeMatcher.MatchesPath(path) {
-				filtered = append(filtered, d)
-			}
-		} else {
+		if matcher.matches(path) {
 			filtered = append(filtered, d)
 		}
 	}
+	return filtered
+}
 
+// FilterCodeDiffsForToolRule returns a new slice containing only the changed diffs matching
+// a tool's enabled flag and include/exclude globs without mutating the input slice.
+func FilterCodeDiffsForToolRule(cfg *ToolRuleConfig, diffs []*models.CodeDiff) []*models.CodeDiff {
+	if len(diffs) == 0 {
+		return nil
+	}
+	if cfg != nil && cfg.Enabled != nil && !*cfg.Enabled {
+		return nil
+	}
+	matcher := newToolRulePathMatcher(cfg)
+	if !matcher.hasFilters() {
+		out := make([]*models.CodeDiff, 0, len(diffs))
+		for _, d := range diffs {
+			if d != nil {
+				out = append(out, d)
+			}
+		}
+		return out
+	}
+
+	filtered := make([]*models.CodeDiff, 0, len(diffs))
+	for _, d := range diffs {
+		if d == nil {
+			continue
+		}
+		path := strings.TrimSpace(d.FilePath)
+		if path == "" {
+			path = strings.TrimSpace(d.OldFilePath)
+		}
+		if matcher.matches(path) {
+			filtered = append(filtered, d)
+		}
+	}
 	return filtered
 }
 

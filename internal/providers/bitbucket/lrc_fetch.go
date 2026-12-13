@@ -58,12 +58,12 @@ func (p *BitbucketProvider) GetRepoConfigFiles(ctx context.Context, repoFullName
 				return nil, false, err
 			}
 			files["ignore"] = data
-		case entry.Type == "commit_file" && name == "tools.toml":
-			data, err := bbLRCFetchRaw(ctx, p.httpClient, workspace, repoSlug, resolvedRef, ".lrc/tools.toml", p.token, p.email)
+		case entry.Type == "commit_file" && lrcfetch.IsToolsPolicyFileName(name):
+			data, err := bbLRCFetchRaw(ctx, p.httpClient, workspace, repoSlug, resolvedRef, ".lrc/"+name, p.token, p.email)
 			if err != nil {
 				return nil, false, err
 			}
-			files["tools.toml"] = data
+			files[name] = data
 		case entry.Type == "commit_directory" && name == "policy":
 			hasPolicyDir = true
 		case entry.Type == "commit_directory" && name == "rules":
@@ -82,12 +82,12 @@ func (p *BitbucketProvider) GetRepoConfigFiles(ctx context.Context, repoFullName
 					continue
 				}
 				name := entry.Path[strings.LastIndex(entry.Path, "/")+1:]
-				if name == "tools.toml" {
+				if lrcfetch.IsToolsPolicyFileName(name) {
 					data, err := bbLRCFetchRaw(ctx, p.httpClient, workspace, repoSlug, resolvedRef, entry.Path, p.token, p.email)
 					if err != nil {
 						return nil, false, err
 					}
-					files["policy/tools.toml"] = data
+					files["policy/"+name] = data
 				}
 			}
 		}
@@ -155,8 +155,12 @@ func bbLRCListDir(ctx context.Context, client *http.Client, workspace, repo, ref
 }
 
 func bbLRCFetchRaw(ctx context.Context, client *http.Client, workspace, repo, ref, filePath, token, email string) ([]byte, error) {
+	segs := strings.Split(strings.TrimPrefix(filePath, "/"), "/")
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
 	reqURL := fmt.Sprintf("https://api.bitbucket.org/2.0/repositories/%s/%s/src/%s/%s",
-		workspace, repo, ref, filePath)
+		workspace, repo, url.PathEscape(ref), strings.Join(segs, "/"))
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {

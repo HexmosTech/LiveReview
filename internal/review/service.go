@@ -71,11 +71,14 @@ type ReviewRequest struct {
 	// Callers don't need to pre-trim this: prompts.BuildRepoRulesSection
 	// trims it (and omits the section entirely if it's blank).
 	RepoRules string
-
 	// Security carries the security standards enabled for this review's
 	// org/repo and a CWE->controls resolver (see internal/securitystandards).
 	// Nil means no standards checks.
 	Security *models.SecurityContext `json:"-"`
+
+	// DeferCompletionEvents skips emitting terminal completion events from ProcessReview when
+	// an outer orchestrator (ProcessManualReviewWithTools) awaits inline SAST tools first.
+	DeferCompletionEvents bool `json:"-"`
 }
 
 type AIStageUsage struct {
@@ -218,7 +221,9 @@ func (s *Service) ProcessReview(ctx context.Context, request ReviewRequest) *Rev
 			if s.logger != nil {
 				s.logger.LogError("Provider creation failed", err)
 				s.logger.EmitStageError("Preparation", err)
-				s.logger.EmitReviewFailure(err)
+				if !request.DeferCompletionEvents {
+					s.logger.EmitReviewFailure(err)
+				}
 			}
 			result.Error = fmt.Errorf("failed to create provider: %w", err)
 			result.Duration = time.Since(start)
@@ -242,7 +247,9 @@ func (s *Service) ProcessReview(ctx context.Context, request ReviewRequest) *Rev
 		if s.logger != nil {
 			s.logger.LogError("AI provider creation failed", err)
 			s.logger.EmitStageError("Preparation", err)
-			s.logger.EmitReviewFailure(err)
+			if !request.DeferCompletionEvents {
+				s.logger.EmitReviewFailure(err)
+			}
 		}
 		result.Error = fmt.Errorf("failed to create AI provider: %w", err)
 		result.Duration = time.Since(start)
@@ -264,7 +271,9 @@ func (s *Service) ProcessReview(ctx context.Context, request ReviewRequest) *Rev
 		if s.logger != nil {
 			s.logger.LogError("Review workflow execution failed", err)
 			s.logger.EmitStageError("Analysis", err)
-			s.logger.EmitReviewFailure(err)
+			if !request.DeferCompletionEvents {
+				s.logger.EmitReviewFailure(err)
+			}
 		}
 		result.Error = err
 		result.Duration = time.Since(start)
@@ -335,7 +344,7 @@ func (s *Service) ProcessReview(ctx context.Context, request ReviewRequest) *Rev
 		}
 		if provider == nil {
 			err := fmt.Errorf("provider is nil; cannot post results")
-			if s.logger != nil {
+			if s.logger != nil && !request.DeferCompletionEvents {
 				s.logger.EmitReviewFailure(err)
 			}
 			result.Error = err
@@ -399,7 +408,9 @@ func (s *Service) ProcessReview(ctx context.Context, request ReviewRequest) *Rev
 		s.logger.Log("  Comments posted: %d", result.CommentsCount)
 		s.logger.Log("  Summary: %s", result.Summary[:minInt(100, len(result.Summary))]+"...")
 		s.logger.EmitStageCompleted("Finalization", "Review process completed successfully")
-		s.logger.EmitReviewCompletion(result.CommentsCount, fmt.Sprintf("Review finalized successfully • Posted %d comments", result.CommentsCount))
+		if !request.DeferCompletionEvents {
+			s.logger.EmitReviewCompletion(result.CommentsCount, fmt.Sprintf("Review finalized successfully • Posted %d comments", result.CommentsCount))
+		}
 	}
 
 	log.Printf("[INFO] Review completed successfully for %s (ReviewID: %s) in %v",
@@ -433,8 +444,9 @@ func (s *Service) executeReviewWorkflow(
 	var mrDetails *providers.MergeRequestDetails
 	var changes []*models.CodeDiff
 
-	if request.PreloadedChanges != nil {
-		// CLI review path - use preloaded changes
+	isCLIReview := request.Provider.Type == "" || request.Provider.Type == "cli"
+	if request.PreloadedChanges != nil && isCLIReview {
+		// CLI / scheduled diff review path - no external PR/MR exists
 		if s.logger != nil {
 			s.logger.LogSection("MERGE REQUEST DETAILS")
 			s.logger.Log("Using preloaded CLI diff - skipping external MR fetch")
@@ -458,7 +470,8 @@ func (s *Service) executeReviewWorkflow(
 		if provider == nil {
 			return nil, fmt.Errorf("provider is required when preloaded changes are not supplied")
 		}
-		// Get MR details
+		// Always load MR/PR details (including when PreloadedChanges were prefetched for parallel SAST tools)
+		// so provider state (e.g. GitLab projectID) and canonical PR/MR IDs remain intact for Step 5 posting.
 		if s.logger != nil {
 			s.logger.LogSection("MERGE REQUEST DETAILS")
 			s.logger.Log("Fetching merge request details for URL: %s", request.URL)
@@ -481,64 +494,75 @@ func (s *Service) executeReviewWorkflow(
 		}
 		log.Printf("[DEBUG] Retrieved MR details successfully. ID: %s, Title: %s", mrDetails.ID, mrDetails.Title)
 
-		// Get MR changes
-		if s.logger != nil {
-			s.logger.LogSection("CODE CHANGES RETRIEVAL")
-			s.logger.Log("Fetching merge request changes for MR ID: %s", mrDetails.ID)
-		}
-		log.Printf("[DEBUG] Fetching merge request changes for MR ID: %s", mrDetails.ID)
-		prID := providers.ResolveMRID(mrDetails)
-		if s.logger != nil {
-			s.logger.Log("Using PR ID for changes API: %s", prID)
-		}
-		log.Printf("[DEBUG] Using PR ID for GetMergeRequestChanges: %s", prID)
-		changes, err = provider.GetMergeRequestChanges(ctx, prID)
-		if err != nil {
+		if request.PreloadedChanges != nil {
 			if s.logger != nil {
-				s.logger.LogError("Failed to get code changes", err)
-				s.logger.EmitStageError("Analysis", err)
+				s.logger.LogSection("CODE CHANGES RETRIEVAL")
+				s.logger.Log("Reusing %d preloaded code diffs from PR/MR prefetch", len(request.PreloadedChanges))
+				s.logger.Log("✓ Code changes ready")
 			}
-			return nil, fmt.Errorf("failed to get code changes: %w", err)
-		}
-		if s.logger != nil {
-			s.logger.Log("✓ Retrieved %d changed files", len(changes))
-			for i, change := range changes {
-				hunkCount := len(change.Hunks)
-				totalLines := 0
-				for _, hunk := range change.Hunks {
-					totalLines += len(strings.Split(hunk.Content, "\n"))
+			changes = request.PreloadedChanges
+		} else {
+			// Get MR changes
+			if s.logger != nil {
+				s.logger.LogSection("CODE CHANGES RETRIEVAL")
+				s.logger.Log("Fetching merge request changes for MR ID: %s", mrDetails.ID)
+			}
+			log.Printf("[DEBUG] Fetching merge request changes for MR ID: %s", mrDetails.ID)
+			prID := providers.ResolveMRID(mrDetails)
+			if s.logger != nil {
+				s.logger.Log("Using PR ID for changes API: %s", prID)
+			}
+			log.Printf("[DEBUG] Using PR ID for GetMergeRequestChanges: %s", prID)
+			changes, err = provider.GetMergeRequestChanges(ctx, prID)
+			if err != nil {
+				if s.logger != nil {
+					s.logger.LogError("Failed to get code changes", err)
+					s.logger.EmitStageError("Analysis", err)
 				}
-				s.logger.Log("  File %d: %s (%d hunks, ~%d lines)", i+1, change.FilePath, hunkCount, totalLines)
+				return nil, fmt.Errorf("failed to get code changes: %w", err)
 			}
-		}
-		log.Printf("[DEBUG] Retrieved %d changed files", len(changes))
-		if s.logger != nil {
-			s.logger.EmitStageCompleted("Analysis", fmt.Sprintf("Retrieved %d changed files from merge request", len(changes)))
+			if s.logger != nil {
+				s.logger.Log("✓ Retrieved %d changed files", len(changes))
+				for i, change := range changes {
+					hunkCount := len(change.Hunks)
+					totalLines := 0
+					for _, hunk := range change.Hunks {
+						totalLines += len(strings.Split(hunk.Content, "\n"))
+					}
+					s.logger.Log("  File %d: %s (%d hunks, ~%d lines)", i+1, change.FilePath, hunkCount, totalLines)
+				}
+			}
+			log.Printf("[DEBUG] Retrieved %d changed files", len(changes))
+			if s.logger != nil {
+				s.logger.EmitStageCompleted("Analysis", fmt.Sprintf("Retrieved %d changed files from merge request", len(changes)))
+			}
 		}
 
 		// Fetch .lrc/ rules from the target branch and inject into the AI prompt.
 		// Uses target branch (not source) so PR authors cannot inject arbitrary
 		// instructions via their feature branch.
-		if rcp, ok := provider.(lrcfetch.Provider); ok {
-			ref := mrDetails.TargetBranch
-			if ref == "" {
-				ref = mrDetails.SourceBranch
-			}
-			repoFullName := extractRepoFullName(mrDetails.RepositoryURL)
-			if repoFullName != "" && ref != "" {
-				lrcFiles, found, lrcErr := rcp.GetRepoConfigFiles(ctx, repoFullName, ref)
-				if lrcErr != nil {
-					log.Printf("[WARN] .lrc fetch failed for %s@%s: %v", mrDetails.RepositoryURL, ref, lrcErr)
-				} else if found {
-					bundle := lrcconfig.BundleFromFiles(lrcFiles)
-					patterns, _ := lrcconfig.LoadIgnorePatterns(bundle)
-					if len(patterns) > 0 {
-						changes, _ = lrcconfig.FilterCodeDiffs(changes, patterns)
-					}
-					rulesText, _, _ := lrcconfig.BuildRulesBundle(bundle)
-					ctx = prompts.WithRepoRules(ctx, rulesText)
-					if s.logger != nil {
-						s.logger.Log("✓ Loaded .lrc rules from %s@%s", repoFullName, ref)
+		if strings.TrimSpace(request.RepoRules) == "" {
+			if rcp, ok := provider.(lrcfetch.Provider); ok {
+				ref := mrDetails.TargetBranch
+				if ref == "" {
+					ref = mrDetails.SourceBranch
+				}
+				repoFullName := extractRepoFullName(mrDetails.RepositoryURL)
+				if repoFullName != "" && ref != "" {
+					lrcFiles, found, lrcErr := rcp.GetRepoConfigFiles(ctx, repoFullName, ref)
+					if lrcErr != nil {
+						log.Printf("[WARN] .lrc fetch failed for %s@%s: %v", mrDetails.RepositoryURL, ref, lrcErr)
+					} else if found {
+						bundle := lrcconfig.BundleFromFiles(lrcFiles)
+						patterns, _ := lrcconfig.LoadIgnorePatterns(bundle)
+						if len(patterns) > 0 {
+							changes, _ = lrcconfig.FilterCodeDiffs(changes, patterns)
+						}
+						rulesText, _, _ := lrcconfig.BuildRulesBundle(bundle)
+						ctx = prompts.WithRepoRules(ctx, rulesText)
+						if s.logger != nil {
+							s.logger.Log("✓ Loaded .lrc rules from %s@%s", repoFullName, ref)
+						}
 					}
 				}
 			}

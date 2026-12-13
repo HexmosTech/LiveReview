@@ -8,6 +8,8 @@ import (
 	"net/http"
 	neturl "net/url"
 	"strings"
+
+	"github.com/livereview/internal/lrcfetch"
 )
 
 // azureItem is a single entry from the Git Items API listing.
@@ -87,7 +89,7 @@ func (p *Provider) GetRepoConfigFiles(ctx context.Context, repoFullName, ref str
 				return nil, false, fmt.Errorf("azure devops lrc: fetch ignore: %w", err)
 			}
 			files["ignore"] = []byte(content)
-		case relPath == "policy/tools.toml" || relPath == "tools.toml":
+		case lrcfetch.IsToolsPolicyRelPath(relPath):
 			content, err := p.fetchBlob(ctx, p.baseURL, project, repo, item.ObjectID)
 			if err != nil {
 				return nil, false, fmt.Errorf("azure devops lrc: fetch %s: %w", relPath, err)
@@ -132,4 +134,16 @@ func parseRepoFullName(repoFullName string) (project, repo string, err error) {
 		return "", "", fmt.Errorf("azure devops lrc: invalid repoFullName %q", repoFullName)
 	}
 	return parts[0], parts[1], nil
+}
+
+func isAzHexSHA(s string) bool {
+	if len(s) != 40 {
+		return false
+	}
+	for _, c := range s {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }

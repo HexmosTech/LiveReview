@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/livereview/internal/lrcfetch"
 	networkgitea "github.com/livereview/network/providers/gitea"
 )
 
@@ -59,12 +60,12 @@ func (p *GiteaV2Provider) GetRepoConfigFiles(ctx context.Context, repoFullName, 
 				return nil, false, err
 			}
 			files["ignore"] = content
-		case entry.Type == "file" && entry.Name == "tools.toml":
+		case entry.Type == "file" && lrcfetch.IsToolsPolicyFileName(entry.Name):
 			content, err := giteaFetchFileContent(ctx, client, baseURL, repoFullName, entry.Path, ref, pat)
 			if err != nil {
 				return nil, false, err
 			}
-			files["tools.toml"] = content
+			files[entry.Name] = content
 		case entry.Type == "dir" && entry.Name == "policy":
 			hasPolicyDir = true
 		case entry.Type == "dir" && entry.Name == "rules":
@@ -79,14 +80,14 @@ func (p *GiteaV2Provider) GetRepoConfigFiles(ctx context.Context, repoFullName, 
 		}
 		if found {
 			for _, entry := range policyEntries {
-				if entry.Type != "file" || entry.Name != "tools.toml" {
+				if entry.Type != "file" || !lrcfetch.IsToolsPolicyFileName(entry.Name) {
 					continue
 				}
 				content, err := giteaFetchFileContent(ctx, client, baseURL, repoFullName, entry.Path, ref, pat)
 				if err != nil {
 					return nil, false, err
 				}
-				files["policy/tools.toml"] = content
+				files["policy/"+entry.Name] = content
 			}
 		}
 	}

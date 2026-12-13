@@ -59,7 +59,7 @@ func (p *GitLabProvider) GetRepoConfigFiles(ctx context.Context, repoFullName, r
 		switch {
 		case relPath == "ignore":
 			// ok
-		case relPath == "policy/tools.toml" || relPath == "tools.toml":
+		case lrcfetch.IsToolsPolicyRelPath(relPath):
 			// ok
 		case strings.HasPrefix(relPath, "rules/") && strings.HasSuffix(entry.Name, ".md"):
 			if strings.Contains(strings.TrimPrefix(relPath, "rules/"), "/") {
@@ -84,7 +84,7 @@ func glLRCFetchTree(ctx context.Context, client *http.Client, treeURL, token str
 	if err != nil {
 		return nil, false, fmt.Errorf("gitlab lrc: create tree request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	setGitLabLRCAuthHeader(req, token)
 	req.Header.Set("User-Agent", "LiveReview-Bot")
 
 	resp, err := client.Do(req)
@@ -119,7 +119,7 @@ func glLRCFetchFileRaw(ctx context.Context, client *http.Client, baseURL, encode
 	if err != nil {
 		return nil, fmt.Errorf("gitlab lrc: create file request for %s: %w", filePath, err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	setGitLabLRCAuthHeader(req, token)
 	req.Header.Set("User-Agent", "LiveReview-Bot")
 
 	resp, err := client.Do(req)
@@ -133,6 +133,14 @@ func glLRCFetchFileRaw(ctx context.Context, client *http.Client, baseURL, encode
 		return nil, fmt.Errorf("gitlab lrc: fetch %s status %d: %s", filePath, resp.StatusCode, string(body))
 	}
 	return io.ReadAll(resp.Body)
+}
+
+func setGitLabLRCAuthHeader(req *http.Request, token string) {
+	if strings.HasPrefix(token, "glpat-") {
+		req.Header.Set("PRIVATE-TOKEN", token)
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
 }
 
 // GetRepoFileLastModified fetches the latest commit timestamp for filePath at ref.
@@ -159,7 +167,7 @@ func (p *GitLabProvider) GetRepoFileLastModified(ctx context.Context, repoFullNa
 	if err != nil {
 		return time.Time{}, false, fmt.Errorf("gitlab lrc: create commits request for %s: %w", filePath, err)
 	}
-	req.Header.Set("Authorization", "Bearer "+p.config.Token)
+	setGitLabLRCAuthHeader(req, p.config.Token)
 	req.Header.Set("User-Agent", "LiveReview-Bot")
 
 	resp, err := client.Do(req)

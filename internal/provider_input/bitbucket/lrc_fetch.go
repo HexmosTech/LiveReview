@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/livereview/internal/lrcfetch"
 	networkbitbucket "github.com/livereview/network/providers/bitbucket"
 )
 
@@ -76,12 +77,13 @@ func (p *BitbucketV2Provider) GetRepoConfigFiles(ctx context.Context, repoFullNa
 				return nil, false, err
 			}
 			files["ignore"] = content
-		case entry.Type == "commit_file" && entry.Path == ".lrc/tools.toml":
-			content, err := bitbucketFetchFile(ctx, client, "https://api.bitbucket.org/2.0/repositories/"+repoFullName+"/src/"+resolvedRef+"/.lrc/tools.toml", email, token.PatToken)
+		case entry.Type == "commit_file" && lrcfetch.IsToolsPolicyRelPath(strings.TrimPrefix(entry.Path, ".lrc/")):
+			relPath := strings.TrimPrefix(entry.Path, ".lrc/")
+			content, err := bitbucketFetchFile(ctx, client, "https://api.bitbucket.org/2.0/repositories/"+repoFullName+"/src/"+resolvedRef+"/"+entry.Path, email, token.PatToken)
 			if err != nil {
 				return nil, false, err
 			}
-			files["tools.toml"] = content
+			files[relPath] = content
 		case entry.Type == "commit_directory" && entry.Path == ".lrc/policy":
 			hasPolicyDir = true
 		case entry.Type == "commit_directory" && entry.Path == ".lrc/rules":
@@ -102,12 +104,12 @@ func (p *BitbucketV2Provider) GetRepoConfigFiles(ctx context.Context, repoFullNa
 					continue
 				}
 				name := entry.Path[strings.LastIndex(entry.Path, "/")+1:]
-				if name == "tools.toml" {
+				if lrcfetch.IsToolsPolicyFileName(name) {
 					content, err := bitbucketFetchFile(ctx, client, "https://api.bitbucket.org/2.0/repositories/"+repoFullName+"/src/"+resolvedRef+"/"+entry.Path, email, token.PatToken)
 					if err != nil {
 						return nil, false, err
 					}
-					files["policy/tools.toml"] = content
+					files["policy/"+name] = content
 				}
 			}
 		}

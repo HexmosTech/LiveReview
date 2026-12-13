@@ -13,6 +13,7 @@ import (
 
 	"github.com/livereview/cmd/mrmodel/lib"
 	apimiddleware "github.com/livereview/internal/api/middleware"
+	"github.com/livereview/internal/diffutil"
 	"github.com/livereview/internal/license"
 	"github.com/livereview/internal/logging"
 	"github.com/livereview/internal/lrcconfig"
@@ -34,6 +35,7 @@ type ToolDispatchParams struct {
 	DiffZipBase64  string
 	Truncated      bool
 	LocalDiffs     []lib.LocalCodeDiff
+	ChangedDiffs   []*models.CodeDiff
 	LRCBundle      lrcconfig.Bundle
 	Logger         *logging.ReviewLogger
 	EventSink      logging.EventSink
@@ -238,16 +240,14 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 	toolsStore := storagetools.NewToolsStore(jq.db)
 
 	var toolRuleConfigs map[string]*lrcconfig.ToolRuleConfig
-	_, hasPolicyFile := lrcconfig.ResolveToolsPolicyPath(p.LRCBundle)
+	policyRelPath, hasPolicyFile := lrcconfig.ResolveToolsPolicyPath(p.LRCBundle)
 	var parseErr error
 	if hasPolicyFile {
 		toolRuleConfigs, parseErr = lrcconfig.ParseToolRuleConfigs(p.LRCBundle)
 		if parseErr != nil {
-			logMsg("[WARN] Failed to parse tool rule configs from .lrc bundle: %v", parseErr)
+			logMsg("[WARN] Failed to parse tool rule configs from .lrc bundle (%s): %v", policyRelPath, parseErr)
 		}
 	}
-
-	var enabledTools []storagetools.AvailableTool
 
 	// 1. Keep org enabled list intact as base, and load optional custom Repo UI overrides.
 	usingRepoCustom := false
@@ -283,8 +283,12 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 	var lrcUpdatedAt time.Time
 	var repoWinsConflicts bool
 
+	var candidateTools []plannedToolCandidate
 	if !hasPolicyFile && !usingRepoCustom {
-		enabledTools = orgTools
+		candidateTools = make([]plannedToolCandidate, 0, len(orgTools))
+		for _, t := range orgTools {
+			candidateTools = append(candidateTools, plannedToolCandidate{tool: t})
+		}
 	} else {
 		// 2. Load the full tools catalog so Org base + Repo UI + .lrc policy can merge cleanly.
 		catalog, catErr := toolsStore.LoadCatalog(ctx)
@@ -296,7 +300,7 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 		lrcUpdatedAt = p.LRCBundle.PolicyUpdatedAt.UTC()
 		repoWinsConflicts = repoSettingsNewerThanLRC(repoUpdatedAt, lrcUpdatedAt)
 		if usingRepoCustom && hasValidPolicy {
-			winner := ".lrc/policy/tools.toml"
+			winner := ".lrc/" + policyRelPath
 			if repoWinsConflicts {
 				winner = "repository UI settings"
 			}
@@ -304,7 +308,7 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 				formatOptionalTime(repoUpdatedAt), formatOptionalTime(lrcUpdatedAt), winner)
 		}
 
-		// 3. Keep Org enabled list as base; merge Repo UI (custom) and .lrc/policy/tools.toml
+		// 3. Keep Org enabled list as base; merge Repo UI (custom) and .lrc/policy/sast.toml
 		// on top, resolving conflicts in favor of whichever configuration changed most recently.
 		for _, t := range catalog {
 			shouldRun, cfg := resolveToolRuleForCatalogItem(
@@ -320,26 +324,29 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 			if !shouldRun {
 				continue
 			}
-			if lrcconfig.ShouldRunToolRuleForDiff(cfg, p.LocalDiffs) {
-				enabledTools = append(enabledTools, t)
-			} else {
-				logMsg("Tool %q skipped: no diff files matched trigger rules", t.Name)
-			}
+			candidateTools = append(candidateTools, plannedToolCandidate{tool: t, ruleCfg: cfg})
 		}
 	}
 
-	configSource := buildToolsConfigSourceMetadata(p.RepositoryID, usingRepoCustom, repoUpdatedAt, hasValidPolicy, lrcUpdatedAt, repoWinsConflicts)
+	// Filter diffs per tool and materialize each tool's immutable diff-only zip payload
+	// synchronously before any goroutine starts so concurrent tool runs share zero mutable state.
+	plannedTools, planErr := buildPlannedToolDispatches(candidateTools, p.ChangedDiffs, p.LocalDiffs, p.DiffZipBase64, logMsg)
+	if planErr != nil {
+		return nil, planErr
+	}
 
-	if len(enabledTools) == 0 {
+	configSource := buildToolsConfigSourceMetadata(p.RepositoryID, usingRepoCustom, repoUpdatedAt, hasValidPolicy, policyRelPath, lrcUpdatedAt, repoWinsConflicts)
+
+	if len(plannedTools) == 0 {
 		persistToolsDispatchMetadata(ctx, jq.db, p.ReviewID, 0, configSource, logMsg)
 		return closedToolsRunHandle(0), nil
 	}
 
-	breakdown := make([]storagetools.ToolCharge, 0, len(enabledTools))
-	for _, t := range enabledTools {
+	breakdown := make([]storagetools.ToolCharge, 0, len(plannedTools))
+	for _, pt := range plannedTools {
 		breakdown = append(breakdown, storagetools.ToolCharge{
-			ToolName:   t.Name,
-			Multiplier: t.Multiplier,
+			ToolName:   pt.tool.Name,
+			Multiplier: pt.tool.Multiplier,
 		})
 	}
 
@@ -357,7 +364,8 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 	prevState := loadPreviousToolRunState(ctx, jq.db, p.ReviewID, p.OrgID)
 
 	toolsDispatched := 0
-	for _, tool := range enabledTools {
+	for _, pt := range plannedTools {
+		tool := pt.tool
 		toolsDispatched++
 		key := strings.ToLower(strings.TrimSpace(tool.Name))
 		// Only deduplicate inserting another tool_dispatch event row; execution
@@ -388,13 +396,6 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 	// Persist tools_dispatched count and active config provenance directly into review metadata
 	persistToolsDispatchMetadata(ctx, jq.db, p.ReviewID, toolsDispatched, configSource, logMsg)
 
-	payloadBytes, marshalErr := json.Marshal(map[string]interface{}{
-		"zip_file": p.DiffZipBase64,
-	})
-	if marshalErr != nil {
-		return nil, fmt.Errorf("failed to marshal shared Lambda payload: %w", marshalErr)
-	}
-
 	eventSink := p.EventSink
 	if eventSink == nil {
 		eventSink = reviewprocessor.NewDatabaseEventSink(jq.db)
@@ -405,11 +406,11 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 	perReviewSem := make(chan struct{}, perReviewCap)
 	awsCfg, region, accountID := loadAWSLambdaConfig(jq.db)
 
-	toolsToRun := make([]storagetools.AvailableTool, 0, len(enabledTools))
+	toolsToRun := make([]plannedToolDispatch, 0, len(plannedTools))
 	hydratedTotal := 0
 	var initialHydrated []*models.ReviewComment
-	for _, tool := range enabledTools {
-		key := strings.ToLower(strings.TrimSpace(tool.Name))
+	for _, pt := range plannedTools {
+		key := strings.ToLower(strings.TrimSpace(pt.tool.Name))
 		if prevState.succeededToolResults[key] {
 			if cachedComments, ok := prevState.completedToolBatches[key]; ok {
 				initialHydrated = append(initialHydrated, cachedComments...)
@@ -417,7 +418,7 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 				continue
 			}
 		}
-		toolsToRun = append(toolsToRun, tool)
+		toolsToRun = append(toolsToRun, pt)
 	}
 
 	if hydratedTotal > 0 {
@@ -461,9 +462,10 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 		}()
 
 		var wg sync.WaitGroup
-		for _, tool := range toolsToRun {
+		for _, pt := range toolsToRun {
 			wg.Add(1)
-			go func(t storagetools.AvailableTool) {
+			go func(pt plannedToolDispatch) {
+				t := pt.tool
 				defer wg.Done()
 				defer func() {
 					if r := recover(); r != nil {
@@ -504,8 +506,9 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 						ToolName:     t.Name,
 						ToolCategory: t.Category,
 						LambdaARN:    t.LambdaARN,
-						PayloadBytes: payloadBytes,
+						PayloadBytes: pt.payloadBytes,
 						Truncated:    truncated,
+						ChangedDiffs: p.ChangedDiffs,
 						InvokeFn:     invokeOverride,
 						ClassifyFn:   classifyOverride,
 					},
@@ -520,7 +523,7 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 				if ok && len(comments) > 0 {
 					handle.appendComments(comments)
 				}
-			}(tool)
+			}(pt)
 		}
 
 		wg.Wait()
@@ -529,14 +532,116 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 	return handle, nil
 }
 
+type plannedToolCandidate struct {
+	tool    storagetools.AvailableTool
+	ruleCfg *lrcconfig.ToolRuleConfig
+}
+
+type plannedToolDispatch struct {
+	tool         storagetools.AvailableTool
+	payloadBytes []byte
+}
+
+func buildDiffZipCacheKey(diffs []*models.CodeDiff) string {
+	var b strings.Builder
+	for i, d := range diffs {
+		if d == nil {
+			continue
+		}
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(d.FilePath)
+		if d.FilePath == "" {
+			b.WriteString(d.OldFilePath)
+		}
+	}
+	return b.String()
+}
+
+// buildPlannedToolDispatches resolves per-tool diff filters and packages immutable
+// diff-only zip payloads synchronously so concurrent tool goroutines share zero mutable state.
+func buildPlannedToolDispatches(
+	candidates []plannedToolCandidate,
+	changedDiffs []*models.CodeDiff,
+	localDiffs []lib.LocalCodeDiff,
+	fallbackZipBase64 string,
+	logMsg func(string, ...interface{}),
+) ([]plannedToolDispatch, error) {
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+
+	var fallbackPayload []byte
+	ensureFallbackPayload := func() ([]byte, error) {
+		if fallbackPayload != nil {
+			return fallbackPayload, nil
+		}
+		b, err := json.Marshal(map[string]interface{}{"zip_file": fallbackZipBase64})
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal shared Lambda payload: %w", err)
+		}
+		fallbackPayload = b
+		return fallbackPayload, nil
+	}
+
+	planned := make([]plannedToolDispatch, 0, len(candidates))
+	if len(changedDiffs) > 0 {
+		// Cache strictly within this single-threaded pre-planning pass; never read/written across goroutines.
+		zipCache := make(map[string][]byte)
+		for _, cand := range candidates {
+			matched := lrcconfig.FilterCodeDiffsForToolRule(cand.ruleCfg, changedDiffs)
+			if len(matched) == 0 {
+				logMsg("Tool %q skipped: no diff files matched trigger rules", cand.tool.Name)
+				continue
+			}
+			cacheKey := buildDiffZipCacheKey(matched)
+			payload, cached := zipCache[cacheKey]
+			if !cached {
+				zipB64, err := diffutil.PackageModelDiffsToZipBase64(matched)
+				if err != nil {
+					return nil, fmt.Errorf("failed to package diff zip for tool %s: %w", cand.tool.Name, err)
+				}
+				payload, err = json.Marshal(map[string]interface{}{"zip_file": zipB64})
+				if err != nil {
+					return nil, fmt.Errorf("failed to marshal Lambda payload for tool %s: %w", cand.tool.Name, err)
+				}
+				zipCache[cacheKey] = payload
+			}
+			planned = append(planned, plannedToolDispatch{
+				tool:         cand.tool,
+				payloadBytes: payload,
+			})
+		}
+		return planned, nil
+	}
+
+	for _, cand := range candidates {
+		if !lrcconfig.ShouldRunToolRuleForDiff(cand.ruleCfg, localDiffs) {
+			logMsg("Tool %q skipped: no diff files matched trigger rules", cand.tool.Name)
+			continue
+		}
+		payload, err := ensureFallbackPayload()
+		if err != nil {
+			return nil, err
+		}
+		planned = append(planned, plannedToolDispatch{
+			tool:         cand.tool,
+			payloadBytes: payload,
+		})
+	}
+	return planned, nil
+}
+
 // ToolsConfigSourceMetadata records which SAST configuration layers were merged
-// for a review and, when both Repository Settings and .lrc/policy/tools.toml were active,
+// for a review and, when both Repository Settings and .lrc/policy/sast.toml were active,
 // which timestamp won conflicts.
 type ToolsConfigSourceMetadata struct {
 	Sources        []string `json:"sources"`
 	ConflictWinner string   `json:"conflict_winner,omitempty"`
 	RepoUpdatedAt  string   `json:"repo_updated_at,omitempty"`
 	LrcUpdatedAt   string   `json:"lrc_updated_at,omitempty"`
+	LrcPolicyPath  string   `json:"lrc_policy_path,omitempty"`
 	RepoMatched    bool     `json:"repo_matched"`
 	RepositoryID   int64    `json:"repository_id,omitempty"`
 }
@@ -546,6 +651,7 @@ func buildToolsConfigSourceMetadata(
 	usingRepoCustom bool,
 	repoUpdatedAt time.Time,
 	hasValidPolicy bool,
+	policyRelPath string,
 	lrcUpdatedAt time.Time,
 	repoWinsConflicts bool,
 ) ToolsConfigSourceMetadata {
@@ -561,6 +667,9 @@ func buildToolsConfigSourceMetadata(
 		Sources:      sources,
 		RepoMatched:  repoID > 0,
 		RepositoryID: repoID,
+	}
+	if hasValidPolicy && policyRelPath != "" {
+		meta.LrcPolicyPath = ".lrc/" + strings.TrimPrefix(policyRelPath, ".lrc/")
 	}
 	if usingRepoCustom && !repoUpdatedAt.IsZero() {
 		meta.RepoUpdatedAt = repoUpdatedAt.UTC().Format(time.RFC3339)

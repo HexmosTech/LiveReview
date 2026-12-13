@@ -322,12 +322,9 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
               .then((finalRes) => {
                 if (cancelled) return;
                 setData(finalRes);
-                // See shouldClearStreamedComments's doc comment: a 'failed'
-                // review's final fetch can legitimately have fewer comments
-                // than what already streamed (one bad batch wipes the whole
-                // result) - keep the stream in that case instead of wiping
-                // already-shown, real findings.
-                if (shouldClearStreamedComments(inferredStatus)) {
+                // Only clear streamed comments once the backend row itself is terminal
+                // 'completed' (never while finalRes.status is still 'in_progress' or 'failed').
+                if (shouldClearStreamedComments(finalRes.status === 'completed' ? 'completed' : 'failed')) {
                   setStreamedComments([]);
                 }
               })

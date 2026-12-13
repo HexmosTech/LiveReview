@@ -262,3 +262,41 @@ func TestBuildUnifiedDiffFromModelDiffs_HunkHeaderSynthesizing(t *testing.T) {
 	}
 }
 
+func TestPackageModelDiffsToZipBase64_DiffOnlyOmitsPartialFileFragments(t *testing.T) {
+	diffs := []*models.CodeDiff{
+		{
+			FilePath:    "pkg/service.go",
+			OldFilePath: "pkg/service.go",
+			Hunks: []models.DiffHunk{
+				{
+					OldStartLine: 16,
+					OldLineCount: 3,
+					NewStartLine: 16,
+					NewLineCount: 4,
+					Content:      "@@ -16,3 +16,4 @@\n func Run() {\n+\tcheck()\n }\n",
+				},
+			},
+		},
+	}
+
+	encoded, err := PackageModelDiffsToZipBase64(diffs)
+	if err != nil {
+		t.Fatalf("PackageModelDiffsToZipBase64 failed: %v", err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatalf("decode base64: %v", err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("open zip: %v", err)
+	}
+	if len(zr.File) != 1 || zr.File[0].Name != "diff.txt" {
+		names := make([]string, len(zr.File))
+		for i, f := range zr.File {
+			names[i] = f.Name
+		}
+		t.Fatalf("expected zip to contain only diff.txt in diff-only mode, got %v", names)
+	}
+}
+
