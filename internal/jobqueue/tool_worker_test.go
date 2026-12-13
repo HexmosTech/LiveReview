@@ -979,3 +979,31 @@ func TestNewToolReviewWorker_StrictlyDBNoEnvOrHardcodedFallback(t *testing.T) {
 		t.Fatalf("expected DB credentials, got %+v", creds)
 	}
 }
+
+func TestSyncToolResultBytesForKeptFindings(t *testing.T) {
+	raw := []byte(`{"exit_code":1,"findings":[{"path":"a.go","line":1},{"path":"a.go","line":18}],"lines_of_code":20}`)
+
+	keptOne := syncToolResultBytesForKeptFindings(raw, []int{1}, 2)
+	var outOne struct {
+		ExitCode int                      `json:"exit_code"`
+		Findings []map[string]interface{} `json:"findings"`
+	}
+	if err := json.Unmarshal(keptOne, &outOne); err != nil {
+		t.Fatalf("unmarshal keptOne: %v", err)
+	}
+	if len(outOne.Findings) != 1 || outOne.ExitCode != 1 {
+		t.Fatalf("expected 1 surviving finding and exit_code=1, got findings=%d exit_code=%d", len(outOne.Findings), outOne.ExitCode)
+	}
+
+	keptNone := syncToolResultBytesForKeptFindings(raw, nil, 2)
+	var outNone struct {
+		ExitCode int                      `json:"exit_code"`
+		Findings []map[string]interface{} `json:"findings"`
+	}
+	if err := json.Unmarshal(keptNone, &outNone); err != nil {
+		t.Fatalf("unmarshal keptNone: %v", err)
+	}
+	if len(outNone.Findings) != 0 || outNone.ExitCode != 0 {
+		t.Fatalf("expected 0 findings and exit_code=0 when all findings suppressed, got findings=%d exit_code=%d", len(outNone.Findings), outNone.ExitCode)
+	}
+}

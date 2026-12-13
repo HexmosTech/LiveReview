@@ -139,6 +139,7 @@ type singleToolExecParams struct {
 	LambdaARN    string
 	PayloadBytes []byte
 	Truncated    bool
+	ChangedDiffs []*models.CodeDiff
 	InvokeFn     toolInvokeFunc
 	ClassifyFn   toolClassifyFunc
 }
@@ -386,6 +387,26 @@ func executeSingleToolInvocation(
 	}
 
 	resultBytes := normalizeTruncatedToolResult(outBytes, params.Truncated)
+	rawList, jsonErr := parseLambdaFindings(resultBytes)
+
+	filteredRawList := rawList
+	if jsonErr == nil && len(rawList) > 0 && len(params.ChangedDiffs) > 0 {
+		diffIdx := reviewprocessor.NewDiffHunkIndex(params.ChangedDiffs)
+		keptIndices := make([]int, 0, len(rawList))
+		filteredRawList = make([]toolclassifier.RawToolFinding, 0, len(rawList))
+		for i, rf := range rawList {
+			if diffIdx.AllowsFinding(rf.File, rf.Line, rf.Rule, rf.Message) {
+				keptIndices = append(keptIndices, i)
+				filteredRawList = append(filteredRawList, rf)
+			}
+		}
+		if len(keptIndices) != len(rawList) {
+			log.Printf("[INFO] ToolRunner: tool=%s review=%d kept %d/%d findings within changed diff hunks",
+				params.ToolName, params.ReviewID, len(keptIndices), len(rawList))
+			resultBytes = syncToolResultBytesForKeptFindings(resultBytes, keptIndices, len(rawList))
+		}
+	}
+
 	toolsStore := storagetools.NewToolsStore(db)
 	if err := toolsStore.InsertToolResultEvent(ctx, params.ReviewID, params.OrgID, params.ToolID, params.ToolName, resultBytes); err != nil {
 		if eventSink != nil {
@@ -394,11 +415,10 @@ func executeSingleToolInvocation(
 		return nil, false, fmt.Errorf("failed to store tool result event: %w", err)
 	}
 
-	rawList, jsonErr := parseLambdaFindings(resultBytes)
 	classifiedComments := make([]*models.ReviewComment, 0)
 	if jsonErr != nil {
 		log.Printf("[WARN] ToolRunner: failed to unmarshal Lambda findings output for tool=%s review=%d: %v", params.ToolName, params.ReviewID, jsonErr)
-	} else if len(rawList) > 0 {
+	} else if len(filteredRawList) > 0 {
 		classifyFn := params.ClassifyFn
 		if classifyFn == nil {
 			classifyFn = toolclassifier.ClassifyToolResult
@@ -408,7 +428,7 @@ func executeSingleToolInvocation(
 			classifyTimeout = DefaultToolClassifyTimeout
 		}
 		classifyCtx, classifyCancel := context.WithTimeout(ctx, classifyTimeout)
-		classified, classErr := classifyFn(classifyCtx, db, params.OrgID, license.PlanType(params.PlanCode), params.ToolName, rawList, nil)
+		classified, classErr := classifyFn(classifyCtx, db, params.OrgID, license.PlanType(params.PlanCode), params.ToolName, filteredRawList, nil)
 		classifyCancel()
 		if classErr != nil {
 			log.Printf("[WARN] ToolRunner: classification error for tool=%s review=%d: %v", params.ToolName, params.ReviewID, classErr)
@@ -428,6 +448,16 @@ func executeSingleToolInvocation(
 				}
 				classifiedComments = append(classifiedComments, c)
 			}
+			if len(params.ChangedDiffs) > 0 && len(classifiedComments) > 0 {
+				classifiedComments = reviewprocessor.FilterToolCommentsToChangedDiffs(classifiedComments, params.ChangedDiffs)
+			}
+			if len(classifiedComments) > 0 && db != nil && params.ReviewID > 0 {
+				saveCtx, saveCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				if mergeErr := reviewprocessor.MergeToolCommentsIntoReviewResult(saveCtx, db, params.ReviewID, classifiedComments); mergeErr != nil {
+					log.Printf("[WARN] ToolRunner: failed to incrementally persist %s comments for review=%d: %v", params.ToolName, params.ReviewID, mergeErr)
+				}
+				saveCancel()
+			}
 		}
 	} else {
 		log.Printf("[INFO] ToolRunner: tool=%s review=%d clean (0 findings)", params.ToolName, params.ReviewID)
@@ -439,6 +469,37 @@ func executeSingleToolInvocation(
 	emitToolBatchEventWithRetry(ctx, eventSink, params.ReviewID, params.OrgID, params.ToolName, classifiedComments)
 
 	return classifiedComments, true, nil
+}
+
+// syncToolResultBytesForKeptFindings filters the stored "findings" array down to the
+// diff-eligible indices so top-bar finding counts match the UI/PR comments, and resets
+// exit_code to 0 when all raw findings were filtered out (e.g. suppressed typecheck noise).
+func syncToolResultBytesForKeptFindings(resultBytes []byte, keptIndices []int, rawCount int) []byte {
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(resultBytes, &payload); err != nil {
+		return resultBytes
+	}
+
+	var rawFindings []json.RawMessage
+	if rawArr, ok := payload["findings"]; ok {
+		_ = json.Unmarshal(rawArr, &rawFindings)
+	}
+	keptFindings := make([]json.RawMessage, 0, len(keptIndices))
+	for _, idx := range keptIndices {
+		if idx >= 0 && idx < len(rawFindings) {
+			keptFindings = append(keptFindings, rawFindings[idx])
+		}
+	}
+	if encodedFindings, err := json.Marshal(keptFindings); err == nil {
+		payload["findings"] = encodedFindings
+	}
+	if rawCount > 0 && len(keptFindings) == 0 {
+		payload["exit_code"] = json.RawMessage("0")
+	}
+	if updated, err := json.Marshal(payload); err == nil {
+		return updated
+	}
+	return resultBytes
 }
 
 func (w *ToolReviewWorker) Work(ctx context.Context, job *river.Job[ToolReviewJobArgs]) error {

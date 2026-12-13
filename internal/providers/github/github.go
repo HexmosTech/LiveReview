@@ -117,29 +117,7 @@ func formatGitHubComment(comment *models.ReviewComment) string {
 		safeSuggestions = append(safeSuggestions, safeSuggestion)
 	}
 
-	// Start with the content
-	formattedComment := safeContent
-
-	// Add severity information at the beginning
-	if comment.Severity != "" {
-		if comment.ToolName != "" {
-			formattedComment = fmt.Sprintf("**Severity: %s** **Tool: %s**\n\n%s", comment.Severity, comment.ToolName, formattedComment)
-		} else {
-			formattedComment = fmt.Sprintf("**Severity: %s**\n\n%s", comment.Severity, formattedComment)
-		}
-	} else if comment.ToolName != "" {
-		formattedComment = fmt.Sprintf("**Tool: %s**\n\n%s", comment.ToolName, formattedComment)
-	}
-
-	// Add suggestions section if we have any
-	if len(safeSuggestions) > 0 {
-		formattedComment += "\n\n**Suggestions:**\n"
-		for i, suggestion := range safeSuggestions {
-			formattedComment += fmt.Sprintf("%d. %s\n", i+1, suggestion)
-		}
-	}
-
-	return formattedComment
+	return providers.FormatCommentWithHeader(comment, safeContent, safeSuggestions, false)
 }
 
 func (p *GitHubProvider) postGeneralComment(ctx context.Context, owner, repo, number string, comment *models.ReviewComment) error {

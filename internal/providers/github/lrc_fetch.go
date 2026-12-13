@@ -48,12 +48,12 @@ func (p *GitHubProvider) GetRepoConfigFiles(ctx context.Context, repoFullName, r
 				return nil, false, err
 			}
 			files["ignore"] = data
-		case entry.Type == "file" && entry.Name == "tools.toml":
+		case entry.Type == "file" && lrcfetch.IsToolsPolicyFileName(entry.Name):
 			data, err := ghLRCFetchRaw(ctx, client, apiBase, repoFullName, entry.Path, ref, p.PAT)
 			if err != nil {
 				return nil, false, err
 			}
-			files["tools.toml"] = data
+			files[entry.Name] = data
 		case entry.Type == "dir" && entry.Name == "policy":
 			hasPolicyDir = true
 		case entry.Type == "dir" && entry.Name == "rules":
@@ -68,14 +68,14 @@ func (p *GitHubProvider) GetRepoConfigFiles(ctx context.Context, repoFullName, r
 		}
 		if found {
 			for _, entry := range policyEntries {
-				if entry.Type != "file" || entry.Name != "tools.toml" {
+				if entry.Type != "file" || !lrcfetch.IsToolsPolicyFileName(entry.Name) {
 					continue
 				}
 				data, err := ghLRCFetchRaw(ctx, client, apiBase, repoFullName, entry.Path, ref, p.PAT)
 				if err != nil {
 					return nil, false, err
 				}
-				files["policy/tools.toml"] = data
+				files["policy/"+entry.Name] = data
 			}
 		}
 	}
@@ -134,7 +134,11 @@ func ghLRCListDir(ctx context.Context, client *http.Client, apiBase, repoFullNam
 }
 
 func ghLRCFetchRaw(ctx context.Context, client *http.Client, apiBase, repoFullName, filePath, ref, pat string) ([]byte, error) {
-	reqURL := fmt.Sprintf("%s/repos/%s/contents/%s?ref=%s", apiBase, repoFullName, filePath, ref)
+	segs := strings.Split(strings.TrimPrefix(filePath, "/"), "/")
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	reqURL := fmt.Sprintf("%s/repos/%s/contents/%s?ref=%s", apiBase, repoFullName, strings.Join(segs, "/"), url.QueryEscape(ref))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("github lrc: create file request for %s: %w", filePath, err)

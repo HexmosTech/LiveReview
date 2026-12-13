@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/livereview/cmd/mrmodel/lib"
+	"github.com/livereview/pkg/models"
 )
 
 func TestBuildRulesBundle(t *testing.T) {
@@ -264,4 +265,55 @@ gitleaks = false
 			t.Fatalf("expected type error, got valid=%v err=%q", resType.Valid, resType.Error)
 		}
 	})
+}
+
+func TestResolveToolsPolicyPath_PrefersSastToml(t *testing.T) {
+	b := Bundle{
+		Files: map[string][]byte{
+			"tools.toml":        []byte("[ruff]\nenabled = false\n"),
+			"policy/tools.toml": []byte("[ruff]\nenabled = false\n"),
+			"sast.toml":         []byte("[ruff]\nenabled = true\n"),
+			"policy/sast.toml":  []byte("[gitleaks]\nenabled = true\n"),
+		},
+	}
+	gotPath, ok := ResolveToolsPolicyPath(b)
+	if !ok || gotPath != "policy/sast.toml" {
+		t.Fatalf("expected policy/sast.toml, got path=%q ok=%v", gotPath, ok)
+	}
+	cfgs, err := ParseToolRuleConfigs(b)
+	if err != nil {
+		t.Fatalf("ParseToolRuleConfigs failed: %v", err)
+	}
+	if _, exists := cfgs["gitleaks"]; !exists {
+		t.Fatalf("expected gitleaks config from policy/sast.toml, got %+v", cfgs)
+	}
+
+	bFallback := Bundle{
+		Files: map[string][]byte{
+			"policy/tools.toml": []byte("[ruff]\nenabled = true\n"),
+		},
+	}
+	gotFallback, ok := ResolveToolsPolicyPath(bFallback)
+	if !ok || gotFallback != "policy/tools.toml" {
+		t.Fatalf("expected legacy fallback policy/tools.toml, got %q ok=%v", gotFallback, ok)
+	}
+}
+
+func TestFilterCodeDiffsForToolRule_DoesNotMutateInput(t *testing.T) {
+	diffs := []*models.CodeDiff{
+		{FilePath: "cmd/main.go"},
+		{FilePath: "vendor/lib.go"},
+		{FilePath: "scripts/check.py"},
+	}
+	cfg := &ToolRuleConfig{
+		Include: []string{"*.go"},
+		Exclude: []string{"vendor/**"},
+	}
+	matched := FilterCodeDiffsForToolRule(cfg, diffs)
+	if len(matched) != 1 || matched[0].FilePath != "cmd/main.go" {
+		t.Fatalf("expected only cmd/main.go, got %+v", matched)
+	}
+	if len(diffs) != 3 {
+		t.Fatalf("expected input slice unchanged (len 3), got %d", len(diffs))
+	}
 }

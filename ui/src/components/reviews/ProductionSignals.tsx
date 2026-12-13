@@ -131,6 +131,7 @@ export const ProductionSignals: React.FC<ProductionSignalsProps> = ({
   const [sentryArtifact, setSentryArtifact] = useState<SentrySignalsArtifact | null>(initialSentryArtifact ?? null);
   const [newrelicArtifact, setNewrelicArtifact] = useState<NewRelicSignalsArtifact | null>(initialNewRelicArtifact ?? null);
   const [datadogArtifact, setDatadogArtifact] = useState<DatadogSignalsArtifact | null>(initialDatadogArtifact ?? null);
+  const [loading, setLoading] = useState(!hasInitialArtifacts);
   const [showAllDatadogServiceSignals, setShowAllDatadogServiceSignals] = useState(false);
 
   useEffect(() => {
@@ -138,38 +139,35 @@ export const ProductionSignals: React.FC<ProductionSignalsProps> = ({
       setSentryArtifact(initialSentryArtifact ?? null);
       setNewrelicArtifact(initialNewRelicArtifact ?? null);
       setDatadogArtifact(initialDatadogArtifact ?? null);
+      setLoading(false);
       setShowAllDatadogServiceSignals(false);
       return;
     }
     let cancelled = false;
+    setLoading(true);
     setSentryArtifact(null);
     setNewrelicArtifact(null);
     setDatadogArtifact(null);
     setShowAllDatadogServiceSignals(false);
-    apiClient
-      .get<SentrySignalsArtifact>(`/api/v1/diff-review/${reviewId}/artifacts/sentry-signals`)
-      .then((report) => {
-        if (!cancelled) setSentryArtifact(report);
-      })
-      .catch(() => {
-        // 404 (no artifact for this review) or any other error - stay null, render nothing.
-      });
-    apiClient
-      .get<NewRelicSignalsArtifact>(`/api/v1/diff-review/${reviewId}/artifacts/newrelic-signals`)
-      .then((report) => {
-        if (!cancelled) setNewrelicArtifact(report);
-      })
-      .catch(() => {
-        // 404 (no artifact for this review) or any other error - stay null, render nothing.
-      });
-    apiClient
-      .get<DatadogSignalsArtifact>(`/api/v1/diff-review/${reviewId}/artifacts/datadog-signals`)
-      .then((report) => {
-        if (!cancelled) setDatadogArtifact(report);
-      })
-      .catch(() => {
-        // 404 (no artifact for this review) or any other error - stay null, render nothing.
-      });
+    Promise.allSettled([
+      apiClient
+        .get<SentrySignalsArtifact>(`/api/v1/diff-review/${reviewId}/artifacts/sentry-signals`)
+        .then((report) => {
+          if (!cancelled) setSentryArtifact(report);
+        }),
+      apiClient
+        .get<NewRelicSignalsArtifact>(`/api/v1/diff-review/${reviewId}/artifacts/newrelic-signals`)
+        .then((report) => {
+          if (!cancelled) setNewrelicArtifact(report);
+        }),
+      apiClient
+        .get<DatadogSignalsArtifact>(`/api/v1/diff-review/${reviewId}/artifacts/datadog-signals`)
+        .then((report) => {
+          if (!cancelled) setDatadogArtifact(report);
+        }),
+    ]).finally(() => {
+      if (!cancelled) setLoading(false);
+    });
     return () => {
       cancelled = true;
     };
@@ -185,6 +183,10 @@ export const ProductionSignals: React.FC<ProductionSignalsProps> = ({
     () => groupDatadogServiceSignals(datadogArtifact?.service_signals || []),
     [datadogArtifact]
   );
+
+  if (loading && topSentryFiles.length === 0 && topNewRelicFiles.length === 0 && topDatadogFiles.length === 0 && datadogServiceGroups.length === 0) {
+    return <p className="text-xs text-slate-400">Loading production signals…</p>;
+  }
 
   if (topSentryFiles.length === 0 && topNewRelicFiles.length === 0 && topDatadogFiles.length === 0 && datadogServiceGroups.length === 0) {
     return null;

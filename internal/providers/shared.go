@@ -418,3 +418,41 @@ func IsPermissionMessage(msg string) bool {
 		strings.Contains(m, "401 unauthorized") || strings.Contains(m, "status 401") || strings.Contains(m, "(401)") ||
 		strings.Contains(m, "resource not accessible by integration")
 }
+
+// FormatCommentWithHeader formats a review comment with a severity line, a separate tool/SAST-category
+// line when ToolName is set, optional taxonomy metadata lines (for GitLab), body, and numbered suggestions.
+func FormatCommentWithHeader(comment *models.ReviewComment, body string, suggestions []string, includeTaxonomy bool) string {
+	var headers []string
+	if comment != nil {
+		if comment.Severity != "" {
+			headers = append(headers, fmt.Sprintf("**Severity: %s**", comment.Severity))
+		}
+		if toolName := strings.TrimSpace(comment.ToolName); toolName != "" {
+			toolLine := fmt.Sprintf("**Tool: %s**", toolName)
+			if toolCategory := strings.TrimSpace(comment.ToolCategory); toolCategory != "" {
+				toolLine += fmt.Sprintf(" **SAST Category: %s**", toolCategory)
+			}
+			headers = append(headers, toolLine)
+		}
+		if includeTaxonomy && comment.Severity != "" {
+			headers = append(headers,
+				fmt.Sprintf("**Confidence: %s**", comment.Confidence),
+				fmt.Sprintf("**Type: %s**", comment.Type),
+				fmt.Sprintf("**Category: %s**", comment.Category),
+				fmt.Sprintf("**Subcategory: %s**", comment.Subcategory),
+			)
+		}
+	}
+
+	formatted := body
+	if len(headers) > 0 {
+		formatted = strings.Join(headers, "  \n") + "\n\n" + formatted
+	}
+	if len(suggestions) > 0 {
+		formatted += "\n\n**Suggestions:**\n"
+		for i, suggestion := range suggestions {
+			formatted += fmt.Sprintf("%d. %s\n", i+1, suggestion)
+		}
+	}
+	return formatted
+}

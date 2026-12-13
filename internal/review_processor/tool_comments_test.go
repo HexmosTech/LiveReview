@@ -487,3 +487,40 @@ func TestProcessManualReviewWithTools_AIFailureAwaitsAndPreservesRunningTools(t 
 		t.Fatalf("expected NO PR comments posted or marked when AI review failed, got posted=%d skipped=%d", postedCount, skippedCount)
 	}
 }
+
+func TestDiffHunkIndex_FiltersOutOfDiffAndMidFileParserNoise(t *testing.T) {
+	diffs := []*models.CodeDiff{
+		{
+			FilePath: "pkg/auth.go",
+			Hunks: []models.DiffHunk{
+				{NewStartLine: 16, NewLineCount: 6, Content: "@@ -16,5 +16,6 @@\n func Login() {}\n"},
+			},
+		},
+		{
+			FilePath: "pkg/new_file.go",
+			IsNew:    true,
+			Hunks: []models.DiffHunk{
+				{NewStartLine: 1, NewLineCount: 3, Content: "@@ -0,0 +1,3 @@\n+package pkg\n+func broken(\n"},
+			},
+		},
+	}
+
+	comments := []*models.ReviewComment{
+		{FilePath: "pkg/auth.go", Line: 10, Category: "security", Content: "pre-existing outside hunk"},
+		{FilePath: "pkg/auth.go", Line: 1, Category: "typecheck", Content: "undefined helper"},
+		{FilePath: "pkg/auth.go", Line: 18, Category: "Correctness", Content: "Syntax error at line pkg/auth.go:18:\n `func Login()` was unexpected"},
+		{FilePath: "pkg/auth.go", Line: 17, Category: "Security", Content: "hardcoded token"},
+		{FilePath: "pkg/new_file.go", Line: 2, Category: "typecheck", Content: "expected ')', found EOF"},
+	}
+
+	filtered := FilterToolCommentsToChangedDiffs(comments, diffs)
+	if len(filtered) != 2 {
+		t.Fatalf("expected 2 kept comments (real in-diff finding + new-file syntax error), got %d: %+v", len(filtered), filtered)
+	}
+	if filtered[0].FilePath != "pkg/auth.go" || filtered[0].Line != 17 {
+		t.Fatalf("unexpected first filtered comment: %+v", filtered[0])
+	}
+	if filtered[1].FilePath != "pkg/new_file.go" || filtered[1].Line != 2 {
+		t.Fatalf("unexpected second filtered comment: %+v", filtered[1])
+	}
+}

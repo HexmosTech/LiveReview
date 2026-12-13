@@ -56,14 +56,14 @@ describe('ToolAnalysisCard configuration provenance', () => {
     const orgLink = screen.getByRole('link', { name: /Org Settings/i });
     expect(orgLink).toHaveAttribute('href', '/settings#sast-tools');
 
-    const lrcLink = screen.getByRole('link', { name: /\.lrc\/policy\/tools\.toml/i });
+    const lrcLink = screen.getByRole('link', { name: /\.lrc\/policy\/sast\.toml/i });
     expect(lrcLink).toHaveAttribute(
       'href',
-      'https://gitlab.com/Amazing-Stardom/painlessMesh/-/blob/test/all-tools/.lrc/policy/tools.toml',
+      'https://gitlab.com/Amazing-Stardom/painlessMesh/-/blob/test/all-tools/.lrc/policy/sast.toml',
     );
   });
 
-  it('shows .lrc/policy/tools.toml with timestamp when it applies without Repository Settings', () => {
+  it('shows .lrc/policy/sast.toml with timestamp when it applies without Repository Settings', () => {
     render(
       <MemoryRouter>
         <ToolAnalysisCard
@@ -78,7 +78,7 @@ describe('ToolAnalysisCard configuration provenance', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText('.lrc/policy/tools.toml')).toBeInTheDocument();
+    expect(screen.getByText('.lrc/policy/sast.toml')).toBeInTheDocument();
     expect(screen.getByText(/latest updated at/i)).toBeInTheDocument();
     expect(screen.getByText(/No static analysis tools matched this diff/i)).toBeInTheDocument();
   });

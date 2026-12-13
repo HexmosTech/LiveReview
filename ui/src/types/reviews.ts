@@ -98,6 +98,7 @@ export interface ToolsConfigSource {
   conflict_winner?: 'repo_ui' | 'lrc_policy' | string;
   repo_updated_at?: string;
   lrc_updated_at?: string;
+  lrc_policy_path?: string;
   repo_matched?: boolean;
   repository_id?: number;
 }

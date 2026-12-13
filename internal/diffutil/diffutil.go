@@ -143,10 +143,11 @@ func collectLRCBundle(tempDir string, zipModTimes map[string]time.Time) (lrcconf
 		return lrcconfig.Bundle{}, walkErr
 	}
 
-	if ts, ok := zipModTimes[".lrc/policy/tools.toml"]; ok && !ts.IsZero() {
-		bundle.PolicyUpdatedAt = ts.UTC()
-	} else if ts, ok := zipModTimes[".lrc/tools.toml"]; ok && !ts.IsZero() {
-		bundle.PolicyUpdatedAt = ts.UTC()
+	for _, policyZipPath := range []string{".lrc/policy/sast.toml", ".lrc/sast.toml", ".lrc/policy/tools.toml", ".lrc/tools.toml"} {
+		if ts, ok := zipModTimes[policyZipPath]; ok && !ts.IsZero() {
+			bundle.PolicyUpdatedAt = ts.UTC()
+			break
+		}
 	}
 
 	return bundle, nil
@@ -499,9 +500,11 @@ func PackageModelDiffsToZipBase64WithExtras(diffs []*models.CodeDiff, extras map
 
 	var totalBytes int64 = int64(len(unifiedDiff))
 
-	// 2. Write each changed file content (if not deleted)
+	// 2. Write each changed file's full content when explicitly provided (CLI / full-content callers).
+	// When NewContent is empty (diff-only PR/MR mode), omit partial hunk snippets so diff.txt
+	// remains authoritative and lr-tools preserves exact hunk line numbers.
 	for _, d := range diffs {
-		if d == nil || d.IsDeleted {
+		if d == nil || d.IsDeleted || d.NewContent == "" {
 			continue
 		}
 		filePath := d.FilePath
@@ -513,25 +516,7 @@ func PackageModelDiffsToZipBase64WithExtras(diffs []*models.CodeDiff, extras map
 			continue // skip unsafe paths
 		}
 
-		var fileContent []byte
-		if d.NewContent != "" {
-			fileContent = []byte(d.NewContent)
-		} else {
-			var fileBuf strings.Builder
-			for _, h := range d.Hunks {
-				lines := strings.Split(h.Content, "\n")
-				for _, l := range lines {
-					if strings.HasPrefix(l, "@@") {
-						continue
-					}
-					if len(l) > 0 && (l[0] == '+' || l[0] == ' ') {
-						fileBuf.WriteString(l[1:])
-						fileBuf.WriteByte('\n')
-					}
-				}
-			}
-			fileContent = []byte(fileBuf.String())
-		}
+		fileContent := []byte(d.NewContent)
 
 		if int64(len(fileContent)) > maxZipPackageFileBytes {
 			fileContent = fileContent[:maxZipPackageFileBytes]

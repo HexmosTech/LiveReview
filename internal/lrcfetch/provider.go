@@ -33,10 +33,21 @@ type Provider interface {
 }
 
 // PolicyTimestampProvider is an optional extension to Provider that resolves
-// the latest git commit timestamp for a specific file (e.g. ".lrc/policy/tools.toml")
+// the latest git commit timestamp for a specific file (e.g. ".lrc/policy/sast.toml")
 // at a given ref so LiveReview can merge Repo UI and .lrc configs by recency.
 type PolicyTimestampProvider interface {
 	GetRepoFileLastModified(ctx context.Context, repoFullName, ref, filePath string) (modifiedAt time.Time, ok bool, err error)
+}
+
+// IsToolsPolicyFileName reports whether name is a supported .lrc SAST policy filename.
+func IsToolsPolicyFileName(name string) bool {
+	return name == "sast.toml" || name == "tools.toml"
+}
+
+// IsToolsPolicyRelPath reports whether relPath (relative to .lrc/) is a supported SAST policy file.
+func IsToolsPolicyRelPath(relPath string) bool {
+	return relPath == "policy/sast.toml" || relPath == "sast.toml" ||
+		relPath == "policy/tools.toml" || relPath == "tools.toml"
 }
 
 // ParseCommitTimestamp parses an RFC3339/RFC3339Nano commit timestamp into UTC.

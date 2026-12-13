@@ -90,7 +90,7 @@ func estimateDeflatedSize(content []byte) int {
 //   - Max file size: 1 MiB per file (files larger than 1 MiB are skipped with a debug log and truncated=true).
 //   - Max cumulative zip size: 6 MiB (packaging halts once zip size reaches or exceeds 6 MiB and truncated=true).
 //   - Binary and unreadable files are skipped gracefully.
-//   - Repository tool configs (.lrc/policy/tools.toml) are included if present in baseDir.
+//   - Repository SAST configs (.lrc/policy/sast.toml or legacy .lrc/policy/tools.toml) are included if present in baseDir.
 func PackageDiffFiles(baseDir string, filePaths []string) (string, bool, error) {
 	if baseDir == "" {
 		return "", false, fmt.Errorf("baseDir cannot be empty")
@@ -110,7 +110,7 @@ func PackageDiffFiles(baseDir string, filePaths []string) (string, bool, error) 
 		}
 	}
 
-	candidateConfigs := []string{".lrc/policy/tools.toml"}
+	candidateConfigs := []string{".lrc/policy/sast.toml", ".lrc/policy/tools.toml"}
 	for _, candidate := range candidateConfigs {
 		if seen[candidate] {
 			continue
