@@ -15,6 +15,7 @@ import ManagedAITab from './ManagedAITab';
 import CompactionSettingsTab from './CompactionSettingsTab';
 import AutoApprovePolicyTab from './AutoApprovePolicyTab';
 import SecurityStandardsTab from './SecurityStandardsTab';
+import PRCommentsTab from './PRCommentsTab';
 import ReviewPerformanceTab from './ReviewPerformanceTab';
 import AccountTab from './AccountTab';
 import NotificationsTab from './NotificationsTab';
@@ -360,6 +361,13 @@ const Settings = () => {
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
                 </svg>
             )
+        }] : []),
+        // PR Comments: org-wide comment priority and inline cap (UI preview, owners only)
+        ...(canManageCurrentOrg ? [{
+            id: 'pr-comments',
+            name: 'PR Comments',
+            group: 'review',
+            icon: <Icons.List />,
         }] : []),
         // The org's own concurrency/timeout preferences (clamped to the instance ceiling in Storage → AI Review Performance)
         ...((isSuperAdmin || currentOrg) ? [{ id: 'review-performance', name: 'Review Performance', icon: <Icons.Clock />, group: 'review' }] : []),
@@ -1080,6 +1088,12 @@ const Settings = () => {
 
                     {activeTab === 'security-standards' && canManageCurrentOrg && (
                         <SecurityStandardsTab />
+                    )}
+
+                    {activeTab === 'pr-comments' && canManageCurrentOrg && (
+                        <Card>
+                            <PRCommentsTab />
+                        </Card>
                     )}
 
                     {/* AI Configuration, UI Preferences, Global Admin temporarily hidden */}

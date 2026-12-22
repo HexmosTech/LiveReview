@@ -510,6 +510,22 @@ The platform provides 15 supported launch tools (catalog IDs 1–15):
 
 ---
 
+## Withholding PR Comments by Priority (Planned)
+
+This planned update limits inline PR comment floods across both AI reviews and SAST tools without hiding saved findings.
+
+1. Configuration: One owner-only org record in `Settings > Review > PR Comments` stores `enabled` (default `false`), `source` (`sast`, `both`, or `ai`), `max_inline_comments` (default `10`, `null` for no limit), and an ordered list of priority rules (`rule_id`, `category`, `severities`) starting with the ten categories. The same category can repeat across rules with different selected severities.
+2. Shared Withhold Step: Run one check before `postReviewResults` (AI) and `PostToolCommentsToProvider` (SAST). Withhold items below row cutoffs, merge same-line duplicates, and count posted inline comments for that `review_id`.
+3. Priority Cascade: Match each qualifying finding to the first rule it satisfies from `P1` down (never counting the same finding twice). Select matches in rule order until the cap fills. When `max_inline_comments` is `null`, post every qualifying finding. Keep all unposted findings saved in Postgres.
+4. Batch Delivery: Send GitHub and Gitea inline comments as batch reviews to cut API calls and Discord floods.
+5. Unchanged PR Description: Leave `livereview:controls` and `livereview:results` blocks untouched in the PR description.
+6. Summary Comment Table: Append 2 or 3 unposted rows using saved `models.ReviewComment` fields with zero LLM calls. Columns show `Source` (`AI` or `SAST (tool name)`), clickable `Line`, `Category`, and `Severity`. Never repeat posted inline comments.
+7. Links and Iterations: Add `Post remaining comments` and `View all findings in LiveReview` links. Keep the newest review open and collapse older review summaries inside closed dropdowns.
+
+When implemented, add a mega menu entry in `ui/src/components/Navbar/megaMenuData.ts` and a route guide under `internal/docindex/docs/routes_guide/settings/`.
+
+---
+
 ## Operational Verification & Acceptance Matrix
 
 | Operational Question | System Behaviour & Architectural Guarantee |

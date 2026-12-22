@@ -243,6 +243,7 @@ export const buildMegaMenuSections = (): MegaMenuSection[] => [
                 link('View Learnings', React.createElement(Icons.List), '/settings#learnings', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
                 link('Auto Approve Policies', React.createElement(Icons.Success), '/settings#auto-approve', (ctx) => ctx.isSuperAdmin || ctx.orgRole === 'owner'),
                 link('Security Standards (OWASP, PCI DSS, ...)', React.createElement(Icons.Success), '/settings#security-standards', (ctx) => ctx.isSuperAdmin || ctx.orgRole === 'owner'),
+                link('PR Comments', React.createElement(Icons.List), '/settings#pr-comments', (ctx) => ctx.isSuperAdmin || ctx.orgRole === 'owner'),
                 link('Review Performance', React.createElement(Icons.Clock), '/settings#review-performance', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
                 link('SAST Tools', React.createElement(Icons.Tools), '/settings#sast-tools', (ctx) => isCloudMode() && Boolean(ctx.isPaidPlan) && (ctx.isSuperAdmin || ctx.orgRole === 'owner')),
             ], React.createElement(Icons.AI)),
