@@ -159,6 +159,21 @@ To keep reviews fast and respect cloud runner limits:
 - **Unified Comment Experience**: Tool findings carry explicit tool attribution (`**Tool: <name>**`) alongside severity, category, and suggestions so developers see all static analysis feedback on the pull request.
 - **Post-Completion Coordination & Idempotency**: LiveReview deduplicates tool findings against AI findings before posting so PR and UI always agree, then posts PR comments **only after both the AI review and all inline tools succeed**, recording leaf JSONB per-comment markers (`tools_posted_to_provider` for posted comments, `tools_skipped_on_provider` for non-transient provider errors like `400`/`422`) so retries never duplicate comments.
 
+### 8.4 Withholding PR Comments and Summary Comment (Planned)
+
+To stop comment floods on Git providers, LiveReview withholds extra inline comments using one organization-level priority list for both AI and SAST findings.
+
+- Scope: One organization setting in Settings > Review > PR Comments, off by default until needed.
+- Source Choice: Owners toggle `SAST` (on by default), `AI`, or both. At least one stays selected.
+- Priority List: An ordered first-match list (starting with the ten categories) with multi-select Severity choices (`Info`, `Warning`, `Critical`) per row (not boolean toggles). The same category can appear more than once with different severities.
+- Cascade Fill: Each comment matches the first qualifying row from `P1` down the list until the PR cap fills, or posts every matching finding when `No limit` is selected (`null`).
+- Full Storage: LiveReview saves every AI and SAST finding in Postgres before any comments are withheld.
+- Unchanged PR Description: LiveReview keeps `livereview:controls` and `livereview:results` unchanged in the PR description.
+- Simple Summary Comment: The summary comment shows max 2 or 3 unposted rows with `Source` (`AI` or `SAST (tool name)`), clickable `Line`, `Category`, and `Severity`.
+- Zero Extra AI Cost: Go code builds the held table directly from saved fields without calling an LLM.
+- Action Links: The summary comment provides `Post remaining comments` and `View all findings in LiveReview` links.
+- Multiple Iterations: Only the newest review summary stays open, and older review summaries collapse into closed dropdowns.
+
 ---
 
 ## 9. Version Stability & Rule Tracking

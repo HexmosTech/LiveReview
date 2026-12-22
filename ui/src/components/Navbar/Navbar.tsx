@@ -34,6 +34,7 @@ type NavbarBillingStatusResponse = {
         loc_used_month: number;
         tool_credits_used_month?: number;
         tool_credits_limit_month?: number;
+        trial_readonly?: boolean;
         trial_active?: boolean;
         trial_ends_at?: string | null;
         trial_can_cancel?: boolean;
@@ -57,6 +58,7 @@ type NavbarQuotaStatusResponse = {
     envelope?: {
         usage_pct?: number;
         blocked?: boolean;
+        trial_readonly?: boolean;
         loc_used_month?: number;
         loc_limit_month?: number;
         billing_period_end?: string;
@@ -157,6 +159,7 @@ type BillingChipState = {
     usagePct: number;
     customerState: string;
     blocked: boolean;
+    trialReadonly: boolean;
     locUsed: number;
     locLimit: number;
     toolCreditsUsed: number;
@@ -225,6 +228,7 @@ const BillingChip: React.FC = () => {
                 usagePct,
                 customerState: 'none',
                 blocked: Boolean(quota.envelope.blocked),
+                trialReadonly: Boolean(quota.envelope.trial_readonly),
                 locUsed,
                 locLimit,
                 toolCreditsUsed: 0,
@@ -284,6 +288,7 @@ const BillingChip: React.FC = () => {
             usagePct: Math.max(0, Math.round(quota?.envelope?.usage_pct ?? fallbackPct)),
             customerState: String(upgrade?.request?.customer_state || 'none').trim().toLowerCase(),
             blocked: Boolean(quota?.envelope?.blocked),
+            trialReadonly: Boolean(quota?.envelope?.trial_readonly || billing.billing.trial_readonly),
             locUsed,
             locLimit,
             toolCreditsUsed,
@@ -336,26 +341,30 @@ const BillingChip: React.FC = () => {
     // nudge the first time they cross into warning/exhausted/blocked territory.
     useEffect(() => {
         if (!chip) return;
-        const level: 'blocked' | 'exhausted' | 'warning' | null = chip.blocked
-            ? 'blocked'
-            : chip.usagePct >= 100
-                ? 'exhausted'
-                : chip.usagePct >= 90
-                    ? 'warning'
-                    : null;
+        const level: 'trial-readonly' | 'blocked' | 'exhausted' | 'warning' | null = chip.trialReadonly
+            ? 'trial-readonly'
+            : chip.blocked
+                ? 'blocked'
+                : chip.usagePct >= 100
+                    ? 'exhausted'
+                    : chip.usagePct >= 90
+                        ? 'warning'
+                        : null;
 
-        (['blocked', 'exhausted', 'warning'] as const).forEach((l) => {
+        (['trial-readonly', 'blocked', 'exhausted', 'warning'] as const).forEach((l) => {
             if (l !== level) dispatch(dismissNotification(`quota-${l}`));
         });
         if (!level) return;
 
         const locLimitText = chip.locLimit > 0 ? chip.locLimit.toLocaleString() : 'N/A';
-        const messages: Record<'blocked' | 'exhausted' | 'warning', string> = {
+        const messages: Record<'trial-readonly' | 'blocked' | 'exhausted' | 'warning', string> = {
+            'trial-readonly': 'This organization is in trial read-only mode. Upgrade from Subscription Management to continue triggering reviews.',
             blocked: `Monthly LOC quota exceeded (${chip.locUsed.toLocaleString()} / ${locLimitText} LOC). Reviews are blocked until quota resets or you upgrade.`,
             exhausted: `You've used all ${locLimitText} LOC this month. Upgrade to continue reviewing without interruption.`,
             warning: `You've used ${chip.locUsed.toLocaleString()} of ${locLimitText} LOC (${chip.usagePct}%) this month.`,
         };
-        const titles: Record<'blocked' | 'exhausted' | 'warning', string> = {
+        const titles: Record<'trial-readonly' | 'blocked' | 'exhausted' | 'warning', string> = {
+            'trial-readonly': 'Trial Read-Only Active',
             blocked: 'Quota Exceeded',
             exhausted: 'Monthly Limit Reached',
             warning: 'LOC Usage Nearing Limit',
@@ -456,11 +465,15 @@ const BillingChip: React.FC = () => {
                         </div>
                     )}
                     {/* LOC Warning / Blocked Banner */}
-                    {chip.blocked && (
+                    {(chip.trialReadonly || chip.blocked) && (
                         <div className="mt-2 rounded bg-red-950/60 border border-red-500/60 p-2 text-[11px]">
-                            <p className="text-red-200 font-semibold">⛔ Monthly LOC Quota Exceeded</p>
+                            <p className="text-red-200 font-semibold">
+                                {chip.trialReadonly ? '⛔ Trial Read-Only Active' : '⛔ Monthly LOC Quota Exceeded'}
+                            </p>
                             <p className="text-red-300/90 mt-0.5">
-                                You've used {chip.locUsed.toLocaleString()} of {chip.locLimit > 0 ? chip.locLimit.toLocaleString() : 'N/A'} LOC. Reviews are blocked until quota resets.
+                                {chip.trialReadonly
+                                    ? 'This organization is in trial read-only mode. Upgrade from Subscription Management to continue triggering reviews.'
+                                    : `You've used ${chip.locUsed.toLocaleString()} of ${chip.locLimit > 0 ? chip.locLimit.toLocaleString() : 'N/A'} LOC. Reviews are blocked until quota resets.`}
                             </p>
                             <div className="mt-2 flex items-center gap-2">
                                 {isCloudMode() && (
