@@ -7,11 +7,13 @@ import { useOrgContext } from '../../hooks/useOrgContext';
 
 type WithholdSource = 'sast' | 'both' | 'ai';
 type SevLevel = 'info' | 'warning' | 'critical';
+type ConfLevel = 'low' | 'medium' | 'high';
 
 interface PriorityRule {
     ruleId: string;
     category: string;
     severities: SevLevel[];
+    confidences: ConfLevel[];
 }
 
 interface StoredLegacyRule {
@@ -20,6 +22,8 @@ interface StoredLegacyRule {
     category?: string;
     minSev?: SevLevel;
     severities?: SevLevel[];
+    minConf?: ConfLevel;
+    confidences?: ConfLevel[];
 }
 
 interface UndoState {
@@ -31,6 +35,7 @@ interface StoredConfig {
     enabled: boolean;
     source: WithholdSource;
     cap: number | null;
+    showAdvanced?: boolean;
     showSeverity?: boolean;
     rules: PriorityRule[];
 }
@@ -51,6 +56,12 @@ const SEV_OPTIONS: { id: SevLevel; label: string }[] = [
     { id: 'critical', label: 'Critical' },
 ];
 
+const CONF_OPTIONS: { id: ConfLevel; label: string }[] = [
+    { id: 'low', label: 'Low' },
+    { id: 'medium', label: 'Medium' },
+    { id: 'high', label: 'High' },
+];
+
 // Matches IssueFilterBar.tsx active tints; unselected chips stay readable for WCAG AA contrast.
 const CHIP_FOCUS_CLASS =
     'focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60 focus-visible:z-10';
@@ -63,6 +74,11 @@ const SEV_CHIP_ACTIVE: Record<SevLevel, string> = {
     warning: 'border-amber-400/50 bg-amber-500/[0.15] text-amber-200 hover:bg-amber-500/20 font-semibold',
     critical: 'border-red-400/50 bg-red-500/[0.15] text-red-200 hover:bg-red-500/20 font-semibold',
 };
+const CONF_CHIP_ACTIVE: Record<ConfLevel, string> = {
+    low: 'border-slate-400/50 bg-slate-500/20 text-slate-100 hover:bg-slate-500/25 font-semibold',
+    medium: 'border-blue-400/50 bg-blue-500/[0.15] text-blue-200 hover:bg-blue-500/20 font-semibold',
+    high: 'border-emerald-400/50 bg-emerald-500/[0.15] text-emerald-200 hover:bg-emerald-500/20 font-semibold',
+};
 
 const DEFAULT_ENABLED = false;
 const DEFAULT_SOURCE: WithholdSource = 'sast';
@@ -72,16 +88,16 @@ let ruleIdSeq = 0;
 const makeRuleId = (): string => `rule-${Date.now()}-${++ruleIdSeq}`;
 
 const DEFAULT_RULES: PriorityRule[] = [
-    { ruleId: 'default-security', category: 'Security', severities: ['warning', 'critical'] },
-    { ruleId: 'default-correctness', category: 'Correctness', severities: ['warning', 'critical'] },
-    { ruleId: 'default-reliability', category: 'Reliability', severities: ['warning', 'critical'] },
-    { ruleId: 'default-compliance', category: 'Compliance & Governance', severities: ['warning', 'critical'] },
-    { ruleId: 'default-performance', category: 'Performance', severities: ['warning', 'critical'] },
-    { ruleId: 'default-scalability', category: 'Scalability', severities: ['warning', 'critical'] },
-    { ruleId: 'default-cost', category: 'Cost', severities: ['critical'] },
-    { ruleId: 'default-architecture', category: 'Architecture', severities: ['critical'] },
-    { ruleId: 'default-maintainability', category: 'Maintainability', severities: ['critical'] },
-    { ruleId: 'default-devex', category: 'Developer Experience', severities: ['critical'] },
+    { ruleId: 'default-security', category: 'Security', severities: ['warning', 'critical'], confidences: ['medium', 'high'] },
+    { ruleId: 'default-correctness', category: 'Correctness', severities: ['warning', 'critical'], confidences: ['medium', 'high'] },
+    { ruleId: 'default-reliability', category: 'Reliability', severities: ['warning', 'critical'], confidences: ['medium', 'high'] },
+    { ruleId: 'default-compliance', category: 'Compliance & Governance', severities: ['warning', 'critical'], confidences: ['medium', 'high'] },
+    { ruleId: 'default-performance', category: 'Performance', severities: ['warning', 'critical'], confidences: ['medium', 'high'] },
+    { ruleId: 'default-scalability', category: 'Scalability', severities: ['warning', 'critical'], confidences: ['medium', 'high'] },
+    { ruleId: 'default-cost', category: 'Cost', severities: ['warning', 'critical'], confidences: ['medium', 'high'] },
+    { ruleId: 'default-architecture', category: 'Architecture', severities: ['warning', 'critical'], confidences: ['medium', 'high'] },
+    { ruleId: 'default-maintainability', category: 'Maintainability', severities: ['warning', 'critical'], confidences: ['medium', 'high'] },
+    { ruleId: 'default-devex', category: 'Developer Experience', severities: ['warning', 'critical'], confidences: ['medium', 'high'] },
 ];
 
 const CATEGORY_NAMES = DEFAULT_RULES.map((r) => r.category);
@@ -93,17 +109,26 @@ const expandLegacyMinSev = (minSev: SevLevel): SevLevel[] => {
     return ['critical'];
 };
 
+const expandLegacyMinConf = (minConf: ConfLevel): ConfLevel[] => {
+    if (minConf === 'low') return ['low', 'medium', 'high'];
+    if (minConf === 'medium') return ['medium', 'high'];
+    return ['high'];
+};
+
 const findShadowedForCandidate = (
     rules: PriorityRule[],
     idx: number,
     category: string,
-    severities: SevLevel[]
+    severities: SevLevel[],
+    confidences: ConfLevel[],
+    includeConfidence: boolean
 ): number | null => {
     for (let i = 0; i < idx; i++) {
         const earlier = rules[i];
         if (
             earlier.category === category &&
-            severities.every((sev) => earlier.severities.includes(sev))
+            severities.every((sev) => earlier.severities.includes(sev)) &&
+            (!includeConfidence || confidences.every((conf) => earlier.confidences.includes(conf)))
         ) {
             return i;
         }
@@ -111,19 +136,43 @@ const findShadowedForCandidate = (
     return null;
 };
 
-const findShadowedBy = (rules: PriorityRule[], idx: number): number | null =>
-    findShadowedForCandidate(rules, idx, rules[idx].category, rules[idx].severities);
+const findShadowedBy = (
+    rules: PriorityRule[],
+    idx: number,
+    includeConfidence: boolean
+): number | null =>
+    findShadowedForCandidate(
+        rules,
+        idx,
+        rules[idx].category,
+        rules[idx].severities,
+        rules[idx].confidences,
+        includeConfidence
+    );
 
-const pickDefaultNewRule = (rules: PriorityRule[]): Omit<PriorityRule, 'ruleId'> => {
+const pickDefaultNewRule = (
+    rules: PriorityRule[],
+    includeConfidence: boolean
+): Omit<PriorityRule, 'ruleId'> => {
     const candidates: SevLevel[][] = [['warning'], ['info'], ['critical']];
+    const defaultConfs: ConfLevel[] = ['medium', 'high'];
     for (const severities of candidates) {
         for (const category of CATEGORY_NAMES) {
-            if (findShadowedForCandidate(rules, rules.length, category, severities) === null) {
-                return { category, severities };
+            if (
+                findShadowedForCandidate(
+                    rules,
+                    rules.length,
+                    category,
+                    severities,
+                    defaultConfs,
+                    includeConfidence
+                ) === null
+            ) {
+                return { category, severities, confidences: [...defaultConfs] };
             }
         }
     }
-    return { category: 'Security', severities: ['info'] };
+    return { category: 'Security', severities: ['info'], confidences: ['low', 'medium', 'high'] };
 };
 
 // Summaries match the three pillars in hexmoshomepage/components/livereview/git-lrc/data.ts.
@@ -191,13 +240,20 @@ const categoryDetailsHint = (label: string): string => {
 };
 
 const cloneDefaultRules = () =>
-    DEFAULT_RULES.map((r) => ({ ...r, severities: [...r.severities] }));
+    DEFAULT_RULES.map((r) => ({
+        ...r,
+        severities: [...r.severities],
+        confidences: [...r.confidences],
+    }));
 
 const isWithholdSource = (value: unknown): value is WithholdSource =>
     value === 'sast' || value === 'both' || value === 'ai';
 
 const isSevLevel = (value: unknown): value is SevLevel =>
     value === 'info' || value === 'warning' || value === 'critical';
+
+const isConfLevel = (value: unknown): value is ConfLevel =>
+    value === 'low' || value === 'medium' || value === 'high';
 
 const loadStored = (storageKey: string): StoredConfig => {
     const fallback: StoredConfig = {
@@ -231,10 +287,20 @@ const loadStored = (storageKey: string): StoredConfig => {
                         : isSevLevel(item.minSev)
                         ? expandLegacyMinSev(item.minSev)
                         : ['warning', 'critical'];
+                const parsedConfs = Array.isArray(item.confidences)
+                    ? Array.from(new Set(item.confidences.filter(isConfLevel)))
+                    : [];
+                const confidences: ConfLevel[] =
+                    parsedConfs.length > 0
+                        ? parsedConfs
+                        : isConfLevel(item.minConf)
+                        ? expandLegacyMinConf(item.minConf)
+                        : ['medium', 'high'];
                 restored.push({
                     ruleId,
                     category,
                     severities,
+                    confidences,
                 });
             }
         }
@@ -247,7 +313,12 @@ const loadStored = (storageKey: string): StoredConfig => {
                     : typeof parsed.cap === 'number'
                     ? Math.max(1, Math.round(parsed.cap))
                     : DEFAULT_CAP,
-            showSeverity: typeof parsed.showSeverity === 'boolean' ? parsed.showSeverity : false,
+            showAdvanced:
+                typeof parsed.showAdvanced === 'boolean'
+                    ? parsed.showAdvanced
+                    : typeof parsed.showSeverity === 'boolean'
+                    ? parsed.showSeverity
+                    : false,
             rules: restored.length > 0 ? restored : cloneDefaultRules(),
         };
     } catch {
@@ -300,7 +371,7 @@ const PRCommentsTab: React.FC = () => {
     const [cap, setCap] = useState<number | null>(DEFAULT_CAP);
     const [lastCap, setLastCap] = useState<number>(DEFAULT_CAP);
     const [capDraft, setCapDraft] = useState<string>(String(DEFAULT_CAP));
-    const [showSeverity, setShowSeverity] = useState<boolean>(false);
+    const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
     const [rules, setRules] = useState<PriorityRule[]>(cloneDefaultRules);
     const [dragIdx, setDragIdx] = useState<number | null>(null);
     const [dropIdx, setDropIdx] = useState<number | null>(null);
@@ -371,7 +442,7 @@ const PRCommentsTab: React.FC = () => {
         const restored = saved.cap ?? DEFAULT_CAP;
         setLastCap(restored);
         setCapDraft(String(restored));
-        setShowSeverity(Boolean(saved.showSeverity));
+        setShowAdvanced(Boolean(saved.showAdvanced));
         setRules(saved.rules);
         setEditingRuleId(null);
         setLastUndo(null);
@@ -391,7 +462,7 @@ const PRCommentsTab: React.FC = () => {
 
     const updateRule = (
         ruleId: string,
-        patch: Partial<Pick<PriorityRule, 'category' | 'severities'>>
+        patch: Partial<Pick<PriorityRule, 'category' | 'severities' | 'confidences'>>
     ) => {
         if (!controlsActive) return;
         setRules((prev) => prev.map((r) => (r.ruleId === ruleId ? { ...r, ...patch } : r)));
@@ -412,6 +483,21 @@ const PRCommentsTab: React.FC = () => {
         updateRule(ruleId, { severities: nextSeverities });
     };
 
+    const toggleRuleConfidence = (ruleId: string, conf: ConfLevel) => {
+        if (!controlsActive) return;
+        const target = rules.find((r) => r.ruleId === ruleId);
+        if (!target) return;
+        const hasConf = target.confidences.includes(conf);
+        if (hasConf && target.confidences.length <= 1) {
+            notify.info('Keep at least one confidence selected.');
+            return;
+        }
+        const nextConfidences = hasConf
+            ? target.confidences.filter((c) => c !== conf)
+            : [...target.confidences, conf];
+        updateRule(ruleId, { confidences: nextConfidences });
+    };
+
     const removeRule = (idx: number) => {
         if (!controlsActive || rules.length <= 1) return;
         const target = rules[idx];
@@ -424,7 +510,7 @@ const PRCommentsTab: React.FC = () => {
         if (!controlsActive) return;
         const nextRule: PriorityRule = {
             ruleId: makeRuleId(),
-            ...pickDefaultNewRule(rules),
+            ...pickDefaultNewRule(rules, showAdvanced),
         };
         pendingScrollRuleId.current = nextRule.ruleId;
         setLastUndo({ label: `Added P${rules.length + 1} ${nextRule.category}.`, rules });
@@ -453,7 +539,7 @@ const PRCommentsTab: React.FC = () => {
             enabled,
             source,
             cap,
-            showSeverity,
+            showAdvanced,
             rules,
         };
         if (cap !== null) setCapDraft(String(cap));
@@ -479,7 +565,7 @@ const PRCommentsTab: React.FC = () => {
         setCap(DEFAULT_CAP);
         setLastCap(DEFAULT_CAP);
         setCapDraft(String(DEFAULT_CAP));
-        setShowSeverity(false);
+        setShowAdvanced(false);
         setRules(cloneDefaultRules());
         setEditingRuleId(null);
         setLastUndo(null);
@@ -559,7 +645,7 @@ const PRCommentsTab: React.FC = () => {
                                                 enabled: false,
                                                 source,
                                                 cap,
-                                                showSeverity,
+                                                showAdvanced,
                                                 rules,
                                             };
                                             localStorage.setItem(storageKey, JSON.stringify(payload));
@@ -730,11 +816,11 @@ const PRCommentsTab: React.FC = () => {
                         <p className="text-sm text-slate-300 mt-0.5">
                             Higher rows post first. Drag or use arrows to reorder.
                         </p>
-                        {showSeverity && (
-                            <p className="text-sm text-slate-300 mt-0.5">
-                                Only selected severities post on code lines. Unselected ones stay saved in LiveReview unless a lower row selects them.
-                            </p>
-                        )}
+                        <p className="text-sm text-slate-300 mt-0.5">
+                            {showAdvanced
+                                ? 'Only selected confidence and severity levels post on code lines. Unselected ones stay saved in LiveReview unless a lower row selects them.'
+                                : 'Only selected severities post on code lines. Unselected ones stay saved in LiveReview unless a lower row selects them.'}
+                        </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-3 shrink-0">
                         <div
@@ -745,21 +831,21 @@ const PRCommentsTab: React.FC = () => {
                             <button
                                 type="button"
                                 disabled={!controlsActive}
-                                aria-pressed={!showSeverity}
-                                onClick={() => setShowSeverity(false)}
+                                aria-pressed={!showAdvanced}
+                                onClick={() => setShowAdvanced(false)}
                                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${CHIP_FOCUS_CLASS} ${
-                                    !showSeverity
+                                    !showAdvanced
                                         ? 'bg-blue-600 text-white shadow-sm'
                                         : 'text-slate-400 hover:text-white'
                                 } ${!controlsActive ? 'cursor-not-allowed' : 'cursor-pointer'}`}
                             >
                                 <span>Simple</span>
-                                <Tooltip content="Order categories only." position="auto">
+                                <Tooltip content="Choose Category and Severity per row." position="auto">
                                     <span
                                         role="img"
-                                        aria-label="Order categories only"
+                                        aria-label="Choose Category and Severity per row"
                                         className={`inline-flex h-4 w-4 items-center justify-center rounded-full border text-[10px] font-semibold ${
-                                            !showSeverity
+                                            !showAdvanced
                                                 ? 'border-white/40 text-white/90 bg-white/10'
                                                 : 'border-slate-600 text-slate-400 bg-slate-800/80'
                                         }`}
@@ -772,21 +858,21 @@ const PRCommentsTab: React.FC = () => {
                             <button
                                 type="button"
                                 disabled={!controlsActive}
-                                aria-pressed={showSeverity}
-                                onClick={() => setShowSeverity(true)}
+                                aria-pressed={showAdvanced}
+                                onClick={() => setShowAdvanced(true)}
                                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${CHIP_FOCUS_CLASS} ${
-                                    showSeverity
+                                    showAdvanced
                                         ? 'bg-blue-600 text-white shadow-sm'
                                         : 'text-slate-400 hover:text-white'
                                 } ${!controlsActive ? 'cursor-not-allowed' : 'cursor-pointer'}`}
                             >
                                 <span>Advanced</span>
-                                <Tooltip content="Show the Severity column to choose Info, Warning, or Critical per row." position="auto">
+                                <Tooltip content="Also show the Confidence column to choose Low, Medium, or High per row." position="auto">
                                     <span
                                         role="img"
-                                        aria-label="Show the Severity column"
+                                        aria-label="Also show the Confidence column"
                                         className={`inline-flex h-4 w-4 items-center justify-center rounded-full border text-[10px] font-semibold ${
-                                            showSeverity
+                                            showAdvanced
                                                 ? 'border-white/40 text-white/90 bg-white/10'
                                                 : 'border-slate-600 text-slate-400 bg-slate-800/80'
                                         }`}
@@ -809,23 +895,27 @@ const PRCommentsTab: React.FC = () => {
                 </div>
                 <div
                     className={`hidden lg:grid ${
-                        showSeverity
-                            ? 'lg:grid-cols-[minmax(0,1fr)_16.5rem_2.25rem]'
-                            : 'lg:grid-cols-[minmax(0,1fr)_2.25rem]'
+                        showAdvanced
+                            ? 'lg:grid-cols-[minmax(0,1fr)_14.5rem_16.5rem_2.25rem]'
+                            : 'lg:grid-cols-[minmax(0,1fr)_16.5rem_2.25rem]'
                     } lg:items-center lg:gap-4 px-3 py-2.5 rounded-t-md bg-slate-900/60 border-b border-slate-600 text-sm font-semibold text-slate-100`}
                 >
                     <span>Category</span>
-                    {showSeverity && (
+                    {showAdvanced && (
                         <div className="inline-flex items-center gap-1.5">
-                            <span>Severity</span>
-                            <InfoHint text={'How bad the impact is if the issue happens.\n\n• Critical: data loss, corruption, auth bypass, secrets, or wrong UI/billing info\n• Warning: real bug or risk, contained\n• Info: style notes or rare line guidance\n\nSelect any combination of severities for each row.'} />
+                            <span>Confidence</span>
+                            <InfoHint text={'How sure the finding is real.\n\n• High: unambiguous rule\n• Medium: plausible issue\n• Low: heuristic or generic check\n\nSelect any combination of confidence levels for each row.'} />
                         </div>
                     )}
+                    <div className="inline-flex items-center gap-1.5">
+                        <span>Severity</span>
+                        <InfoHint text={'How bad the impact is if the issue happens.\n\n• Critical: data loss, corruption, auth bypass, secrets, or wrong UI/billing info\n• Warning: real bug or risk, contained\n• Info: style notes or rare line guidance\n\nSelect any combination of severities for each row.'} />
+                    </div>
                     <span className="sr-only">Actions</span>
                 </div>
                 <div className="divide-y divide-slate-700" aria-disabled={!enabled}>
                     {rules.map((rule, idx) => {
-                        const shadowedIdx = findShadowedBy(rules, idx);
+                        const shadowedIdx = findShadowedBy(rules, idx, showAdvanced);
                         const isDragging = dragIdx === idx;
                         const showDropAbove = dropIdx === idx && dragIdx !== null && dragIdx > idx;
                         const showDropBelow = dropIdx === idx && dragIdx !== null && dragIdx < idx;
@@ -849,9 +939,9 @@ const PRCommentsTab: React.FC = () => {
                                     setDropIdx(null);
                                 }}
                                 className={`relative px-3 py-3.5 flex flex-col gap-3 lg:grid ${
-                                    showSeverity
-                                        ? 'lg:grid-cols-[minmax(0,1fr)_16.5rem_2.25rem]'
-                                        : 'lg:grid-cols-[minmax(0,1fr)_2.25rem]'
+                                    showAdvanced
+                                        ? 'lg:grid-cols-[minmax(0,1fr)_14.5rem_16.5rem_2.25rem]'
+                                        : 'lg:grid-cols-[minmax(0,1fr)_16.5rem_2.25rem]'
                                 } lg:items-center lg:gap-4 hover:bg-slate-700/25 transition-colors ${
                                     isDragging ? 'opacity-40' : ''
                                 }`}
@@ -949,7 +1039,7 @@ const PRCommentsTab: React.FC = () => {
                                                 <InfoHint text={categoryDetailsHint(rule.category)} />
                                             </span>
                                         </div>
-                                        {showSeverity && shadowedIdx !== null && (
+                                        {shadowedIdx !== null && (
                                             <p
                                                 className="text-xs text-amber-300 mt-1"
                                                 role="status"
@@ -960,7 +1050,46 @@ const PRCommentsTab: React.FC = () => {
                                     </div>
                                 </div>
 
-                                {showSeverity && (
+                                {showAdvanced && (
+                                <div className="flex flex-col gap-1.5">
+                                    <span className="text-xs font-semibold text-slate-300 lg:hidden">
+                                        Confidence
+                                    </span>
+                                    <div
+                                        className="grid grid-cols-3 gap-1.5 w-full"
+                                        role="group"
+                                        aria-label={`P${idx + 1} ${rule.category} confidences`}
+                                    >
+                                        {CONF_OPTIONS.map((opt) => {
+                                            const selected = rule.confidences.includes(opt.id);
+                                            const tipText = selected
+                                                ? `Click to remove ${opt.label}`
+                                                : `Click to include ${opt.label}`;
+                                            return (
+                                                <Tooltip key={opt.id} content={tipText} position="auto">
+                                                    <button
+                                                        type="button"
+                                                        disabled={!controlsActive}
+                                                        onClick={() =>
+                                                            toggleRuleConfidence(rule.ruleId, opt.id)
+                                                        }
+                                                        aria-pressed={selected}
+                                                        aria-label={`P${idx + 1} ${rule.category} confidence: ${opt.label}`}
+                                                        className={`inline-flex w-full min-h-[2.125rem] items-center justify-center rounded-md border px-2 text-xs font-medium whitespace-nowrap transition-colors ${CHIP_FOCUS_CLASS} ${
+                                                            selected
+                                                                ? CONF_CHIP_ACTIVE[opt.id]
+                                                                : CHIP_INACTIVE
+                                                        } ${!controlsActive ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+                                                    >
+                                                        {opt.label}
+                                                    </button>
+                                                </Tooltip>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                                )}
+
                                 <div className="flex flex-col gap-1.5">
                                     <span className="text-xs font-semibold text-slate-300 lg:hidden">
                                         Severity
@@ -998,7 +1127,6 @@ const PRCommentsTab: React.FC = () => {
                                         })}
                                     </div>
                                 </div>
-                                )}
 
                                 <div className="flex items-center justify-end shrink-0">
                                     <Tooltip
@@ -1053,7 +1181,9 @@ const PRCommentsTab: React.FC = () => {
                                                     rules,
                                                     idx,
                                                     name,
-                                                    rule.severities
+                                                    rule.severities,
+                                                    rule.confidences,
+                                                    showAdvanced
                                                 );
                                                 const hint =
                                                     coveredBy !== null
