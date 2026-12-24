@@ -1699,6 +1699,16 @@ func (s *Server) setupRoutes() {
 	orgGroup.GET("/tools", s.ListOrgTools)
 	orgGroup.PUT("/tools/:tool_id", s.UpdateOrgTool)
 
+	// PR comment withholding policy (org owner / super admin)
+	orgGroup.GET("/pr-comments-policy", s.GetOrgPRCommentsPolicy)
+	s.audited(orgGroup, echo.PUT, "/pr-comments-policy", auditlog.Spec{
+		Action:       auditlog.ActionSettingsPRComments,
+		Category:     auditlog.CategorySettings,
+		ResourceType: "setting",
+		Severity:     auditlog.SeverityWarning,
+		Sensitive:    true,
+	}, s.UpdateOrgPRCommentsPolicy)
+
 	// Organization creation - available to all authenticated users
 	protectedOrgsGroup.POST("/organizations", s.orgHandlers.CreateOrganization)
 
@@ -2109,6 +2119,13 @@ func (s *Server) setupRoutes() {
 	reviewsGroup.GET("/:id/policy-log", s.getReviewPolicyLog)
 	reviewsGroup.POST("/:id/force-approve", s.forceApproveReview)
 	reviewsGroup.POST("/:id/outcomes", s.markReviewOutcome)
+	s.audited(reviewsGroup, echo.POST, "/:id/comments/post-remaining", auditlog.Spec{
+		Action:          auditlog.ActionReviewCommentsPostRemaining,
+		Category:        auditlog.CategoryReview,
+		ResourceType:    "review",
+		ResourceIDParam: "id",
+		Severity:        auditlog.SeverityInfo,
+	}, s.PostRemainingReviewComments)
 
 	// Subscription endpoints (organization scoped)
 	subscriptionsHandler := NewSubscriptionsHandler(s.db)

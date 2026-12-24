@@ -159,20 +159,22 @@ To keep reviews fast and respect cloud runner limits:
 - **Unified Comment Experience**: Tool findings carry explicit tool attribution (`**Tool: <name>**`) alongside severity, category, and suggestions so developers see all static analysis feedback on the pull request.
 - **Post-Completion Coordination & Idempotency**: LiveReview deduplicates tool findings against AI findings before posting so PR and UI always agree, then posts PR comments **only after both the AI review and all inline tools succeed**, recording leaf JSONB per-comment markers (`tools_posted_to_provider` for posted comments, `tools_skipped_on_provider` for non-transient provider errors like `400`/`422`) so retries never duplicate comments.
 
-### 8.4 Withholding PR Comments and Summary Comment (Planned)
+### 8.4 Withholding PR Comments and Summary Comment
 
 To stop comment floods on Git providers, LiveReview withholds extra inline comments using one organization-level priority list for both AI and SAST findings.
 
-- Scope: One organization setting in Settings > Review > PR Comments, off by default until needed.
+- Scope: One organization setting in `Settings > Review > PR Comments` (stored in `public.orgs.settings->'pr_comments'`), off by default until needed. Only organization owners and super admins can view or update it (`PUT` requires a browser session and is audited).
 - Source Choice: Owners toggle `SAST` (on by default), `AI`, or both. At least one stays selected.
-- Priority List: An ordered first-match list (starting with the ten categories) with multi-select Severity choices (`Info`, `Warning`, `Critical`) per row (not boolean toggles). The same category can appear more than once with different severities.
-- Cascade Fill: Each comment matches the first qualifying row from `P1` down the list until the PR cap fills, or posts every matching finding when `No limit` is selected (`null`).
-- Full Storage: LiveReview saves every AI and SAST finding in Postgres before any comments are withheld.
+- Priority List: An ordered first-match list (starting with the ten categories, all defaulting to the right two chips: `Warning` + `Critical` and `Medium` + `High`). `Simple` mode shows `Category` and `Severity` (`Info`, `Warning`, `Critical`). `Advanced` mode also shows `Confidence` (`Low`, `Medium`, `High`) and matches both. The same category can appear more than once with different levels.
+- Cascade Fill: Each comment matches the first qualifying row from `P1` down the list until the PR cap fills, or posts every matching finding when `No limit` is selected (`null`). `alreadyPostedCount` is always subtracted from `Cap` across sequential tool runs, including when `source` is `sast`.
+- Full Storage: LiveReview saves every AI and SAST finding in Postgres before any comments are withheld. PR-review-only scope leaves CLI reviews untouched.
 - Unchanged PR Description: LiveReview keeps `livereview:controls` and `livereview:results` unchanged in the PR description.
-- Simple Summary Comment: The summary comment shows max 2 or 3 unposted rows with `Source` (`AI` or `SAST (tool name)`), clickable `Line`, `Category`, and `Severity`.
-- Zero Extra AI Cost: Go code builds the held table directly from saved fields without calling an LLM.
-- Action Links: The summary comment provides `Post remaining comments` and `View all findings in LiveReview` links.
-- Multiple Iterations: Only the newest review summary stays open, and older review summaries collapse into closed dropdowns.
+- Summary Comment Layout: Keeps the AI `Overview`, `Technical Highlights`, and `Impact` sections unchanged, adds one line `Posted X of Y comments inline · Z held back`, and puts a closed arrow `<details><summary>View withheld comments (Z)</summary>` below with:
+  - Short explanation (`Showing the top N of Z held back.`).
+  - Table with `Source` (`AI` or `SAST (<tool>)`), clickable `Line`, `Category`, `Severity`, and a linked `[+M more withheld comments]` row (`?view=withheld&skip=N`).
+  - Two emoji lines below the table: `🔍 View all Z withheld comments` (`?view=withheld`) and `📤 Post remaining Z comments` (`?action=post-remaining`), followed by `Review #<id>`.
+- Zero Extra AI Cost: Go code builds the withheld block directly from saved fields without calling an LLM.
+- Planned Follow-ups: Wire the active filter chip bar (`Withheld on PR ×`, `Skipping top N ×`, `Clear`) in `ReviewDetail.tsx` with browser Back support, and wire background River dispatch for `POST /api/v1/reviews/:id/comments/post-remaining`.
 
 ---
 

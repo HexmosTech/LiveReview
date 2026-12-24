@@ -18,7 +18,7 @@ Use this when pull requests receive many comments, especially with SAST tools en
 
 ## Current status
 
-Preview mode only: changes save in the browser (`localStorage`) until the backend endpoint is connected.
+Saved per organization in Postgres (`orgs.settings->'pr_comments'`) via `GET` and `PUT /api/v1/orgs/:org_id/pr-comments-policy`. Only organization owners and super admins can view or update this page (updates require a browser session and are audited).
 
 ## Who can access it
 

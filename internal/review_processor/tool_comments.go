@@ -15,10 +15,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/livereview/internal/commentpolicy"
 	"github.com/livereview/internal/logging"
 	"github.com/livereview/internal/providers"
 	reviewpkg "github.com/livereview/internal/review"
 	"github.com/livereview/pkg/models"
+	cpstore "github.com/livereview/storage/commentpolicy"
 )
 
 // ToolPostConfig configures PR comment posting for classified SAST tool findings.
@@ -27,8 +29,10 @@ type ToolPostConfig struct {
 	PostingID      string
 	ReviewURL      string
 	ChangedDiffs   []*models.CodeDiff
-	PacingDelay    time.Duration
-	MaxRetries     int
+	PacingDelay          time.Duration
+	MaxRetries           int
+	SkipPolicy           bool // Bypass org withholding policy (used by explicit "Post remaining comments" action).
+	DeferWithheldSummary bool // Skip posting a separate withheld summary (caller posts one combined summary).
 }
 
 // MergeAndDedupeReviewComments merges AI comments and static tool comments in memory,
@@ -239,6 +243,7 @@ func PostToolCommentsToProvider(
 	}
 
 	// Hydrate provider state (e.g. GitLab projectID) and canonical posting ID from the full MR/PR URL.
+	fileLinkBaseURL := ""
 	if reviewURL != "" {
 		mrDetails, mrErr := provider.GetMergeRequestDetails(ctx, reviewURL)
 		if mrErr != nil {
@@ -248,6 +253,7 @@ func PostToolCommentsToProvider(
 			if resolved := providers.ResolveMRID(mrDetails); resolved != "" {
 				cfg.PostingID = resolved
 			}
+			fileLinkBaseURL = buildFileLinkBaseURL(reviewURL, mrDetails.SourceBranch)
 		}
 	}
 	if cfg.PostingID == "" {
@@ -261,7 +267,111 @@ func PostToolCommentsToProvider(
 		}
 	}
 
-	postToolCommentsWithProvider(ctx, db, orgID, reviewID, comments, cfg, providerCfg.Type, provider, eventSink)
+	postToolCommentsWithProvider(ctx, db, orgID, reviewID, comments, cfg, providerCfg.Type, provider, fileLinkBaseURL, eventSink)
+}
+
+// PostCombinedSummaryComment posts a single PR summary comment (AI summary + optional
+// withheld-comments block) after both AI and SAST posting finish.
+func PostCombinedSummaryComment(
+	ctx context.Context,
+	db *sql.DB,
+	reviewID int64,
+	cfg ToolPostConfig,
+	aiSummary string,
+	allComments []*models.ReviewComment,
+) {
+	reviewURL := strings.TrimSpace(cfg.ReviewURL)
+	if cfg.ProviderConfig == nil || cfg.ProviderConfig.Type == "" || cfg.ProviderConfig.Type == "cli" || (cfg.PostingID == "" && reviewURL == "") {
+		return
+	}
+	providerCfg := *cfg.ProviderConfig
+	clonedConfig := make(map[string]interface{}, len(providerCfg.Config)+1)
+	for k, v := range providerCfg.Config {
+		clonedConfig[k] = v
+	}
+	providerCfg.Config = clonedConfig
+	if repoURL, _ := providerCfg.Config["repo_url"].(string); repoURL == "" && providerCfg.URL != "" {
+		providerCfg.Config["repo_url"] = providerCfg.URL
+	}
+
+	provider, err := reviewpkg.NewStandardProviderFactory().CreateProvider(ctx, providerCfg)
+	if err != nil {
+		log.Printf("[WARN] PostCombinedSummaryComment: failed to create provider for review %d: %v", reviewID, err)
+		return
+	}
+	fileLinkBaseURL := ""
+	if reviewURL != "" {
+		if mrDetails, mrErr := provider.GetMergeRequestDetails(ctx, reviewURL); mrErr == nil && mrDetails != nil {
+			if resolved := providers.ResolveMRID(mrDetails); resolved != "" {
+				cfg.PostingID = resolved
+			}
+			fileLinkBaseURL = buildFileLinkBaseURL(reviewURL, mrDetails.SourceBranch)
+		}
+	}
+	if cfg.PostingID == "" {
+		return
+	}
+
+	var withheld []*models.ReviewComment
+	postedInline := 0
+	for _, c := range allComments {
+		if c == nil || c.IsInternal {
+			continue
+		}
+		if strings.EqualFold(c.DeliveryStatus, "withheld") {
+			withheld = append(withheld, c)
+		} else {
+			postedInline++
+		}
+	}
+
+	summaryContent := aiSummary
+	if len(withheld) > 0 {
+		reviewLink := ""
+		if db != nil {
+			var prodURL sql.NullString
+			if err := db.QueryRowContext(ctx, `SELECT livereview_prod_url FROM instance_details LIMIT 1`).Scan(&prodURL); err == nil {
+				if trimmed := strings.TrimRight(strings.TrimSpace(prodURL.String), "/"); trimmed != "" {
+					reviewLink = fmt.Sprintf("%s/#/reviews/%d", trimmed, reviewID)
+				}
+			}
+		}
+		summaryContent += commentpolicy.FormatWithheldSummaryWithOptions(withheld, commentpolicy.SummaryOptions{
+			ReviewID:        strconv.FormatInt(reviewID, 10),
+			ReviewURL:       reviewLink,
+			FileLinkBaseURL: fileLinkBaseURL,
+			TotalFindings:   len(allComments),
+			PostedInline:    postedInline,
+			MaxRows:         commentpolicy.DefaultMaxSummaryRows,
+		})
+	}
+	if strings.TrimSpace(summaryContent) == "" {
+		return
+	}
+	summaryComment := &models.ReviewComment{
+		FilePath: "",
+		Line:     0,
+		Content:  summaryContent,
+		Category: "summary",
+	}
+	if err := provider.PostComment(ctx, cfg.PostingID, summaryComment); err != nil {
+		log.Printf("[WARN] PostCombinedSummaryComment: failed to post summary comment for review %d: %v", reviewID, err)
+	}
+}
+
+func buildFileLinkBaseURL(reviewURL, ref string) string {
+	u := strings.TrimSpace(reviewURL)
+	r := strings.TrimSpace(ref)
+	if u == "" || r == "" {
+		return ""
+	}
+	if idx := strings.Index(u, "/-/merge_requests/"); idx > 0 {
+		return u[:idx] + "/-/blob/" + r
+	}
+	if idx := strings.Index(u, "/pull/"); idx > 0 {
+		return u[:idx] + "/blob/" + r
+	}
+	return ""
 }
 
 type diffLineRange struct {
@@ -441,6 +551,7 @@ func postToolCommentsWithProvider(
 	cfg ToolPostConfig,
 	providerType string,
 	provider providers.Provider,
+	fileLinkBaseURL string,
 	eventSink logging.EventSink,
 ) {
 	if provider == nil || cfg.PostingID == "" || len(comments) == 0 {
@@ -449,8 +560,7 @@ func postToolCommentsWithProvider(
 
 	postedMarkers := loadPostedToolMarkers(ctx, db, orgID, reviewID)
 
-	toolOrder := make([]string, 0)
-	byTool := make(map[string][]*models.ReviewComment)
+	var pending []*models.ReviewComment
 	for _, c := range comments {
 		if c == nil {
 			continue
@@ -468,14 +578,64 @@ func postToolCommentsWithProvider(
 		if postedMarkers[normKey] || postedMarkers[commentPostMarkerKey(commentCopy)] {
 			continue
 		}
+		pending = append(pending, commentCopy)
+	}
+
+	if len(pending) == 0 {
+		return
+	}
+
+	var withheld []*models.ReviewComment
+	if !cfg.SkipPolicy && db != nil && orgID > 0 {
+		policy, err := cpstore.GetOrgPolicy(ctx, db, orgID)
+		if err != nil {
+			log.Printf("[WARN] PostToolCommentsToProvider: failed to load pr_comments policy for org=%d: %v", orgID, err)
+		} else if policy.Enabled && policy.AppliesToSource("sast") {
+			pending, withheld = policy.Apply(pending, "sast", len(postedMarkers))
+			if len(withheld) > 0 {
+				log.Printf("[INFO] PostToolCommentsToProvider: withholding %d SAST comment(s) for review %d (posting %d)",
+					len(withheld), reviewID, len(pending))
+				if eventSink != nil {
+					_ = eventSink.EmitLogEvent(ctx, reviewID, orgID, "info",
+						fmt.Sprintf("Withheld %d SAST findings from PR code lines per org policy", len(withheld)), "")
+				}
+			}
+			if err := persistCommentDeliveryStatuses(ctx, db, orgID, reviewID, pending, withheld); err != nil {
+				log.Printf("[WARN] PostToolCommentsToProvider: failed to persist delivery_status for review=%d: %v", reviewID, err)
+			}
+			// Propagate delivery_status back onto caller's comment pointers so later
+			// status-completion writes in ProcessManualReview do not overwrite it.
+			statusByKey := make(map[string]string, len(pending)+len(withheld))
+			for _, c := range pending {
+				if c != nil {
+					statusByKey[commentPostMarkerKey(c)] = "posted"
+				}
+			}
+			for _, c := range withheld {
+				if c != nil {
+					if k := commentPostMarkerKey(c); statusByKey[k] == "" {
+						statusByKey[k] = "withheld"
+					}
+				}
+			}
+			for _, orig := range comments {
+				if orig != nil {
+					if st := statusByKey[commentPostMarkerKey(orig)]; st != "" {
+						orig.DeliveryStatus = st
+					}
+				}
+			}
+		}
+	}
+
+	toolOrder := make([]string, 0)
+	byTool := make(map[string][]*models.ReviewComment)
+	for _, commentCopy := range pending {
+		normKey := strings.ToLower(strings.TrimSpace(commentCopy.ToolName))
 		if _, exists := byTool[normKey]; !exists {
 			toolOrder = append(toolOrder, normKey)
 		}
 		byTool[normKey] = append(byTool[normKey], commentCopy)
-	}
-
-	if len(toolOrder) == 0 {
-		return
 	}
 
 	for _, normKey := range toolOrder {
@@ -501,6 +661,38 @@ func postToolCommentsWithProvider(
 			if eventSink != nil {
 				_ = eventSink.EmitLogEvent(ctx, reviewID, orgID, "warn",
 					fmt.Sprintf("Failed to post %s comments to pull request", strings.ToUpper(displayToolName)), "")
+			}
+		}
+	}
+
+	if len(withheld) > 0 && !cfg.DeferWithheldSummary && ctx.Err() == nil {
+		reviewLink := ""
+		if db != nil {
+			var prodURL sql.NullString
+			if err := db.QueryRowContext(ctx, `SELECT livereview_prod_url FROM instance_details LIMIT 1`).Scan(&prodURL); err == nil {
+				if trimmed := strings.TrimRight(strings.TrimSpace(prodURL.String), "/"); trimmed != "" {
+					reviewLink = fmt.Sprintf("%s/#/reviews/%d", trimmed, reviewID)
+				}
+			}
+		}
+		summaryText := commentpolicy.FormatWithheldSummaryWithOptions(withheld, commentpolicy.SummaryOptions{
+			ReviewID:        strconv.FormatInt(reviewID, 10),
+			ReviewURL:       reviewLink,
+			FileLinkBaseURL: fileLinkBaseURL,
+			TotalFindings:   len(comments),
+			PostedInline:    len(postedMarkers) + len(pending),
+			PostedSAST:      len(postedMarkers) + len(pending),
+			MaxRows:         commentpolicy.DefaultMaxSummaryRows,
+		})
+		if summaryText != "" {
+			summaryComment := &models.ReviewComment{
+				FilePath: "",
+				Line:     0,
+				Content:  strings.TrimSpace(summaryText),
+				Category: "summary",
+			}
+			if err := provider.PostComment(ctx, cfg.PostingID, summaryComment); err != nil {
+				log.Printf("[WARN] PostToolCommentsToProvider: failed to post withheld summary comment for review %d: %v", reviewID, err)
 			}
 		}
 	}
@@ -716,4 +908,104 @@ func markToolMetadataMarker(ctx context.Context, db *sql.DB, orgID, reviewID int
 		WHERE id = $3 AND org_id = $4
 	`, sectionKey, normKey, reviewID, orgID)
 	return err
+}
+
+func persistCommentDeliveryStatuses(
+	ctx context.Context,
+	db *sql.DB,
+	orgID, reviewID int64,
+	posted, withheld []*models.ReviewComment,
+) error {
+	return PersistCommentDeliveryStatuses(ctx, db, orgID, reviewID, posted, withheld)
+}
+
+// PersistCommentDeliveryStatuses updates delivery_status ("posted" or "withheld")
+// on matching comments inside reviews.metadata->'review_result'->'comments'.
+func PersistCommentDeliveryStatuses(
+	ctx context.Context,
+	db *sql.DB,
+	orgID, reviewID int64,
+	posted, withheld []*models.ReviewComment,
+) error {
+	if db == nil || orgID <= 0 || reviewID <= 0 || (len(posted) == 0 && len(withheld) == 0) {
+		return nil
+	}
+
+	statusByKey := make(map[string]string, len(posted)+len(withheld))
+	for _, c := range posted {
+		if c != nil {
+			statusByKey[commentPostMarkerKey(c)] = "posted"
+		}
+	}
+	for _, c := range withheld {
+		if c != nil {
+			key := commentPostMarkerKey(c)
+			if statusByKey[key] == "" {
+				statusByKey[key] = "withheld"
+			}
+		}
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var rawResult []byte
+	err = tx.QueryRowContext(
+		ctx,
+		`SELECT metadata->'review_result' FROM public.reviews WHERE id = $1 AND org_id = $2 FOR UPDATE`,
+		reviewID, orgID,
+	).Scan(&rawResult)
+	if err != nil || len(rawResult) == 0 || string(rawResult) == "null" {
+		return nil
+	}
+
+	var resultObj map[string]json.RawMessage
+	if err := json.Unmarshal(rawResult, &resultObj); err != nil {
+		return err
+	}
+	rawComments, ok := resultObj["comments"]
+	if !ok || len(rawComments) == 0 {
+		return nil
+	}
+
+	var comments []*models.ReviewComment
+	if err := json.Unmarshal(rawComments, &comments); err != nil {
+		return err
+	}
+
+	changed := false
+	for _, c := range comments {
+		if c == nil {
+			continue
+		}
+		if st, found := statusByKey[commentPostMarkerKey(c)]; found && c.DeliveryStatus != st {
+			c.DeliveryStatus = st
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+
+	updatedComments, err := json.Marshal(comments)
+	if err != nil {
+		return err
+	}
+	resultObj["comments"] = updatedComments
+	updatedResult, err := json.Marshal(resultObj)
+	if err != nil {
+		return err
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE public.reviews
+		SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{review_result}', $1::jsonb, true)
+		WHERE id = $2 AND org_id = $3
+	`, updatedResult, reviewID, orgID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

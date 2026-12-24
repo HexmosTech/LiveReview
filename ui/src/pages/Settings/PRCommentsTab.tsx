@@ -4,6 +4,11 @@ import { notify } from '../../utils/notify';
 import { InfoHint } from '../../components/AutoApprove/InfoHint';
 import { TAXONOMY_CATEGORIES } from '../../components/AutoApprove/taxonomyHelp';
 import { useOrgContext } from '../../hooks/useOrgContext';
+import {
+    getPRCommentsPolicy,
+    putPRCommentsPolicy,
+    PRCommentPolicy,
+} from '../../api/prComments';
 
 type WithholdSource = 'sast' | 'both' | 'ai';
 type SevLevel = 'info' | 'warning' | 'critical';
@@ -377,8 +382,55 @@ const PRCommentsTab: React.FC = () => {
     const [dropIdx, setDropIdx] = useState<number | null>(null);
     const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
     const [lastUndo, setLastUndo] = useState<UndoState | null>(null);
+    const [saving, setSaving] = useState<boolean>(false);
+    const [loadingPolicy, setLoadingPolicy] = useState<boolean>(false);
     const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
     const pendingScrollRuleId = useRef<string | null>(null);
+
+    const toApiPolicy = (nextEnabled: boolean): PRCommentPolicy => ({
+        enabled: nextEnabled,
+        source,
+        cap,
+        mode: showAdvanced ? 'advanced' : 'simple',
+        rules: rules.map((r) => ({
+            rule_id: r.ruleId,
+            category: r.category,
+            severities: r.severities,
+            confidences: r.confidences,
+        })),
+    });
+
+    const applyPolicy = (saved: PRCommentPolicy) => {
+        setEnabled(Boolean(saved.enabled));
+        setSource(isWithholdSource(saved.source) ? saved.source : DEFAULT_SOURCE);
+        const nextCap =
+            saved.cap === null
+                ? null
+                : typeof saved.cap === 'number'
+                ? Math.max(1, Math.round(saved.cap))
+                : DEFAULT_CAP;
+        setCap(nextCap);
+        const restoredCap = nextCap ?? DEFAULT_CAP;
+        setLastCap(restoredCap);
+        setCapDraft(String(restoredCap));
+        setShowAdvanced(saved.mode === 'advanced');
+        if (Array.isArray(saved.rules) && saved.rules.length > 0) {
+            setRules(
+                saved.rules.map((r, idx) => {
+                    const filteredSevs = Array.isArray(r.severities) ? r.severities.filter(isSevLevel) : [];
+                    const filteredConfs = Array.isArray(r.confidences) ? r.confidences.filter(isConfLevel) : [];
+                    return {
+                        ruleId: r.rule_id || `rule-${idx + 1}`,
+                        category: r.category,
+                        severities: filteredSevs.length > 0 ? filteredSevs : ['warning', 'critical'],
+                        confidences: filteredConfs.length > 0 ? filteredConfs : ['medium', 'high'],
+                    };
+                })
+            );
+        } else {
+            setRules(cloneDefaultRules());
+        }
+    };
 
     const controlsActive = canEdit && enabled;
     const isSourceSelected = (id: SourceToggleKey) =>
@@ -435,18 +487,37 @@ const PRCommentsTab: React.FC = () => {
     };
 
     useEffect(() => {
-        const saved = loadStored(storageKey);
-        setEnabled(saved.enabled);
-        setSource(saved.source);
-        setCap(saved.cap);
-        const restored = saved.cap ?? DEFAULT_CAP;
-        setLastCap(restored);
-        setCapDraft(String(restored));
-        setShowAdvanced(Boolean(saved.showAdvanced));
-        setRules(saved.rules);
+        let cancelled = false;
         setEditingRuleId(null);
         setLastUndo(null);
-    }, [storageKey]);
+        if (!currentOrgId || !canEdit) {
+            return;
+        }
+        setLoadingPolicy(true);
+        getPRCommentsPolicy(currentOrgId)
+            .then((saved) => {
+                if (cancelled) return;
+                applyPolicy(saved);
+            })
+            .catch(() => {
+                if (cancelled) return;
+                const fallback = loadStored(storageKey);
+                setEnabled(fallback.enabled);
+                setSource(fallback.source);
+                setCap(fallback.cap);
+                const restored = fallback.cap ?? DEFAULT_CAP;
+                setLastCap(restored);
+                setCapDraft(String(restored));
+                setShowAdvanced(Boolean(fallback.showAdvanced));
+                setRules(fallback.rules);
+            })
+            .finally(() => {
+                if (!cancelled) setLoadingPolicy(false);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [currentOrgId, canEdit, storageKey]);
 
     const moveRule = (from: number, to: number) => {
         if (!controlsActive || from === to || to < 0 || to >= rules.length) return;
@@ -534,32 +605,33 @@ const PRCommentsTab: React.FC = () => {
         setLastUndo(null);
     };
 
-    const handleSave = () => {
-        const payload: StoredConfig = {
-            enabled,
-            source,
-            cap,
-            showAdvanced,
-            rules,
-        };
+    const handleSave = async () => {
+        if (!currentOrgId || !canEdit || saving) return;
+        const payload = toApiPolicy(enabled);
         if (cap !== null) setCapDraft(String(cap));
         setEditingRuleId(null);
         setLastUndo(null);
+        setSaving(true);
         try {
-            localStorage.setItem(storageKey, JSON.stringify(payload));
+            const saved = await putPRCommentsPolicy(currentOrgId, payload);
+            applyPolicy(saved);
             notify.success(
-                enabled
-                    ? `Saved (On, ${sourceSummary(source)}, ${
-                          cap === null ? 'no limit' : `cap ${cap}`
-                      }, ${rules.length} ${rules.length === 1 ? 'rule' : 'rules'}).`
+                saved.enabled
+                    ? `Saved (On, ${sourceSummary(saved.source)}, ${
+                          saved.cap === null ? 'no limit' : `cap ${saved.cap}`
+                      }, ${saved.rules.length} ${saved.rules.length === 1 ? 'rule' : 'rules'}).`
                     : 'Saved (Off).'
             );
-        } catch {
-            notify.error('Failed to save in this browser.');
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Failed to save PR comment policy.';
+            notify.error(msg);
+        } finally {
+            setSaving(false);
         }
     };
 
-    const handleReset = () => {
+    const handleReset = async () => {
+        if (saving) return;
         setEnabled(DEFAULT_ENABLED);
         setSource(DEFAULT_SOURCE);
         setCap(DEFAULT_CAP);
@@ -569,10 +641,30 @@ const PRCommentsTab: React.FC = () => {
         setRules(cloneDefaultRules());
         setEditingRuleId(null);
         setLastUndo(null);
-        try {
-            localStorage.removeItem(storageKey);
-        } catch {
-            // ignore storage errors
+        if (currentOrgId && canEdit) {
+            const defaultPayload: PRCommentPolicy = {
+                enabled: DEFAULT_ENABLED,
+                source: DEFAULT_SOURCE,
+                cap: DEFAULT_CAP,
+                mode: 'simple',
+                rules: cloneDefaultRules().map((r) => ({
+                    rule_id: r.ruleId,
+                    category: r.category,
+                    severities: r.severities,
+                    confidences: r.confidences,
+                })),
+            };
+            setSaving(true);
+            try {
+                const saved = await putPRCommentsPolicy(currentOrgId, defaultPayload);
+                applyPolicy(saved);
+                notify.success('Reset to default values.');
+            } catch (err) {
+                notify.error(err instanceof Error ? err.message : 'Failed to reset PR comment policy.');
+            } finally {
+                setSaving(false);
+            }
+            return;
         }
         notify.success('Reset to default values.');
     };
@@ -587,8 +679,8 @@ const PRCommentsTab: React.FC = () => {
                             <Button variant="outline" size="md" onClick={handleReset} disabled={!canEdit}>
                                 Reset defaults
                             </Button>
-                            <Button variant="primary" size="md" onClick={handleSave} disabled={!canEdit}>
-                                Save
+                            <Button variant="primary" size="md" onClick={handleSave} disabled={!canEdit || saving || loadingPolicy}>
+                                {saving ? 'Saving...' : 'Save'}
                             </Button>
                         </div>
                     )}
@@ -637,22 +729,20 @@ const PRCommentsTab: React.FC = () => {
                                 disabled={!canEdit}
                                 onChange={(next) => {
                                     setEnabled(next);
-                                    if (!next) {
+                                    if (!next && currentOrgId && canEdit) {
                                         setEditingRuleId(null);
                                         setLastUndo(null);
-                                        try {
-                                            const payload: StoredConfig = {
-                                                enabled: false,
-                                                source,
-                                                cap,
-                                                showAdvanced,
-                                                rules,
-                                            };
-                                            localStorage.setItem(storageKey, JSON.stringify(payload));
-                                            notify.success('Saved (Off).');
-                                        } catch {
-                                            notify.error('Failed to save in this browser.');
-                                        }
+                                        putPRCommentsPolicy(currentOrgId, toApiPolicy(false))
+                                            .then((saved) => {
+                                                applyPolicy(saved);
+                                                notify.success('Saved (Off).');
+                                            })
+                                            .catch((err) => {
+                                                setEnabled(true);
+                                                notify.error(
+                                                    err instanceof Error ? err.message : 'Failed to save PR comment policy.'
+                                                );
+                                            });
                                     }
                                 }}
                                 aria-label="Withhold extra comments"

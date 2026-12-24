@@ -117,6 +117,7 @@ Generated from `internal/auditlog/catalog.go`.
 | `repository.update` | `repository` | repository | info | Repository updated | A repository's settings were changed. |
 | `review.cancel` | `review` | review | warning | Review cancelled | A running review was cancelled. |
 | `review.comment.post.failure` | `review` | review | warning | Comment posting failed | LiveReview could not post findings to the provider. |
+| `review.comments.post_remaining` | `review` | review | info | Remaining comments posted | Withheld PR comments were explicitly posted to the provider. |
 | `review.create` | `review` | review | info | Review created | A review was created. |
 | `review.delete` | `review` | review | warning | Review deleted | A review was deleted. |
 | `review.outcome.report` | `review` | review | info | Review outcome reported | A production outcome was reported for a review. |
@@ -132,6 +133,7 @@ Generated from `internal/auditlog/catalog.go`.
 | `scim.user.reactivate` | `auth` | user | warning | SCIM user reactivated | An identity provider reactivated a user via SCIM. |
 | `scim.user.update` | `auth` | user | info | SCIM user updated | An identity provider updated a user's attributes via SCIM. |
 | `settings.auto_approve.update` | `settings` | setting | warning | Auto-approve updated | The auto-approve policy was changed. |
+| `settings.pr_comments.update` | `settings` | setting | warning | PR comments policy updated | The PR comment withholding policy was changed. |
 | `settings.managed_ai.update` | `settings` | setting | critical | Managed AI updated | LiveReview-managed AI configuration was changed. |
 | `settings.prompts.update` | `settings` | prompt | warning | Prompts updated | Review prompts were changed. |
 | `settings.retention.update` | `settings` | setting | critical | Audit retention updated | The audit retention policy was changed. |

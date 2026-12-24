@@ -281,7 +281,7 @@ func TestPostToolCommentsWithProvider_PerCommentMarkersPartialFailureAnd429Retry
 		MaxRetries:  1,
 	}
 
-	postToolCommentsWithProvider(context.Background(), db, 1, 100, comments, cfg, "github", prov, nil)
+	postToolCommentsWithProvider(context.Background(), db, 1, 100, comments, cfg, "github", prov, "", nil)
 
 	prov.mu.Lock()
 	firstRunCount := len(prov.posted)
@@ -315,7 +315,7 @@ func TestPostToolCommentsWithProvider_PerCommentMarkersPartialFailureAnd429Retry
 		{ToolName: "ruff", RuleID: "E501", FilePath: "a.py", Line: 8, Content: "now-succeeds-on-retry"},
 		comments[3],
 	}
-	postToolCommentsWithProvider(context.Background(), db, 1, 100, retryComments, cfg, "github", prov, nil)
+	postToolCommentsWithProvider(context.Background(), db, 1, 100, retryComments, cfg, "github", prov, "", nil)
 
 	prov.mu.Lock()
 	secondRunCount := len(prov.posted)

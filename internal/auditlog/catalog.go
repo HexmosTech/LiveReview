@@ -167,6 +167,7 @@ const (
 	ActionSettingsStorageUpdate Action = "settings.storage.update"
 	ActionSettingsManagedAI     Action = "settings.managed_ai.update"
 	ActionSettingsAutoApprove   Action = "settings.auto_approve.update"
+	ActionSettingsPRComments    Action = "settings.pr_comments.update"
 	ActionSettingsRiskModel     Action = "settings.risk_model.update"
 	ActionSettingsRetention     Action = "settings.retention.update"
 	ActionSettingsPrompts       Action = "settings.prompts.update"
@@ -175,7 +176,8 @@ const (
 
 	ActionSettingsSecurityStandards Action = "settings.security_standards.update"
 	ActionRepoSecurityStandards     Action = "repository.security_standards.update"
-	ActionReviewCertificateIssue    Action = "review.certificate.issue"
+	ActionReviewCertificateIssue      Action = "review.certificate.issue"
+	ActionReviewCommentsPostRemaining Action = "review.comments.post_remaining"
 	ActionReviewFindingTriage       Action = "review.security_finding.triage"
 	ActionReviewCertificateDownload Action = "review.certificate.download"
 
@@ -342,8 +344,10 @@ var actionCatalog = func() map[Action]ActionMeta {
 		sensitive(meta(ActionRepoSecurityStandards, CategoryRepository, "repository", "Repository security standards updated", "A repository's security standards override was changed.", SeverityWarning)),
 		sensitive(meta(ActionReviewFindingTriage, CategoryReview, "review", "Security finding triaged", "A security finding was marked as a false positive, or reopened, with a reason.", SeverityWarning)),
 		sensitive(meta(ActionReviewCertificateIssue, CategoryReview, "review", "Scan certificate issued", "A signed security-standards scan certificate was issued for a review.", SeverityInfo)),
+		meta(ActionReviewCommentsPostRemaining, CategoryReview, "review", "Remaining comments posted", "Withheld PR comments were explicitly posted to the provider.", SeverityInfo),
 		sensitive(meta(ActionReviewCertificateDownload, CategoryExport, "review", "Scan certificate downloaded", "A scan certificate was downloaded.", SeverityInfo)),
 		sensitive(meta(ActionSettingsAutoApprove, CategorySettings, "setting", "Auto-approve updated", "The auto-approve policy was changed.", SeverityWarning)),
+		sensitive(meta(ActionSettingsPRComments, CategorySettings, "setting", "PR comments policy updated", "The PR comment withholding policy was changed.", SeverityWarning)),
 		sensitive(meta(ActionSettingsRiskModel, CategorySettings, "setting", "Risk model updated", "Risk model configuration was changed.", SeverityWarning)),
 		sensitive(meta(ActionSettingsRetention, CategorySettings, "setting", "Audit retention updated", "The audit retention policy was changed.", SeverityCritical)),
 		meta(ActionSettingsPrompts, CategorySettings, "prompt", "Prompts updated", "Review prompts were changed.", SeverityWarning),

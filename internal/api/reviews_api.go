@@ -12,9 +12,11 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/livereview/internal/aiselection"
+	"github.com/livereview/internal/commentpolicy"
 	"github.com/livereview/internal/config"
 	"github.com/livereview/internal/license"
 	"github.com/livereview/internal/review"
+	cpstore "github.com/livereview/storage/commentpolicy"
 )
 
 // validateAndParseURL validates the input URL string, parses it, and returns the parsed URL and base URL.
@@ -390,15 +392,25 @@ func (s *Server) buildReviewRequest(
 
 	providerConfig := buildProviderConfig(token, requestURL, accessToken)
 
+	var commentPolicyPtr *commentpolicy.Policy
+	if policy, pErr := cpstore.GetOrgPolicy(context.Background(), s.db, orgID); pErr != nil {
+		log.Printf("[WARN] failed to load org pr_comments policy for org=%d: %v", orgID, pErr)
+	} else {
+		commentPolicyPtr = &policy
+	}
+	baseURL, _ := s.GetProductionURLDirectly()
+
 	// Create review request directly without config service
 	reviewRequest := &review.ReviewRequest{
-		URL:           requestURL,
-		ReviewID:      reviewID,
-		Provider:      providerConfig,
-		AI:            selection.Leader,
-		HelperAI:      selection.Helper,
-		HelperEnabled: selection.HelperEnabled,
-		HelperMode:    selection.HelperMode,
+		URL:               requestURL,
+		ReviewID:          reviewID,
+		Provider:          providerConfig,
+		AI:                selection.Leader,
+		HelperAI:          selection.Helper,
+		HelperEnabled:     selection.HelperEnabled,
+		HelperMode:        selection.HelperMode,
+		CommentPolicy:     commentPolicyPtr,
+		LiveReviewBaseURL: baseURL,
 	}
 
 	return reviewRequest, nil

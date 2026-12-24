@@ -2505,6 +2505,7 @@ func NewJobQueue(databaseURL string, db *sql.DB) (*JobQueue, error) {
 	river.AddWorker(workers, &NewRelicBackfillWorker{db: db})
 	river.AddWorker(workers, &DatadogSyncDispatchWorker{db: db})
 	river.AddWorker(workers, &DatadogBackfillWorker{db: db})
+	river.AddWorker(workers, &PostRemainingCommentsWorker{db: db})
 	ssoJWTSecret := os.Getenv("JWT_SECRET")
 	if ssoJWTSecret == "" {
 		log.Printf("WARNING: JWT_SECRET not set - SSO reconciliation sweep will be a no-op for every org")

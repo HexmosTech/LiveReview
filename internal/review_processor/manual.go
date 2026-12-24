@@ -152,13 +152,17 @@ func ProcessManualReviewWithTools(
 		}
 		prePostCancel()
 
-		if toolsOpts != nil && len(toolCommentsToPost) > 0 {
+		if toolsOpts != nil {
 			postCfg := toolsOpts.PostConfig
+			postCfg.DeferWithheldSummary = true
 			if len(postCfg.ChangedDiffs) == 0 && len(request.PreloadedChanges) > 0 {
 				postCfg.ChangedDiffs = request.PreloadedChanges
 			}
 			postCtx, postCancel := boundedPostContext(ctx, 2*time.Second)
-			PostToolCommentsToProvider(postCtx, db, orgID, reviewID, toolCommentsToPost, postCfg, eventSink)
+			if len(toolCommentsToPost) > 0 {
+				PostToolCommentsToProvider(postCtx, db, orgID, reviewID, toolCommentsToPost, postCfg, eventSink)
+			}
+			PostCombinedSummaryComment(postCtx, db, reviewID, postCfg, result.Summary, mergedComments)
 			postCancel()
 		}
 

@@ -924,6 +924,9 @@ func filterCommentsForFile(filePath string, hunks []models.DiffHunk, comments []
 		if comment.ToolCategory != "" {
 			entry["tool_category"] = comment.ToolCategory
 		}
+		if comment.DeliveryStatus != "" {
+			entry["delivery_status"] = comment.DeliveryStatus
+		}
 		if len(comment.CWE) > 0 {
 			entry["cwe"] = comment.CWE
 		}
