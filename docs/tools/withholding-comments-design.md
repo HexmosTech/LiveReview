@@ -55,8 +55,10 @@ One organization-level setting in `Settings > Review > PR Comments`, off by defa
 3. Flexible cap (`Post at most`): default `10`, any number `1` or higher, or `No limit` (`null`) to post every comment matching the rules.
 4. Ordered rule list (`Category priority`): starts with the ten standard categories (`Security`, `Correctness`, `Reliability`, `Compliance & Governance`, `Performance`, `Scalability`, `Cost`, `Architecture`, `Maintainability`, `Developer Experience`). Higher rows post first.
 5. Repeatable categories: each row has its own rule ID, so one category can appear more than once in the list (for example, `Security` with `Critical` higher up and `Security` with `Info` lower down).
-6. Simple and Advanced modes: `Simple` orders categories only. `Advanced` reveals the `Severity` column with independent multi-select chips (`Info`, `Warning`, `Critical`) and flags rows already covered by an earlier row for the same category.
-7. Trade-off: quick to ship and easy to understand without tuning numeric weights. Does not yet factor in blast radius or production errors.
+6. Simple and Advanced modes: `Simple` shows `Category` and `Severity` (`Info`, `Warning`, `Critical` multi-select chips). `Advanced` also reveals the `Confidence` column (`Low`, `Medium`, `High` multi-select chips) and includes confidence in rule matching and duplicate-row checks. All 10 default rows select the right-side two chips (`Medium` + `High` and `Warning` + `Critical`).
+7. Backend storage and API: stored in a single `public.orgs.settings->'pr_comments'` JSONB key via `jsonb_set` (no new tables). Exposed at `GET` and `PUT /api/v1/orgs/:org_id/pr-comments-policy`, restricted to org owners and super admins (`PUT` requires a browser session and writes an audit row in the same transaction).
+8. Scope and cross-tool cap: runs only on PR review posting paths (never CLI/local reviews). `alreadyPostedCount` is always subtracted from `Cap` across sequential tool runs, including when `source` is `sast`.
+9. Trade-off: quick to ship and easy to understand without tuning numeric weights. Does not yet factor in blast radius or production errors.
 
 ### Option 4: Weighted variable score and threshold
 
@@ -80,10 +82,14 @@ Assigns numeric weights to every signal variable and posts inline only when a fi
 
 Keep the PR description untouched. Inside the review summary comment posted by LiveReview, append only withheld findings (never repeat already-posted inline comments):
 
-- Show at most 2 or 3 withheld rows built directly from saved finding fields with zero extra LLM calls.
-- Columns: `Source` (`AI` or `SAST (<tool>)`), clickable `Line`, `Category`, and `Severity`.
-- Action links: `Post remaining comments` and `View all findings in LiveReview`.
-- Multiple iterations: keep the newest review summary open and collapse older review summaries inside `<details>` blocks.
+- Keep the existing AI Overview, Technical Highlights, and Impact sections unchanged above.
+- Single status line outside the arrow: `Posted X of Y comments inline · Z held back` (no AI/SAST breakdown on the summary line).
+- Closed arrow `<details><summary>View withheld comments (Z)</summary>...</details>` containing:
+  - Short description explaining why comments were held back and how many top rows are shown (`Showing the top N of Z held back.`).
+  - Withheld table (`Source | Line | Category | Severity`, max 3 rows, clickable file/line links) with a final `[+M more withheld comments](/#/reviews/<id>?view=withheld&skip=N)` row when truncated.
+  - Two emoji action lines below the table: `🔍 [View all Z withheld comments](/#/reviews/<id>?view=withheld)` and `📤 [Post remaining Z comments](/#/reviews/<id>?action=post-remaining)`, followed by `Review #<id>`.
+  - In the LiveReview review UI, show a small banner with a `Clear` link that navigates to `/#/reviews/<id>` (keeping browser Back history to return to the filtered view).
+- Multiple iterations: keep the newest review summary open and collapse older review summaries inside `<details><summary>Review #<id> (<date> · <inline> inline · <extra> extra)</summary>...</details>` blocks (`FormatCollapsedReviewSummary`).
 
 ## Open Questions
 

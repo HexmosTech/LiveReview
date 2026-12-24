@@ -209,10 +209,11 @@ type ReviewComment struct {
 	Suggestions   []string        `json:"suggestions,omitempty"`
 	IsDeletedLine bool            `json:"is_deleted_line,omitempty"` // True if comment is on a deleted line (old_line) rather than new_line
 	IsInternal    bool            `json:"is_internal,omitempty"`     // True if comment is for internal synthesis only, false if it should be posted to user
-	Source        string          `json:"source,omitempty"`
-	ToolName      string          `json:"tool_name,omitempty"`
-	ToolCategory  string          `json:"tool_category,omitempty"`
-	RuleID        string          `json:"rule_id,omitempty"`
+	Source         string `json:"source,omitempty"`
+	ToolName       string `json:"tool_name,omitempty"`
+	ToolCategory   string `json:"tool_category,omitempty"`
+	RuleID         string `json:"rule_id,omitempty"`
+	DeliveryStatus string `json:"delivery_status,omitempty"`
 
 	// CWE holds the weakness IDs the model reported for a security finding.
 	// SecurityRefs are the standard controls those CWEs map to, resolved

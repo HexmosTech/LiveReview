@@ -14,6 +14,7 @@ import (
 	"github.com/livereview/internal/ai"
 	"github.com/livereview/internal/aidefault"
 	"github.com/livereview/internal/batch"
+	"github.com/livereview/internal/commentpolicy"
 	"github.com/livereview/internal/logging"
 	"github.com/livereview/internal/lrcconfig"
 	"github.com/livereview/internal/lrcfetch"
@@ -79,6 +80,13 @@ type ReviewRequest struct {
 	// DeferCompletionEvents skips emitting terminal completion events from ProcessReview when
 	// an outer orchestrator (ProcessManualReviewWithTools) awaits inline SAST tools first.
 	DeferCompletionEvents bool `json:"-"`
+
+	// CommentPolicy controls PR inline comment withholding for this review.
+	// Nil disables withholding.
+	CommentPolicy *commentpolicy.Policy `json:"-"`
+
+	// LiveReviewBaseURL is the frontend base URL used to link withheld findings back to LiveReview.
+	LiveReviewBaseURL string `json:"-"`
 }
 
 type AIStageUsage struct {
@@ -354,7 +362,7 @@ func (s *Service) ProcessReview(ctx context.Context, request ReviewRequest) *Rev
 		// Five minutes leaves room for rate-limit waits (the review job itself has ten).
 		postCtx, postCancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer postCancel()
-		if perr := s.postReviewResults(postCtx, provider, postingID, reviewData.Result); perr != nil {
+		if perr := s.postReviewResults(postCtx, provider, postingID, reviewData.Result, request.CommentPolicy, request.ReviewID, request.LiveReviewBaseURL, request.DeferCompletionEvents); perr != nil {
 			// The review is done; only delivery to the PR fell short. Keep the findings (shown in LiveReview) instead
 			// of throwing the whole review away as failed: a failed first review is the worst first impression.
 			result.CommentsNotPosted = perr.Error()
@@ -806,6 +814,10 @@ func (s *Service) postReviewResults(
 	provider providers.Provider,
 	mrID string,
 	result *models.ReviewResult,
+	policy *commentpolicy.Policy,
+	reviewID string,
+	baseURL string,
+	deferSummary bool,
 ) *PostingError {
 
 	if s.logger != nil {
@@ -814,34 +826,60 @@ func (s *Service) postReviewResults(
 		s.logger.Log("  Individual comments: %d", len(result.Comments))
 	}
 
-	outcome := &PostingError{Total: len(result.Comments)}
-
-	// Post the summary as a general comment
-	if s.logger != nil {
-		s.logger.Log("Creating and posting summary comment...")
-	}
-	summaryComment := &models.ReviewComment{
-		FilePath: "",
-		Line:     0,
-		Content:  result.Summary,
-		Severity: "", // Summary doesn't need a severity header
-		Category: "summary",
-	}
-	summaryComment.Content = appendLearningAcknowledgment(summaryComment.Content)
-
-	if err := provider.PostComment(ctx, mrID, summaryComment); err != nil {
-		outcome.SummaryFailed = true
-		outcome.SummaryErr = fmt.Errorf("failed to post summary comment: %w", err)
-		if s.logger != nil {
-			s.logger.LogError("Failed to post summary comment", err)
+	toPost := result.Comments
+	var withheld []*models.ReviewComment
+	if policy != nil {
+		toPost, withheld = policy.Apply(result.Comments, "ai", 0)
+		if s.logger != nil && len(withheld) > 0 {
+			s.logger.Log("Withholding %d AI inline comment(s) from PR code lines (posting %d)", len(withheld), len(toPost))
 		}
-	} else if s.logger != nil {
-		s.logger.Log("✓ Summary comment posted successfully")
+	}
+
+	outcome := &PostingError{Total: len(toPost)}
+
+	// Post the summary as a general comment unless deferred until SAST tools finish.
+	if !deferSummary {
+		if s.logger != nil {
+			s.logger.Log("Creating and posting summary comment...")
+		}
+		summaryContent := result.Summary
+		if len(withheld) > 0 {
+			reviewLink := ""
+			if trimmedBase := strings.TrimRight(strings.TrimSpace(baseURL), "/"); trimmedBase != "" && strings.TrimSpace(reviewID) != "" {
+				reviewLink = fmt.Sprintf("%s/#/reviews/%s", trimmedBase, strings.TrimSpace(reviewID))
+			}
+			summaryContent += commentpolicy.FormatWithheldSummaryWithOptions(withheld, commentpolicy.SummaryOptions{
+				ReviewID:      reviewID,
+				ReviewURL:     reviewLink,
+				TotalFindings: len(result.Comments),
+				PostedInline:  len(toPost),
+				PostedAI:      len(toPost),
+				MaxRows:       commentpolicy.DefaultMaxSummaryRows,
+			})
+		}
+		summaryComment := &models.ReviewComment{
+			FilePath: "",
+			Line:     0,
+			Content:  summaryContent,
+			Severity: "", // Summary doesn't need a severity header
+			Category: "summary",
+		}
+		summaryComment.Content = appendLearningAcknowledgment(summaryComment.Content)
+
+		if err := provider.PostComment(ctx, mrID, summaryComment); err != nil {
+			outcome.SummaryFailed = true
+			outcome.SummaryErr = fmt.Errorf("failed to post summary comment: %w", err)
+			if s.logger != nil {
+				s.logger.LogError("Failed to post summary comment", err)
+			}
+		} else if s.logger != nil {
+			s.logger.Log("✓ Summary comment posted successfully")
+		}
 	}
 
 	// Post specific comments
-	if len(result.Comments) > 0 {
-		for _, comment := range result.Comments {
+	if len(toPost) > 0 {
+		for _, comment := range toPost {
 			comment.Content = appendLearningAcknowledgment(comment.Content)
 		}
 		if outcome.SummaryErr != nil && providers.IsStopPostingError(outcome.SummaryErr) {
@@ -849,22 +887,22 @@ func (s *Service) postReviewResults(
 			// sending them anyway only adds load to a limit the provider asked us to respect.
 			outcome.CommentsErr = outcome.SummaryErr
 			if s.logger != nil {
-				s.logger.Log("Skipping %d individual comments: %v", len(result.Comments), outcome.SummaryErr)
+				s.logger.Log("Skipping %d individual comments: %v", len(toPost), outcome.SummaryErr)
 			}
 		} else {
 			if s.logger != nil {
-				s.logger.Log("Posting %d individual comments...", len(result.Comments))
-				for i, comment := range result.Comments {
+				s.logger.Log("Posting %d individual comments...", len(toPost))
+				for i, comment := range toPost {
 					s.logger.Log("  Comment %d: %s:%d (%s) - %s",
 						i+1, comment.FilePath, comment.Line, comment.Severity,
 						comment.Content[:minInt(50, len(comment.Content))]+"...")
 				}
 			}
-			err := provider.PostComments(ctx, mrID, withStandardsFootnotes(result.Comments))
+			err := provider.PostComments(ctx, mrID, withStandardsFootnotes(toPost))
 			var partial *providers.CommentPostError
 			switch {
 			case err == nil:
-				outcome.Posted = len(result.Comments)
+				outcome.Posted = len(toPost)
 			case errors.As(err, &partial):
 				outcome.Posted = partial.Posted
 			default:
@@ -877,7 +915,7 @@ func (s *Service) postReviewResults(
 					s.logger.LogError("Failed to post some individual comments", err)
 				}
 			} else if s.logger != nil {
-				s.logger.Log("✓ All %d individual comments posted successfully", len(result.Comments))
+				s.logger.Log("✓ All %d individual comments posted successfully", len(toPost))
 			}
 		}
 	}

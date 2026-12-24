@@ -254,6 +254,7 @@ export interface DiffReviewComment {
   source?: string;
   tool_name?: string;
   tool_category?: string;
+  delivery_status?: 'posted' | 'withheld';
 }
 
 export interface SecurityRef {

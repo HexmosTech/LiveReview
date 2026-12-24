@@ -178,6 +178,24 @@ export const getDiffReview = async (reviewId: number): Promise<DiffReviewStatusR
   }
 };
 
+export interface PostRemainingCommentsResponse {
+  status: 'queued' | 'nothing_withheld';
+  review_id: number;
+  review_url: string;
+  withheld_count: number;
+  total_comments: number;
+  already_posted_count: number;
+}
+
+export const postRemainingReviewComments = async (
+  reviewId: number
+): Promise<PostRemainingCommentsResponse> => {
+  return await apiClient.post<PostRemainingCommentsResponse>(
+    `/api/v1/reviews/${reviewId}/comments/post-remaining`,
+    {}
+  );
+};
+
 /**
  * Get the blast-radius report for a review (uploaded by git-lrc or computed by
  * the server-side job), or a "skipped" notice. A 404 means "nothing to show".

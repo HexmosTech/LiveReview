@@ -14,7 +14,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import classNames from 'classnames';
 import { useSearchParams } from 'react-router-dom';
 import { Alert, Button, EmptyState, Icons, Spinner } from '../../UIPrimitives';
-import { getDiffReview, getReviewEvents } from '../../../api/reviews';
+import { getDiffReview, getReviewEvents, postRemainingReviewComments } from '../../../api/reviews';
 import { getGitHubAppInstallCheck, startGitHubAppConnect } from '../../../api/githubApp';
 import { showRedirectOverlay } from '../../../utils/redirectOverlay';
 import { notify } from '../../../utils/notify';
@@ -205,7 +205,6 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
     return () => clearInterval(tick);
   }, [hasFirstComment, data?.status]);
   const blastLookup = useMemo(() => (blastReport ? buildBlastLookup(blastReport) : undefined), [blastReport]);
-  const [sortMode, setSortMode] = useState<SortMode>('risk-flat');
   const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     (initialData?.files || []).forEach((f) => {
@@ -213,11 +212,126 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
     });
     return initial;
   });
-  const [activeFileId, setActiveFileId] = useState<string | null>(null);
-  const [filters, setFilters] = useState<IssueFilters>(createDefaultIssueFilters());
-  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied'>('idle');
   const [searchParams, setSearchParams] = useSearchParams();
+  const [activeFileId, setActiveFileId] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied'>('idle');
   const [installing, setInstalling] = useState(false);
+  const triggeredActionRef = useRef<string | null>(null);
+
+  const parseCsvSet = (key: string): Set<string> => {
+    const raw = searchParams.get(key);
+    if (!raw) return new Set();
+    return new Set(raw.split(',').map((s) => s.trim()).filter(Boolean));
+  };
+
+  const sortParam = searchParams.get('sort');
+  const sortMode: SortMode =
+    sortParam === 'risk-file' || sortParam === 'diff' || sortParam === 'risk-flat'
+      ? sortParam
+      : 'risk-flat';
+
+  const setSortMode = useCallback((mode: SortMode) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (mode === 'risk-flat') next.delete('sort');
+      else next.set('sort', mode);
+      return next;
+    });
+  }, [setSearchParams]);
+
+  const filters: IssueFilters = useMemo(() => ({
+    disabledSeverities: parseCsvSet('hide_severity'),
+    disabledConfidences: parseCsvSet('hide_confidence'),
+    disabledTypes: parseCsvSet('hide_type'),
+    disabledCategories: parseCsvSet('hide_category'),
+    disabledSubcategories: parseCsvSet('hide_subcategory'),
+    disabledTools: parseCsvSet('hide_tool'),
+  }), [searchParams]);
+
+  const updateFiltersInUrl = useCallback((updater: (curr: IssueFilters) => IssueFilters) => {
+    setSearchParams((prev) => {
+      const readSet = (k: string) => {
+        const raw = prev.get(k);
+        return raw ? new Set(raw.split(',').map((s) => s.trim()).filter(Boolean)) : new Set<string>();
+      };
+      const current: IssueFilters = {
+        disabledSeverities: readSet('hide_severity'),
+        disabledConfidences: readSet('hide_confidence'),
+        disabledTypes: readSet('hide_type'),
+        disabledCategories: readSet('hide_category'),
+        disabledSubcategories: readSet('hide_subcategory'),
+        disabledTools: readSet('hide_tool'),
+      };
+      const updated = updater(current);
+      const next = new URLSearchParams(prev);
+      const writeSet = (k: string, s: Set<string>) => {
+        if (s.size === 0) next.delete(k);
+        else next.set(k, Array.from(s).join(','));
+      };
+      writeSet('hide_severity', updated.disabledSeverities);
+      writeSet('hide_confidence', updated.disabledConfidences);
+      writeSet('hide_type', updated.disabledTypes);
+      writeSet('hide_category', updated.disabledCategories);
+      writeSet('hide_subcategory', updated.disabledSubcategories);
+      writeSet('hide_tool', updated.disabledTools);
+      return next;
+    });
+  }, [setSearchParams]);
+
+  const viewWithheld = searchParams.get('view') === 'withheld';
+  const rawSkip = parseInt(searchParams.get('skip') || '0', 10);
+  const skipCount = viewWithheld && Number.isFinite(rawSkip) && rawSkip > 0 ? rawSkip : 0;
+  const actionParam = searchParams.get('action');
+
+  useEffect(() => {
+    if (actionParam !== 'post-remaining' || !reviewId) return;
+    const key = `${reviewId}:${actionParam}`;
+    if (triggeredActionRef.current === key) return;
+    triggeredActionRef.current = key;
+
+    let cancelled = false;
+    postRemainingReviewComments(reviewId)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.status === 'nothing_withheld') {
+          notify.info('All findings have already been posted to the pull request.');
+        } else {
+          notify.success(`Queued ${res.withheld_count} remaining comment(s) to post on the pull request.`);
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        notify.error(err instanceof Error ? err.message : 'Failed to queue remaining comments.');
+      })
+      .finally(() => {
+        if (cancelled) return;
+        setSearchParams((prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('action');
+          return next;
+        }, { replace: true });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [actionParam, reviewId, setSearchParams]);
+
+  const clearWithheldView = useCallback(() => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('view');
+      next.delete('skip');
+      return next;
+    });
+  }, [setSearchParams]);
+
+  const clearSkipOnly = useCallback(() => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('skip');
+      return next;
+    });
+  }, [setSearchParams]);
 
   // "Install now": leave for GitHub and come back to this review, still signed in as the same user (the round trip
   // is bound to this session and org on the server).
@@ -354,7 +468,36 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   // sortFilesByBlastRadius/flattenFilesByRisk/hasBlastRadiusData all see
   // hunk.BlastRadius already in place — see attachBlastData's doc comment.
   const enrichedFiles = useMemo(() => attachBlastData(rawFiles, blastLookup || new Map()), [rawFiles, blastLookup]);
-  const canSortByRisk = useMemo(() => hasBlastRadiusData(enrichedFiles), [enrichedFiles]);
+  const totalFindingsCount = useMemo(() => {
+    let count = 0;
+    for (const f of enrichedFiles) {
+      count += (f.comments || []).length;
+    }
+    return count;
+  }, [enrichedFiles]);
+
+  const viewFilteredFiles = useMemo(() => {
+    if (!viewWithheld) return enrichedFiles;
+    let remainingSkip = skipCount;
+    const out: DiffReviewFile[] = [];
+    for (const f of enrichedFiles) {
+      const withheldInFile: DiffReviewComment[] = [];
+      for (const c of f.comments || []) {
+        if (c.delivery_status !== 'withheld') continue;
+        if (remainingSkip > 0) {
+          remainingSkip -= 1;
+          continue;
+        }
+        withheldInFile.push(c);
+      }
+      if (withheldInFile.length > 0) {
+        out.push({ ...f, comments: withheldInFile });
+      }
+    }
+    return out;
+  }, [enrichedFiles, viewWithheld, skipCount]);
+
+  const canSortByRisk = useMemo(() => hasBlastRadiusData(viewFilteredFiles), [viewFilteredFiles]);
   useEffect(() => {
     // Also gated on `data` (not just blastReport): before the diff itself has
     // loaded, enrichedFiles is `[]` purely because rawFiles is still empty,
@@ -369,13 +512,13 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
       .map((h) => ({ path: f.file_path, score: h.BlastRadius as number }))));
   }, [enrichedFiles, blastReport, onRiskScores, data]);
   const files = useMemo(() => {
-    if (!canSortByRisk) return enrichedFiles;
-    if (sortMode === 'risk-flat') return flattenFilesByRisk(enrichedFiles);
-    if (sortMode === 'risk-file') return sortFilesByBlastRadius(enrichedFiles);
-    return enrichedFiles;
-  }, [enrichedFiles, sortMode, canSortByRisk]);
+    if (!canSortByRisk) return viewFilteredFiles;
+    if (sortMode === 'risk-flat') return flattenFilesByRisk(viewFilteredFiles);
+    if (sortMode === 'risk-file') return sortFilesByBlastRadius(viewFilteredFiles);
+    return viewFilteredFiles;
+  }, [viewFilteredFiles, sortMode, canSortByRisk]);
 
-  const facets = useMemo(() => buildFilterFacets(enrichedFiles, filters), [enrichedFiles, filters]);
+  const facets = useMemo(() => buildFilterFacets(viewFilteredFiles, filters), [viewFilteredFiles, filters]);
   const navComments = useMemo(() => buildVisibleCommentNav(files, filters), [files, filters]);
   useEffect(() => {
     onCommentCount?.(navComments.length);
@@ -536,6 +679,20 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   const isRunning = data.status === 'created' || data.status === 'in_progress';
 
   if (files.length === 0) {
+    if (viewWithheld) {
+      return (
+        <EmptyState
+          icon={<Icons.Reviews />}
+          title="No withheld comments match this view"
+          description="Every finding may already be posted on the pull request, or skipped by the URL filter."
+          action={(
+            <Button variant="primary" size="sm" onClick={clearWithheldView}>
+              Clear all filters
+            </Button>
+          )}
+        />
+      );
+    }
     if (isRunning) {
       return (
         <EmptyState
@@ -631,16 +788,60 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
           reviewId={reviewId}
           filters={filters}
           facets={facets}
-          onToggleSeverity={(v) => setFilters((f) => toggleSeverityFilter(f, v))}
-          onToggleConfidence={(v) => setFilters((f) => toggleConfidenceFilter(f, v))}
-          onToggleType={(v) => setFilters((f) => toggleTypeFilter(f, v))}
-          onToggleCategory={(v, children) => setFilters((f) => toggleCategoryFilter(f, v, children))}
-          onToggleSubcategory={(v) => setFilters((f) => toggleSubcategoryFilter(f, v))}
-          onToggleTool={(v) => setFilters((f) => toggleToolFilter(f, v))}
-          onReset={() => setFilters(createDefaultIssueFilters())}
+          onToggleSeverity={(v) => updateFiltersInUrl((f) => toggleSeverityFilter(f, v))}
+          onToggleConfidence={(v) => updateFiltersInUrl((f) => toggleConfidenceFilter(f, v))}
+          onToggleType={(v) => updateFiltersInUrl((f) => toggleTypeFilter(f, v))}
+          onToggleCategory={(v, children) => updateFiltersInUrl((f) => toggleCategoryFilter(f, v, children))}
+          onToggleSubcategory={(v) => updateFiltersInUrl((f) => toggleSubcategoryFilter(f, v))}
+          onToggleTool={(v) => updateFiltersInUrl((f) => toggleToolFilter(f, v))}
+          onReset={() => updateFiltersInUrl(() => createDefaultIssueFilters())}
           onCopyVisibleIssues={copyVisibleIssues}
           copyStatus={copyStatus}
         />
+        {viewWithheld && (
+          <div
+            role="region"
+            aria-label="Active filters"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs text-slate-200"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-blue-400/40 bg-blue-500/20 px-2 py-1 font-medium text-blue-100">
+                <span>Withheld on PR</span>
+                <button
+                  type="button"
+                  onClick={clearWithheldView}
+                  aria-label="Remove Withheld on PR filter"
+                  className="rounded px-1 text-blue-200 hover:bg-blue-400/20 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                >
+                  ×
+                </button>
+              </span>
+              {skipCount > 0 && (
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-blue-400/40 bg-blue-500/20 px-2 py-1 font-medium text-blue-100">
+                  <span>Skipping top {skipCount}</span>
+                  <button
+                    type="button"
+                    onClick={clearSkipOnly}
+                    aria-label={`Remove Skipping top ${skipCount} filter`}
+                    className="rounded px-1 text-blue-200 hover:bg-blue-400/20 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                  >
+                    ×
+                  </button>
+                </span>
+              )}
+              <span className="text-slate-300" aria-live="polite">
+                Showing {navComments.length} of {totalFindingsCount} findings
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={clearWithheldView}
+              className="font-medium text-blue-300 hover:text-blue-200 underline underline-offset-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded"
+            >
+              Clear
+            </button>
+          </div>
+        )}
         {!!data.excluded_files?.length && (
           <p className="text-xs text-slate-500">{data.excluded_files.length} file(s) excluded from review.</p>
         )}
