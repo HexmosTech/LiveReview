@@ -294,6 +294,15 @@ export interface DiffReviewQuizQuestion {
   explanation?: string;
 }
 
+export interface FilterTreeNode {
+  id: number;
+  parent_id?: number;
+  key: string;
+  label: string;
+  comments?: number[];
+  children?: FilterTreeNode[];
+}
+
 export interface DiffReviewStatusResponse {
   status: 'created' | 'in_progress' | 'completed' | 'failed';
   review_id: string;
@@ -301,6 +310,7 @@ export interface DiffReviewStatusResponse {
   friendly_name?: string;
   summary?: string;
   files?: DiffReviewFile[];
+  filter_tree?: FilterTreeNode[];
   excluded_files?: string[];
   ai_summary_title?: string;
   quiz?: DiffReviewQuizQuestion[];

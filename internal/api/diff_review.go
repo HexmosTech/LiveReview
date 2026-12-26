@@ -248,9 +248,10 @@ func (s *Server) GetDiffReviewStatus(c echo.Context) error {
 		}
 
 		response := map[string]interface{}{
-			"status":    reviewRecord.Status,
-			"review_id": fmt.Sprintf("%d", reviewRecord.ID),
-			"files":     buildDiffFiles(preloaded, comments),
+			"status":       reviewRecord.Status,
+			"review_id":    fmt.Sprintf("%d", reviewRecord.ID),
+			"files":        buildDiffFiles(preloaded, comments),
+			"filter_index": buildFilterIndex(comments),
 		}
 		if summaryText != "" {
 			response["summary"] = summaryText
@@ -296,10 +297,11 @@ func (s *Server) GetDiffReviewStatus(c echo.Context) error {
 	files := buildDiffFiles(preloaded, result.Comments)
 
 	response := map[string]interface{}{
-		"status":    "completed",
-		"review_id": fmt.Sprintf("%d", reviewRecord.ID),
-		"summary":   result.Summary,
-		"files":     files,
+		"status":       "completed",
+		"review_id":    fmt.Sprintf("%d", reviewRecord.ID),
+		"summary":      result.Summary,
+		"files":        files,
+		"filter_index": buildFilterIndex(result.Comments),
 	}
 	if liveFetch {
 		response["live_fetch"] = true
@@ -868,6 +870,45 @@ func normalizeAndDecodeReviewResult(data []byte) (DiffReviewResult, error) {
 		return DiffReviewResult{}, err
 	}
 	return res, nil
+}
+
+func buildFilterIndex(comments []*models.ReviewComment) map[string]map[string][]int {
+	idx := map[string]map[string][]int{
+		"severity":   {},
+		"confidence": {},
+		"type":       {},
+		"category":   {},
+		"tool":       {},
+		"delivery":   {},
+	}
+	for i, c := range comments {
+		if c == nil || c.IsInternal {
+			continue
+		}
+		if sev := strings.ToLower(strings.TrimSpace(string(c.Severity))); sev != "" {
+			idx["severity"][sev] = append(idx["severity"][sev], i)
+		}
+		if conf := strings.ToLower(strings.TrimSpace(c.Confidence)); conf != "" {
+			idx["confidence"][conf] = append(idx["confidence"][conf], i)
+		}
+		if tp := strings.ToLower(strings.TrimSpace(c.Type)); tp != "" {
+			idx["type"][tp] = append(idx["type"][tp], i)
+		}
+		if cat := strings.ToLower(strings.TrimSpace(c.Category)); cat != "" {
+			idx["category"][cat] = append(idx["category"][cat], i)
+		}
+		tool := "ai"
+		if tn := strings.ToLower(strings.TrimSpace(c.ToolName)); tn != "" {
+			tool = tn
+		} else if strings.EqualFold(strings.TrimSpace(c.Source), "tool") {
+			tool = "tool"
+		}
+		idx["tool"][tool] = append(idx["tool"][tool], i)
+		if ds := strings.ToLower(strings.TrimSpace(c.DeliveryStatus)); ds != "" {
+			idx["delivery"][ds] = append(idx["delivery"][ds], i)
+		}
+	}
+	return idx
 }
 
 func buildDiffFiles(diffs []models.CodeDiff, comments []*models.ReviewComment) []map[string]interface{} {

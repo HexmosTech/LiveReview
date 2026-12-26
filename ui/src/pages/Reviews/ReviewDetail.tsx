@@ -361,8 +361,12 @@ const ReviewDetail: React.FC = () => {
             });
     }, [currentOrg?.id]);
 
+    const fetchSeqRef = useRef(0);
+    useEffect(() => () => { fetchSeqRef.current += 1; }, []);
+
     const fetchReviewDetails = useCallback(async () => {
         if (!id) return;
+        const seq = ++fetchSeqRef.current;
         try {
             setLoading(true);
             setError(null);
@@ -386,38 +390,50 @@ const ReviewDetail: React.FC = () => {
                 return;
             }
 
-            const [reviewData, eventsData, summaryData] = await Promise.all([
-                getReview(currentReviewId),
-                getReviewEvents(currentReviewId, undefined, 1000).catch(() => ({ events: [] as ReviewEvent[], meta: { count: 0 } })),
-                getReviewSummary(currentReviewId).catch((): ReviewSummary | null => null),
-            ]);
+            const eventsPromise = getReviewEvents(currentReviewId, undefined, 1000)
+                .catch(() => ({ events: [] as ReviewEvent[], meta: { count: 0 } }));
+            const summaryPromise = getReviewSummary(currentReviewId)
+                .catch((): ReviewSummary | null => null);
+            const commitsPromise = getReviewCommits(currentReviewId)
+                .catch(() => ({ commits: [] as ReviewCommit[] }));
 
+            const reviewData = await getReview(currentReviewId);
+            if (fetchSeqRef.current !== seq) return;
             setReview(reviewData);
-            setSummary(summaryData);
+            setLoading(false);
 
-            const newEvents = (eventsData?.events as ReviewEvent[] | undefined) || [];
-            setEvents(newEvents);
-            if (eventsData?.meta?.count !== undefined) {
-                setEventCount(eventsData.meta.count);
-            } else {
-                setEventCount(newEvents.length);
-            }
+            void eventsPromise.then((eventsData) => {
+                if (fetchSeqRef.current !== seq) return;
+                const newEvents = (eventsData?.events as ReviewEvent[] | undefined) || [];
+                setEvents(newEvents);
+                if (eventsData?.meta?.count !== undefined) {
+                    setEventCount(eventsData.meta.count);
+                } else {
+                    setEventCount(newEvents.length);
+                }
+            });
 
-            if (summaryData?.toolSummary) {
-                const derived = deriveToolAccounting(summaryData.toolSummary, dbToolMultipliers);
-                setToolAccounting(derived);
-            } else {
-                setToolAccounting(null);
-            }
-            await fetchAccountingDetails(currentReviewId, reviewData.status);
+            void summaryPromise.then((summaryData) => {
+                if (fetchSeqRef.current !== seq) return;
+                setSummary(summaryData);
+                if (summaryData?.toolSummary) {
+                    const derived = deriveToolAccounting(summaryData.toolSummary, dbToolMultipliers);
+                    setToolAccounting(derived);
+                } else {
+                    setToolAccounting(null);
+                }
+            });
 
-            const commitsData = await getReviewCommits(currentReviewId).catch(() => ({ commits: [] as ReviewCommit[] }));
-            setCommits(commitsData.commits || []);
-            setCommitsLoaded(true);
+            void fetchAccountingDetails(currentReviewId, reviewData.status);
+
+            void commitsPromise.then((commitsData) => {
+                if (fetchSeqRef.current !== seq) return;
+                setCommits(commitsData.commits || []);
+                setCommitsLoaded(true);
+            });
         } catch (err) {
             console.error('Error fetching review details:', err);
             setError(err instanceof Error ? err.message : 'Failed to load review details');
-        } finally {
             setLoading(false);
         }
     }, [id, fetchAccountingDetails, dbToolMultipliers]);
@@ -804,6 +820,7 @@ const ReviewDetail: React.FC = () => {
                         visible as a flash of findings disappearing mid-review. */}
                     <DiffViewerPanel
                         reviewId={reviewId}
+                        reviewStatus={review.status}
                         blastReport={blastReport && !isBlastRadiusSkipped(blastReport) ? blastReport : undefined}
                         onRiskScores={setRiskScores}
                         onCommentCount={setCommentCount}

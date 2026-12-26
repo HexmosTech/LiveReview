@@ -44,9 +44,9 @@ func TestPriorityOrderAndRepeatableRules(t *testing.T) {
 		Cap:     intPtr(2),
 		Mode:    ModeSimple,
 		Rules: []Rule{
-			{RuleID: "r1", Category: "Security", Severities: []string{"critical"}},
-			{RuleID: "r2", Category: "Correctness", Severities: []string{"warning", "critical"}},
-			{RuleID: "r3", Category: "Security", Severities: []string{"info"}},
+			{Category: "Security", Severities: []string{"critical"}},
+			{Category: "Correctness", Severities: []string{"warning", "critical"}},
+			{Category: "Security", Severities: []string{"info"}},
 		},
 	}
 
@@ -76,7 +76,7 @@ func TestAdvancedModeMatchesConfidence(t *testing.T) {
 		Cap:     nil, // no limit
 		Mode:    ModeAdvanced,
 		Rules: []Rule{
-			{RuleID: "r1", Category: "Security", Severities: []string{"warning", "critical"}, Confidences: []string{"high"}},
+			{Category: "Security", Severities: []string{"warning", "critical"}, Confidences: []string{"high"}},
 		},
 	}
 
@@ -198,5 +198,182 @@ func TestFormatWithheldSummary(t *testing.T) {
 	collapsed := FormatCollapsedReviewSummary("20706", "12 Dec 2026", 12, 3, out)
 	if !strings.Contains(collapsed, "<summary>Review #20706 (12 Dec 2026 · 12 inline · 3 extra)</summary>") {
 		t.Fatalf("missing collapsed header: %s", collapsed)
+	}
+}
+
+func TestDictionaryPrioritySort_SeverityAndConfidenceWithinSameRule(t *testing.T) {
+	p := Policy{
+		Enabled: true,
+		Source:  SourceBoth,
+		Cap:     intPtr(4),
+		Mode:    ModeAdvanced,
+		Rules: []Rule{
+			{Category: "Security", Severities: []string{"info", "warning", "critical"}, Confidences: []string{"low", "medium", "high"}},
+			{Category: "Maintainability", Severities: []string{"critical"}, Confidences: []string{"high"}},
+		},
+	}
+
+	comments := []*models.ReviewComment{
+		{FilePath: "sec_warn_low.go", Line: 1, Category: "Security", Severity: "warning", Confidence: "low"},
+		{FilePath: "maint_crit_high.go", Line: 2, Category: "Maintainability", Severity: "critical", Confidence: "high"},
+		{FilePath: "sec_warn_high.go", Line: 3, Category: "Security", Severity: "warning", Confidence: "high"},
+		{FilePath: "sec_crit_med.go", Line: 4, Category: "Security", Severity: "critical", Confidence: "medium"},
+		{FilePath: "sec_info_high.go", Line: 5, Category: "Security", Severity: "info", Confidence: "high"},
+	}
+
+	post, withheld := p.Apply(comments, "sast", 0)
+	if len(post) != 4 || len(withheld) != 1 {
+		t.Fatalf("expected 4 posted and 1 withheld, got post=%d withheld=%d", len(post), len(withheld))
+	}
+
+	wantOrder := []string{"sec_crit_med.go", "sec_warn_high.go", "sec_warn_low.go", "sec_info_high.go"}
+	for i, want := range wantOrder {
+		if post[i].FilePath != want {
+			t.Fatalf("post[%d] = %s, want %s (full order: %v)", i, post[i].FilePath, want, []string{post[0].FilePath, post[1].FilePath, post[2].FilePath, post[3].FilePath})
+		}
+		if post[i].DeliveryStatus != "posted" {
+			t.Fatalf("post[%d].DeliveryStatus = %q, want posted", i, post[i].DeliveryStatus)
+		}
+	}
+	if withheld[0].FilePath != "maint_crit_high.go" || withheld[0].DeliveryStatus != "withheld" {
+		t.Fatalf("unexpected withheld[0]: %+v", withheld[0])
+	}
+}
+
+func TestDictionaryPrioritySort_EdgeCases(t *testing.T) {
+	p := Policy{
+		Enabled: true,
+		Source:  SourceSAST,
+		Cap:     intPtr(10),
+		Mode:    ModeAdvanced,
+		Rules: []Rule{
+			{Category: "Security", Severities: []string{"warning", "critical"}, Confidences: []string{"low", "medium", "high"}},
+		},
+	}
+
+	comments := []*models.ReviewComment{
+		nil,
+		{FilePath: "empty_conf.go", Line: 1, Category: "  security ", Severity: "WARNING", Confidence: ""},
+		{FilePath: "low_conf_1.go", Line: 2, Category: "Security", Severity: "warning", Confidence: "low"},
+		{FilePath: "low_conf_2.go", Line: 3, Category: "Security", Severity: "warning", Confidence: "low"},
+		{FilePath: "unknown_cat.go", Line: 4, Category: "UnknownCat", Severity: "critical", Confidence: "high"},
+		{FilePath: "unmatched_sev.go", Line: 5, Category: "Security", Severity: "info", Confidence: "high"},
+		nil,
+	}
+
+	post, withheld := p.Apply(comments, "sast", 0)
+	if len(post) != 3 {
+		t.Fatalf("expected 3 posted, got %d", len(post))
+	}
+	// low_conf_1 and low_conf_2 tie and preserve input order; empty_conf ranks after low.
+	if post[0].FilePath != "low_conf_1.go" || post[1].FilePath != "low_conf_2.go" || post[2].FilePath != "empty_conf.go" {
+		t.Fatalf("unexpected post order: %s, %s, %s", post[0].FilePath, post[1].FilePath, post[2].FilePath)
+	}
+	if len(withheld) != 2 || withheld[0].FilePath != "unknown_cat.go" || withheld[1].FilePath != "unmatched_sev.go" {
+		t.Fatalf("unexpected withheld: %+v", withheld)
+	}
+}
+
+func TestDictionaryPrioritySort_CapExhausted(t *testing.T) {
+	p := Policy{
+		Enabled: true,
+		Source:  SourceSAST,
+		Cap:     intPtr(2),
+		Mode:    ModeSimple,
+		Rules: []Rule{
+			{Category: "Security", Severities: []string{"critical"}},
+		},
+	}
+	comments := []*models.ReviewComment{
+		{FilePath: "a.go", Line: 1, Category: "Security", Severity: "critical"},
+		{FilePath: "b.go", Line: 2, Category: "Security", Severity: "critical"},
+	}
+	post, withheld := p.Apply(comments, "sast", 2)
+	if len(post) != 0 || len(withheld) != 2 {
+		t.Fatalf("expected 0 posted and 2 withheld when cap already exhausted, got post=%d withheld=%d", len(post), len(withheld))
+	}
+}
+
+func TestApplyMerged_BothSourcesShareSingleCapInGlobalPriorityOrder(t *testing.T) {
+	p := Policy{
+		Enabled: true,
+		Source:  SourceBoth,
+		Cap:     intPtr(2),
+		Mode:    ModeAdvanced,
+		Rules: []Rule{
+			{Category: "Security", Severities: []string{"warning", "critical"}, Confidences: []string{"medium", "high"}},
+			{Category: "Maintainability", Severities: []string{"warning", "critical"}, Confidences: []string{"medium", "high"}},
+		},
+	}
+
+	merged := []*models.ReviewComment{
+		nil,
+		{FilePath: "ai_maint.go", Line: 1, Source: "ai", Category: "Maintainability", Severity: "critical", Confidence: "high"},
+		{FilePath: "sast_sec_warn.go", Line: 2, Source: "tool", ToolName: "semgrep", Category: "Security", Severity: "warning", Confidence: "high"},
+		{FilePath: "ai_sec_crit.go", Line: 3, Source: "ai", Category: "Security", Severity: "critical", Confidence: "medium"},
+		{FilePath: "sast_unmatched.go", Line: 4, Source: "tool", ToolName: "eslint", Category: "Cost", Severity: "info", Confidence: "low"},
+	}
+
+	ordered, toPost, withheld := p.ApplyMerged(merged)
+	if len(toPost) != 2 || len(withheld) != 2 || len(ordered) != 4 {
+		t.Fatalf("unexpected counts: ordered=%d toPost=%d withheld=%d", len(ordered), len(toPost), len(withheld))
+	}
+	if toPost[0].FilePath != "ai_sec_crit.go" || toPost[1].FilePath != "sast_sec_warn.go" {
+		t.Fatalf("expected global AI+SAST priority order, got %s, %s", toPost[0].FilePath, toPost[1].FilePath)
+	}
+	if toPost[0].DeliveryStatus != "posted" || toPost[1].DeliveryStatus != "posted" {
+		t.Fatalf("expected posted delivery_status on toPost")
+	}
+	if withheld[0].FilePath != "ai_maint.go" || withheld[1].FilePath != "sast_unmatched.go" {
+		t.Fatalf("expected cap-exceeded then unmatched in withheld, got %s, %s", withheld[0].FilePath, withheld[1].FilePath)
+	}
+	if ordered[0].FilePath != "ai_sec_crit.go" || ordered[1].FilePath != "sast_sec_warn.go" ||
+		ordered[2].FilePath != "ai_maint.go" || ordered[3].FilePath != "sast_unmatched.go" {
+		t.Fatalf("unexpected ordered slice: %+v", ordered)
+	}
+}
+
+func TestApplyMerged_SingleSourceLeavesOtherSourceEligible(t *testing.T) {
+	p := Policy{
+		Enabled: true,
+		Source:  SourceSAST,
+		Cap:     intPtr(1),
+		Mode:    ModeSimple,
+		Rules: []Rule{
+			{Category: "Security", Severities: []string{"critical"}},
+		},
+	}
+
+	merged := []*models.ReviewComment{
+		{FilePath: "ai_maint.go", Line: 1, Source: "ai", Category: "Maintainability", Severity: "info"},
+		{FilePath: "sast_maint.go", Line: 2, Source: "tool", ToolName: "eslint", Category: "Maintainability", Severity: "info"},
+		{FilePath: "sast_sec_1.go", Line: 3, Source: "tool", ToolName: "bandit", Category: "Security", Severity: "critical"},
+		{FilePath: "sast_sec_2.go", Line: 4, Source: "tool", ToolName: "semgrep", Category: "Security", Severity: "critical"},
+	}
+
+	ordered, toPost, withheld := p.ApplyMerged(merged)
+	if len(ordered) != 4 || len(toPost) != 2 || len(withheld) != 2 {
+		t.Fatalf("unexpected counts: ordered=%d toPost=%d withheld=%d", len(ordered), len(toPost), len(withheld))
+	}
+	if toPost[0].FilePath != "sast_sec_1.go" || toPost[1].FilePath != "ai_maint.go" {
+		t.Fatalf("expected governed top SAST + ungoverned AI posted, got %s, %s", toPost[0].FilePath, toPost[1].FilePath)
+	}
+	if withheld[0].FilePath != "sast_sec_2.go" || withheld[1].FilePath != "sast_maint.go" {
+		t.Fatalf("expected cap-withheld then unmatched SAST, got %s, %s", withheld[0].FilePath, withheld[1].FilePath)
+	}
+}
+
+func TestApplyMerged_DisabledPreservesAllAndOrder(t *testing.T) {
+	p := Policy{Enabled: false, Source: SourceBoth, Cap: intPtr(1), Mode: ModeSimple}
+	merged := []*models.ReviewComment{
+		{FilePath: "a.go", Line: 1, Source: "ai"},
+		{FilePath: "b.go", Line: 2, Source: "tool", ToolName: "ruff"},
+	}
+	ordered, toPost, withheld := p.ApplyMerged(merged)
+	if len(ordered) != 2 || len(toPost) != 2 || len(withheld) != 0 {
+		t.Fatalf("expected all comments preserved and posted when disabled, got ordered=%d toPost=%d withheld=%d", len(ordered), len(toPost), len(withheld))
+	}
+	if ordered[0].FilePath != "a.go" || ordered[1].FilePath != "b.go" {
+		t.Fatalf("expected order preserved when disabled")
 	}
 }

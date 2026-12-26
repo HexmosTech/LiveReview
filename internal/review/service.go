@@ -81,6 +81,11 @@ type ReviewRequest struct {
 	// an outer orchestrator (ProcessManualReviewWithTools) awaits inline SAST tools first.
 	DeferCompletionEvents bool `json:"-"`
 
+	// DeferInlinePosting skips posting inline comments inside ProcessReview so the outer
+	// orchestrator can merge AI + SAST findings, apply the withholding policy once, save in
+	// priority order, and post up to cap in a single pass.
+	DeferInlinePosting bool `json:"-"`
+
 	// CommentPolicy controls PR inline comment withholding for this review.
 	// Nil disables withholding.
 	CommentPolicy *commentpolicy.Policy `json:"-"`
@@ -334,6 +339,13 @@ func (s *Service) ProcessReview(ctx context.Context, request ReviewRequest) *Rev
 			s.logger.EmitStageStarted("Artifact Generation")
 			s.logger.Log("Skipping external provider posting for CLI diffs")
 			s.logger.EmitStageCompleted("Artifact Generation", "Results stored for CLI diff review")
+		}
+	} else if request.DeferInlinePosting {
+		if s.logger != nil {
+			s.logger.LogSection("RESULTS POSTING")
+			s.logger.EmitStageStarted("Artifact Generation")
+			s.logger.Log("Deferring inline PR posting until AI and SAST comments are merged")
+			s.logger.EmitStageCompleted("Artifact Generation", "Waiting to merge AI and SAST results before posting")
 		}
 	} else {
 		if s.logger != nil {
