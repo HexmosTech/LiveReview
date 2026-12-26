@@ -6,7 +6,6 @@ export type PRCommentSeverity = 'info' | 'warning' | 'critical';
 export type PRCommentConfidence = 'low' | 'medium' | 'high';
 
 export interface PRCommentPriorityRule {
-  rule_id: string;
   category: string;
   severities: PRCommentSeverity[];
   confidences?: PRCommentConfidence[];

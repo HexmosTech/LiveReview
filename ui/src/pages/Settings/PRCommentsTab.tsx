@@ -384,8 +384,22 @@ const PRCommentsTab: React.FC = () => {
     const [lastUndo, setLastUndo] = useState<UndoState | null>(null);
     const [saving, setSaving] = useState<boolean>(false);
     const [loadingPolicy, setLoadingPolicy] = useState<boolean>(false);
+    const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
     const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
     const pendingScrollRuleId = useRef<string | null>(null);
+
+    const serializePolicySnapshot = (p: PRCommentPolicy): string =>
+        JSON.stringify({
+            enabled: Boolean(p.enabled),
+            source: p.source,
+            cap: p.cap ?? null,
+            mode: p.mode,
+            rules: p.rules.map((r) => ({
+                category: r.category,
+                severities: [...r.severities].sort(),
+                confidences: p.mode === 'advanced' ? [...(r.confidences ?? [])].sort() : [],
+            })),
+        });
 
     const toApiPolicy = (nextEnabled: boolean): PRCommentPolicy => ({
         enabled: nextEnabled,
@@ -393,7 +407,6 @@ const PRCommentsTab: React.FC = () => {
         cap,
         mode: showAdvanced ? 'advanced' : 'simple',
         rules: rules.map((r) => ({
-            rule_id: r.ruleId,
             category: r.category,
             severities: r.severities,
             confidences: r.confidences,
@@ -401,8 +414,10 @@ const PRCommentsTab: React.FC = () => {
     });
 
     const applyPolicy = (saved: PRCommentPolicy) => {
-        setEnabled(Boolean(saved.enabled));
-        setSource(isWithholdSource(saved.source) ? saved.source : DEFAULT_SOURCE);
+        const nextEnabled = Boolean(saved.enabled);
+        const nextSource = isWithholdSource(saved.source) ? saved.source : DEFAULT_SOURCE;
+        setEnabled(nextEnabled);
+        setSource(nextSource);
         const nextCap =
             saved.cap === null
                 ? null
@@ -413,24 +428,41 @@ const PRCommentsTab: React.FC = () => {
         const restoredCap = nextCap ?? DEFAULT_CAP;
         setLastCap(restoredCap);
         setCapDraft(String(restoredCap));
-        setShowAdvanced(saved.mode === 'advanced');
+        const nextMode = saved.mode === 'advanced' ? 'advanced' : 'simple';
+        setShowAdvanced(nextMode === 'advanced');
+        let nextRules: PriorityRule[];
         if (Array.isArray(saved.rules) && saved.rules.length > 0) {
-            setRules(
-                saved.rules.map((r, idx) => {
-                    const filteredSevs = Array.isArray(r.severities) ? r.severities.filter(isSevLevel) : [];
-                    const filteredConfs = Array.isArray(r.confidences) ? r.confidences.filter(isConfLevel) : [];
-                    return {
-                        ruleId: r.rule_id || `rule-${idx + 1}`,
-                        category: r.category,
-                        severities: filteredSevs.length > 0 ? filteredSevs : ['warning', 'critical'],
-                        confidences: filteredConfs.length > 0 ? filteredConfs : ['medium', 'high'],
-                    };
-                })
-            );
+            nextRules = saved.rules.map((r, idx) => {
+                const filteredSevs = Array.isArray(r.severities) ? r.severities.filter(isSevLevel) : [];
+                const filteredConfs = Array.isArray(r.confidences) ? r.confidences.filter(isConfLevel) : [];
+                return {
+                    ruleId: `rule-${idx + 1}`,
+                    category: r.category,
+                    severities: filteredSevs.length > 0 ? filteredSevs : ['warning', 'critical'],
+                    confidences: filteredConfs.length > 0 ? filteredConfs : ['medium', 'high'],
+                };
+            });
         } else {
-            setRules(cloneDefaultRules());
+            nextRules = cloneDefaultRules();
         }
+        setRules(nextRules);
+        setSavedSnapshot(
+            serializePolicySnapshot({
+                enabled: nextEnabled,
+                source: nextSource,
+                cap: nextCap,
+                mode: nextMode,
+                rules: nextRules.map((r) => ({
+                    category: r.category,
+                    severities: r.severities,
+                    confidences: r.confidences,
+                })),
+            })
+        );
     };
+
+    const hasUnsavedChanges =
+        savedSnapshot !== null && serializePolicySnapshot(toApiPolicy(enabled)) !== savedSnapshot;
 
     const controlsActive = canEdit && enabled;
     const isSourceSelected = (id: SourceToggleKey) =>
@@ -441,7 +473,7 @@ const PRCommentsTab: React.FC = () => {
         const nextSast = id === 'sast' ? !isSourceSelected('sast') : isSourceSelected('sast');
         const nextAi = id === 'ai' ? !isSourceSelected('ai') : isSourceSelected('ai');
         if (!nextSast && !nextAi) {
-            notify.info('Keep at least one source selected.');
+            notify.error('Keep at least one source selected.');
             return;
         }
         setSource(nextSast && nextAi ? 'both' : nextSast ? 'sast' : 'ai');
@@ -545,7 +577,7 @@ const PRCommentsTab: React.FC = () => {
         if (!target) return;
         const hasSev = target.severities.includes(sev);
         if (hasSev && target.severities.length <= 1) {
-            notify.info('Keep at least one severity selected.');
+            notify.error('Keep at least one severity selected.');
             return;
         }
         const nextSeverities = hasSev
@@ -560,7 +592,7 @@ const PRCommentsTab: React.FC = () => {
         if (!target) return;
         const hasConf = target.confidences.includes(conf);
         if (hasConf && target.confidences.length <= 1) {
-            notify.info('Keep at least one confidence selected.');
+            notify.error('Keep at least one confidence selected.');
             return;
         }
         const nextConfidences = hasConf
@@ -630,9 +662,9 @@ const PRCommentsTab: React.FC = () => {
         }
     };
 
-    const handleReset = async () => {
+    const handleReset = () => {
         if (saving) return;
-        setEnabled(DEFAULT_ENABLED);
+        setEnabled(true);
         setSource(DEFAULT_SOURCE);
         setCap(DEFAULT_CAP);
         setLastCap(DEFAULT_CAP);
@@ -641,32 +673,7 @@ const PRCommentsTab: React.FC = () => {
         setRules(cloneDefaultRules());
         setEditingRuleId(null);
         setLastUndo(null);
-        if (currentOrgId && canEdit) {
-            const defaultPayload: PRCommentPolicy = {
-                enabled: DEFAULT_ENABLED,
-                source: DEFAULT_SOURCE,
-                cap: DEFAULT_CAP,
-                mode: 'simple',
-                rules: cloneDefaultRules().map((r) => ({
-                    rule_id: r.ruleId,
-                    category: r.category,
-                    severities: r.severities,
-                    confidences: r.confidences,
-                })),
-            };
-            setSaving(true);
-            try {
-                const saved = await putPRCommentsPolicy(currentOrgId, defaultPayload);
-                applyPolicy(saved);
-                notify.success('Reset to default values.');
-            } catch (err) {
-                notify.error(err instanceof Error ? err.message : 'Failed to reset PR comment policy.');
-            } finally {
-                setSaving(false);
-            }
-            return;
-        }
-        notify.success('Reset to default values.');
+        notify.info('Reset to default values. Click Save to apply.');
     };
 
     return (
@@ -674,16 +681,26 @@ const PRCommentsTab: React.FC = () => {
             <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-4 min-h-[2.625rem]">
                     <h2 className="text-xl font-semibold text-white">PR Comments</h2>
-                    {enabled && (
-                        <div className="flex items-center gap-3 shrink-0">
+                    <div className="flex items-center gap-3 shrink-0">
+                        {enabled && (
                             <Button variant="outline" size="md" onClick={handleReset} disabled={!canEdit}>
                                 Reset defaults
                             </Button>
-                            <Button variant="primary" size="md" onClick={handleSave} disabled={!canEdit || saving || loadingPolicy}>
-                                {saving ? 'Saving...' : 'Save'}
-                            </Button>
-                        </div>
-                    )}
+                        )}
+                        <Button
+                            variant={hasUnsavedChanges || saving ? 'primary' : 'outline'}
+                            size="md"
+                            className={
+                                hasUnsavedChanges || saving
+                                    ? 'min-w-[5.75rem] border border-blue-600'
+                                    : 'min-w-[5.75rem]'
+                            }
+                            onClick={handleSave}
+                            disabled={!canEdit || saving || loadingPolicy || !hasUnsavedChanges}
+                        >
+                            {saving ? 'Saving...' : 'Save'}
+                        </Button>
+                    </div>
                 </div>
                 <div className="space-y-1">
                     <p className="text-sm leading-relaxed text-slate-200">
@@ -729,20 +746,9 @@ const PRCommentsTab: React.FC = () => {
                                 disabled={!canEdit}
                                 onChange={(next) => {
                                     setEnabled(next);
-                                    if (!next && currentOrgId && canEdit) {
+                                    if (!next) {
                                         setEditingRuleId(null);
                                         setLastUndo(null);
-                                        putPRCommentsPolicy(currentOrgId, toApiPolicy(false))
-                                            .then((saved) => {
-                                                applyPolicy(saved);
-                                                notify.success('Saved (Off).');
-                                            })
-                                            .catch((err) => {
-                                                setEnabled(true);
-                                                notify.error(
-                                                    err instanceof Error ? err.message : 'Failed to save PR comment policy.'
-                                                );
-                                            });
                                     }
                                 }}
                                 aria-label="Withhold extra comments"

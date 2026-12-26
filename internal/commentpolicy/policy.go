@@ -68,7 +68,6 @@ var validConfidences = map[string]bool{
 
 // Rule defines one priority row. Higher rows (lower index) post first.
 type Rule struct {
-	RuleID      string   `json:"rule_id"`
 	Category    string   `json:"category"`
 	Severities  []string `json:"severities"`
 	Confidences []string `json:"confidences,omitempty"`
@@ -86,22 +85,9 @@ type Policy struct {
 
 // DefaultRules returns the 10 default priority rows with right-side two chips selected.
 func DefaultRules() []Rule {
-	ids := []string{
-		"default-security",
-		"default-correctness",
-		"default-reliability",
-		"default-compliance",
-		"default-performance",
-		"default-scalability",
-		"default-cost",
-		"default-architecture",
-		"default-maintainability",
-		"default-devex",
-	}
 	rules := make([]Rule, len(CanonicalCategories))
 	for i, cat := range CanonicalCategories {
 		rules[i] = Rule{
-			RuleID:      ids[i],
 			Category:    cat,
 			Severities:  []string{"warning", "critical"},
 			Confidences: []string{"medium", "high"},
@@ -162,7 +148,6 @@ func ValidateAndNormalize(in Policy) (Policy, error) {
 		return out, nil
 	}
 
-	seenIDs := make(map[string]bool, len(out.Rules))
 	normalized := make([]Rule, len(out.Rules))
 	for i, r := range out.Rules {
 		catKey := strings.ToLower(strings.TrimSpace(r.Category))
@@ -190,17 +175,7 @@ func ValidateAndNormalize(in Policy) (Policy, error) {
 			confs = []string{"medium", "high"}
 		}
 
-		ruleID := strings.TrimSpace(r.RuleID)
-		if ruleID == "" || seenIDs[ruleID] {
-			ruleID = fmt.Sprintf("rule-%d", i+1)
-			for seenIDs[ruleID] {
-				ruleID = fmt.Sprintf("%s-dup", ruleID)
-			}
-		}
-		seenIDs[ruleID] = true
-
 		normalized[i] = Rule{
-			RuleID:      ruleID,
 			Category:    canonCat,
 			Severities:  sevs,
 			Confidences: confs,
@@ -243,14 +218,122 @@ func (p *Policy) AppliesToSource(sourceKind string) bool {
 	return strings.EqualFold(string(p.Source), strings.TrimSpace(sourceKind))
 }
 
-type rankedComment struct {
-	ruleIdx int
-	origIdx int
-	comment *models.ReviewComment
+var severityRankMap = map[string]int{
+	"critical": 0,
+	"warning":  1,
+	"info":     2,
 }
 
-// Apply splits comments into (post, withheld) according to rule order, severity,
-// optional confidence (when Mode == ModeAdvanced), and remaining cap budget.
+var confidenceRankMap = map[string]int{
+	"high":   0,
+	"medium": 1,
+	"low":    2,
+	"":       3,
+}
+
+func rankOrDefault(dict map[string]int, key string, fallback int) int {
+	if r, ok := dict[key]; ok {
+		return r
+	}
+	return fallback
+}
+
+type rankedComment struct {
+	ruleIdx  int
+	sevRank  int
+	confRank int
+	origIdx  int
+	comment  *models.ReviewComment
+}
+
+// buildRuleLookup builds a dictionary mapping normalized comment attributes to the
+// lowest-index (highest-priority) matching rule in p.Rules.
+func (p *Policy) buildRuleLookup() map[string]int {
+	lookup := make(map[string]int, len(p.Rules)*6)
+	setIfAbsent := func(key string, idx int) {
+		if _, exists := lookup[key]; !exists {
+			lookup[key] = idx
+		}
+	}
+
+	for i, r := range p.Rules {
+		cat := strings.ToLower(strings.TrimSpace(r.Category))
+		for _, rawSev := range r.Severities {
+			sev := strings.ToLower(strings.TrimSpace(rawSev))
+			if p.Mode != ModeAdvanced {
+				setIfAbsent(cat+"|"+sev, i)
+				continue
+			}
+			// Empty confidence on a finding matches the first rule matching category+severity.
+			setIfAbsent(cat+"|"+sev+"|", i)
+			for _, rawConf := range r.Confidences {
+				conf := strings.ToLower(strings.TrimSpace(rawConf))
+				setIfAbsent(cat+"|"+sev+"|"+conf, i)
+			}
+		}
+	}
+	return lookup
+}
+
+func commentSourceKind(c *models.ReviewComment) string {
+	if c != nil && (strings.EqualFold(strings.TrimSpace(c.Source), "tool") || strings.TrimSpace(c.ToolName) != "") {
+		return "sast"
+	}
+	return "ai"
+}
+
+// ApplyMerged orders and applies the policy ONCE across a merged AI + SAST comment slice.
+// Governed comments are ranked in O(1) via dictionary lookups and share one Cap budget;
+// non-governed comments remain eligible to post without consuming Cap.
+// Returned ordered slice holds posted governed comments, ungoverned comments,
+// cap-withheld governed comments, and unmatched-withheld governed comments in that order.
+func (p *Policy) ApplyMerged(comments []*models.ReviewComment) (ordered []*models.ReviewComment, toPost []*models.ReviewComment, withheld []*models.ReviewComment) {
+	if len(comments) == 0 {
+		return nil, nil, nil
+	}
+	if p == nil || !p.Enabled {
+		for _, c := range comments {
+			if c == nil {
+				continue
+			}
+			c.DeliveryStatus = "posted"
+			ordered = append(ordered, c)
+			toPost = append(toPost, c)
+		}
+		return ordered, toPost, nil
+	}
+
+	var governed []*models.ReviewComment
+	var ungoverned []*models.ReviewComment
+	for _, c := range comments {
+		if c == nil {
+			continue
+		}
+		if p.AppliesToSource(commentSourceKind(c)) {
+			governed = append(governed, c)
+		} else {
+			c.DeliveryStatus = "posted"
+			ungoverned = append(ungoverned, c)
+		}
+	}
+
+	govPost, govWithheld := p.rankAndCap(governed, 0)
+
+	ordered = make([]*models.ReviewComment, 0, len(govPost)+len(ungoverned)+len(govWithheld))
+	ordered = append(ordered, govPost...)
+	ordered = append(ordered, ungoverned...)
+	ordered = append(ordered, govWithheld...)
+
+	toPost = make([]*models.ReviewComment, 0, len(govPost)+len(ungoverned))
+	toPost = append(toPost, govPost...)
+	toPost = append(toPost, ungoverned...)
+
+	return ordered, toPost, govWithheld
+}
+
+// Apply splits comments into (post, withheld) using O(1) dictionary lookups for
+// rule priority, severity rank (critical > warning > info), confidence rank
+// (high > medium > low), and remaining cap budget.
 // sourceKind is "ai" or "sast". alreadyPostedCount is subtracted from Cap.
 func (p *Policy) Apply(
 	comments []*models.ReviewComment,
@@ -260,28 +343,52 @@ func (p *Policy) Apply(
 	if len(comments) == 0 || !p.AppliesToSource(sourceKind) {
 		return comments, nil
 	}
+	return p.rankAndCap(comments, alreadyPostedCount)
+}
 
+func (p *Policy) rankAndCap(
+	comments []*models.ReviewComment,
+	alreadyPostedCount int,
+) (post []*models.ReviewComment, withheld []*models.ReviewComment) {
+	ruleLookup := p.buildRuleLookup()
 	var matched []rankedComment
+	var unmatched []*models.ReviewComment
 	for i, c := range comments {
 		if c == nil {
 			continue
 		}
-		ruleIdx := p.matchFirstRule(c)
-		if ruleIdx < 0 {
+		cat := strings.ToLower(strings.TrimSpace(c.Category))
+		sev := strings.ToLower(strings.TrimSpace(string(c.Severity)))
+		conf := strings.ToLower(strings.TrimSpace(c.Confidence))
+
+		key := cat + "|" + sev
+		if p.Mode == ModeAdvanced {
+			key += "|" + conf
+		}
+		ruleIdx, ok := ruleLookup[key]
+		if !ok {
 			c.DeliveryStatus = "withheld"
-			withheld = append(withheld, c)
+			unmatched = append(unmatched, c)
 			continue
 		}
 		matched = append(matched, rankedComment{
-			ruleIdx: ruleIdx,
-			origIdx: i,
-			comment: c,
+			ruleIdx:  ruleIdx,
+			sevRank:  rankOrDefault(severityRankMap, sev, 3),
+			confRank: rankOrDefault(confidenceRankMap, conf, 3),
+			origIdx:  i,
+			comment:  c,
 		})
 	}
 
 	sort.SliceStable(matched, func(i, j int) bool {
 		if matched[i].ruleIdx != matched[j].ruleIdx {
 			return matched[i].ruleIdx < matched[j].ruleIdx
+		}
+		if matched[i].sevRank != matched[j].sevRank {
+			return matched[i].sevRank < matched[j].sevRank
+		}
+		if matched[i].confRank != matched[j].confRank {
+			return matched[i].confRank < matched[j].confRank
 		}
 		return matched[i].origIdx < matched[j].origIdx
 	})
@@ -301,6 +408,7 @@ func (p *Policy) Apply(
 	}
 
 	post = make([]*models.ReviewComment, 0, limit)
+	withheld = make([]*models.ReviewComment, 0, (len(matched)-limit)+len(unmatched))
 	for i, rc := range matched {
 		if i < limit {
 			rc.comment.DeliveryStatus = "posted"
@@ -310,39 +418,9 @@ func (p *Policy) Apply(
 			withheld = append(withheld, rc.comment)
 		}
 	}
+	// Place unmatched comments after cap-exceeded matched comments.
+	withheld = append(withheld, unmatched...)
 	return post, withheld
-}
-
-func (p *Policy) matchFirstRule(c *models.ReviewComment) int {
-	cat := strings.ToLower(strings.TrimSpace(c.Category))
-	sev := strings.ToLower(strings.TrimSpace(string(c.Severity)))
-	conf := strings.ToLower(strings.TrimSpace(c.Confidence))
-
-	for i, r := range p.Rules {
-		if !strings.EqualFold(strings.TrimSpace(r.Category), cat) {
-			continue
-		}
-		if !containsFold(r.Severities, sev) {
-			continue
-		}
-		if p.Mode == ModeAdvanced && conf != "" && !containsFold(r.Confidences, conf) {
-			continue
-		}
-		return i
-	}
-	return -1
-}
-
-func containsFold(list []string, target string) bool {
-	if target == "" {
-		return false
-	}
-	for _, item := range list {
-		if strings.EqualFold(item, target) {
-			return true
-		}
-	}
-	return false
 }
 
 // SummaryOptions customizes the withheld-comments summary block.

@@ -46,7 +46,20 @@ export default function ReviewEventsPage({
   const [events, setEvents] = useState<ReviewEvent[]>(initialEvents);
   // displayCount tracks original historical count from meta.count (restored from compaction marker)
   const [displayCount, setDisplayCount] = useState<number>(initialEventCount ?? initialEvents.length);
-  const [isPolling, setIsPolling] = useState(true); // Default to ON
+  const isTerminalStatus = reviewStatus === 'completed' || reviewStatus === 'failed';
+  const [isPolling, setIsPolling] = useState(!isTerminalStatus);
+  const isTerminalRef = useRef(isTerminalStatus);
+  isTerminalRef.current = isTerminalStatus;
+
+  useEffect(() => {
+    if (isTerminalStatus) {
+      setIsPolling(false);
+      if (pollingTimeoutRef.current) {
+        clearTimeout(pollingTimeoutRef.current);
+        pollingTimeoutRef.current = null;
+      }
+    }
+  }, [isTerminalStatus]);
   const [lastEventCount, setLastEventCount] = useState(initialEvents.length);
   // "Tail Log" (ported UX from git-lrc's local review UI Toolbar.js): when on,
   // the raw log view becomes a fixed-height scrollable pane that auto-scrolls
@@ -112,7 +125,7 @@ export default function ReviewEventsPage({
 
   // Polling mechanism with smooth updates
   const pollForUpdates = async () => {
-    if (!isPolling) {
+    if (!isPolling || isTerminalRef.current) {
       console.log(`[ReviewEventsPage] Polling stopped`);
       return;
     }
@@ -198,7 +211,7 @@ export default function ReviewEventsPage({
     }
 
     // Schedule next poll
-    if (isPolling) {
+    if (isPolling && !isTerminalRef.current) {
       console.log(`[ReviewEventsPage] Scheduling next poll in ${pollingInterval}ms`);
       pollingTimeoutRef.current = setTimeout(pollForUpdates, pollingInterval);
     } else {
@@ -209,7 +222,7 @@ export default function ReviewEventsPage({
   useEffect(() => {
     console.log(`[ReviewEventsPage] Polling effect triggered. isPolling: ${isPolling}, reviewId: ${reviewId}`);
     
-    if (isPolling) {
+    if (isPolling && !isTerminalRef.current) {
       console.log(`[ReviewEventsPage] Starting polling with ${pollingInterval}ms interval`);
       pollForUpdates();
     }

@@ -9,11 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/livereview/internal/commentpolicy"
 	"github.com/livereview/internal/license"
 	"github.com/livereview/internal/logging"
 	reviewpkg "github.com/livereview/internal/review"
 	"github.com/livereview/internal/securitystandards"
 	"github.com/livereview/pkg/models"
+	cpstore "github.com/livereview/storage/commentpolicy"
 )
 
 // ManualToolsOptions coordinates inline static analysis tool execution with ProcessManualReview.
@@ -67,6 +69,14 @@ func ProcessManualReviewWithTools(
 		request.Security = sc
 	}
 
+	// Re-attach the org's pr_comments withholding policy (tagged json:"-" on ReviewRequest).
+	var loadedPolicy *commentpolicy.Policy
+	if policy, pErr := cpstore.GetOrgPolicy(ctx, db, orgID); pErr != nil {
+		log.Printf("[WARN] ProcessManualReview: pr_comments policy unavailable for org %d (review %d): %v", orgID, reviewID, pErr)
+	} else {
+		loadedPolicy = &policy
+	}
+
 	// Recreate reviewService instance
 	providerFactory := reviewpkg.NewStandardProviderFactory()
 	aiProviderFactory := reviewpkg.NewStandardAIProviderFactory()
@@ -96,8 +106,22 @@ func ProcessManualReviewWithTools(
 		log.Printf("[WARN] failed to persist AI selection metadata for review %d: %v", reviewID, err)
 	}
 
+	hasInlinePostTarget := toolsOpts != nil &&
+		toolsOpts.PostConfig.ProviderConfig != nil &&
+		toolsOpts.PostConfig.ProviderConfig.Type != "" &&
+		toolsOpts.PostConfig.ProviderConfig.Type != "cli" &&
+		toolsOpts.PostConfig.PostingID != ""
+
 	if toolsOpts != nil {
 		request.DeferCompletionEvents = true
+	}
+	if hasInlinePostTarget {
+		// Defer inline posting so AI + SAST are merged first, policy.ApplyMerged runs ONCE,
+		// and comments are saved in priority order before posting up to cap.
+		request.DeferInlinePosting = true
+		request.CommentPolicy = nil
+	} else {
+		request.CommentPolicy = loadedPolicy
 	}
 
 	// Call ProcessReview (runs concurrently with any inline SAST tool goroutines).
@@ -140,12 +164,27 @@ func ProcessManualReviewWithTools(
 	}
 
 	if result != nil && result.Success {
-		// Dedup against AI comments BEFORE saving and BEFORE posting so the PR never receives
-		// a tool comment on a line AI already covered, keeping PR and UI identical.
-		toolCommentsToPost, mergedComments := DedupeToolCommentsAgainstAI(result.Comments, toolComments)
+		// Dedup against AI comments BEFORE applying policy, saving, and posting so the PR
+		// never receives a tool comment on a line AI already covered.
+		_, mergedComments := DedupeToolCommentsAgainstAI(result.Comments, toolComments)
 
-		// Save combined AI + SAST review_result BEFORE posting to the Git provider so every
-		// generated finding stays visible in the UI even if posting fails or the worker restarts.
+		// Apply withholding policy ONCE across merged AI + SAST comments when we own posting.
+		var toPost []*models.ReviewComment
+		if hasInlinePostTarget {
+			if loadedPolicy != nil {
+				var withheld []*models.ReviewComment
+				mergedComments, toPost, withheld = loadedPolicy.ApplyMerged(mergedComments)
+				if len(withheld) > 0 && eventSink != nil {
+					_ = eventSink.EmitLogEvent(ctx, reviewID, orgID, "info",
+						fmt.Sprintf("Withheld %d findings from PR code lines per org policy (posting %d)", len(withheld), len(toPost)), "")
+				}
+			} else {
+				toPost = mergedComments
+			}
+		}
+
+		// Save combined AI + SAST review_result (already in priority order with delivery_status)
+		// BEFORE posting to the Git provider so every finding stays visible in the UI.
 		prePostCtx, prePostCancel := persistenceGraceContext(ctx, 10*time.Second)
 		if !persistManualReviewResultDBWithStatus(prePostCtx, db, reviewID, result.Summary, mergedComments, result.Quiz, result.DiffClassification, "", "") {
 			log.Printf("[WARN] ProcessManualReview: failed pre-post persistence of merged review_result for review %d", reviewID)
@@ -155,12 +194,34 @@ func ProcessManualReviewWithTools(
 		if toolsOpts != nil {
 			postCfg := toolsOpts.PostConfig
 			postCfg.DeferWithheldSummary = true
+			postCfg.SkipPolicy = true
 			if len(postCfg.ChangedDiffs) == 0 && len(request.PreloadedChanges) > 0 {
 				postCfg.ChangedDiffs = request.PreloadedChanges
 			}
 			postCtx, postCancel := boundedPostContext(ctx, 2*time.Second)
-			if len(toolCommentsToPost) > 0 {
-				PostToolCommentsToProvider(postCtx, db, orgID, reviewID, toolCommentsToPost, postCfg, eventSink)
+			if hasInlinePostTarget && len(toPost) > 0 {
+				var aiToPost []*models.ReviewComment
+				var sastToPost []*models.ReviewComment
+				for _, c := range toPost {
+					if c == nil {
+						continue
+					}
+					if strings.EqualFold(strings.TrimSpace(c.Source), "tool") || strings.TrimSpace(c.ToolName) != "" {
+						sastToPost = append(sastToPost, c)
+					} else {
+						aiToPost = append(aiToPost, c)
+					}
+				}
+				if len(aiToPost) > 0 {
+					if prov, pErr := providerFactory.CreateProvider(postCtx, *postCfg.ProviderConfig); pErr != nil {
+						log.Printf("[WARN] ProcessManualReview: failed to create provider to post AI comments for review %d: %v", reviewID, pErr)
+					} else if err := prov.PostComments(postCtx, postCfg.PostingID, aiToPost); err != nil {
+						log.Printf("[WARN] ProcessManualReview: failed to post AI inline comments for review %d: %v", reviewID, err)
+					}
+				}
+				if len(sastToPost) > 0 {
+					PostToolCommentsToProvider(postCtx, db, orgID, reviewID, sastToPost, postCfg, eventSink)
+				}
 			}
 			PostCombinedSummaryComment(postCtx, db, reviewID, postCfg, result.Summary, mergedComments)
 			postCancel()

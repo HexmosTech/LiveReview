@@ -51,6 +51,17 @@ import IssueFilterBar from './IssueFilterBar';
 import CommentNav, { NavComment } from './CommentNav';
 import SummaryPanel from './SummaryPanel';
 import { buildPerformanceSnapshot, getFirstRenderTime, getPerformanceNow, recordFirstRenderTime } from './reviewPerformance';
+import { buildFilterTreeFromFiles } from './filterTreeBuilder';
+import {
+  computeScopedHiddenIndexes,
+  encodeFiltersToTreeHide,
+  encodeIdsToBase36Bitmask,
+  isFilterViewEmpty,
+  resolveFilterViewFromParams,
+  ResolvedFilterView,
+  saveFilterViewToStorage,
+  SortMode,
+} from './filterUrlState';
 
 interface DiffViewerPanelProps {
   reviewId: number;
@@ -72,6 +83,8 @@ interface DiffViewerPanelProps {
   providerIssue?: ProviderIssue;
   // Opens the Events tab on the failure (the "Click here to view detail." link of a failed review).
   onViewFailureDetail?: () => void;
+  // Terminal status from parent review record so event polling stops even if completion event was missed.
+  reviewStatus?: string;
 }
 
 // Translates a wall-clock timestamp into the same domain as getPerformanceNow()
@@ -89,7 +102,6 @@ function baselineFromStartedAt(reviewStartedAt: string | undefined): number {
 
 // Mirrors git-lrc's SORT_MODE_RISK_FLAT / SORT_MODE_RISK_FILE / SORT_MODE_DIFF
 // exactly (Toolbar.js's SORT_MODE_OPTIONS), including labels/titles.
-type SortMode = 'risk-flat' | 'risk-file' | 'diff';
 const SORT_MODE_OPTIONS: { mode: SortMode; label: string; title: string }[] = [
   { mode: 'risk-flat', label: 'Score: Whole', title: 'One ranked stream: every hunk across the whole diff ordered by risk score, highest first' },
   { mode: 'risk-file', label: 'Score: Per file', title: 'Keep files together; order hunks inside each file by risk score' },
@@ -173,6 +185,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   reviewStartedAt,
   providerIssue,
   onViewFailureDetail,
+  reviewStatus,
 }) => {
   const [data, setData] = useState<DiffReviewStatusResponse | null>(initialData ?? null);
   const [loading, setLoading] = useState(!initialData);
@@ -218,70 +231,93 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   const [installing, setInstalling] = useState(false);
   const triggeredActionRef = useRef<string | null>(null);
 
-  const parseCsvSet = (key: string): Set<string> => {
-    const raw = searchParams.get(key);
-    if (!raw) return new Set();
-    return new Set(raw.split(',').map((s) => s.trim()).filter(Boolean));
-  };
-
-  const sortParam = searchParams.get('sort');
-  const sortMode: SortMode =
-    sortParam === 'risk-file' || sortParam === 'diff' || sortParam === 'risk-flat'
-      ? sortParam
-      : 'risk-flat';
-
-  const setSortMode = useCallback((mode: SortMode) => {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      if (mode === 'risk-flat') next.delete('sort');
-      else next.set('sort', mode);
-      return next;
-    });
-  }, [setSearchParams]);
-
-  const filters: IssueFilters = useMemo(() => ({
-    disabledSeverities: parseCsvSet('hide_severity'),
-    disabledConfidences: parseCsvSet('hide_confidence'),
-    disabledTypes: parseCsvSet('hide_type'),
-    disabledCategories: parseCsvSet('hide_category'),
-    disabledSubcategories: parseCsvSet('hide_subcategory'),
-    disabledTools: parseCsvSet('hide_tool'),
-  }), [searchParams]);
-
-  const updateFiltersInUrl = useCallback((updater: (curr: IssueFilters) => IssueFilters) => {
-    setSearchParams((prev) => {
-      const readSet = (k: string) => {
-        const raw = prev.get(k);
-        return raw ? new Set(raw.split(',').map((s) => s.trim()).filter(Boolean)) : new Set<string>();
-      };
-      const current: IssueFilters = {
-        disabledSeverities: readSet('hide_severity'),
-        disabledConfidences: readSet('hide_confidence'),
-        disabledTypes: readSet('hide_type'),
-        disabledCategories: readSet('hide_category'),
-        disabledSubcategories: readSet('hide_subcategory'),
-        disabledTools: readSet('hide_tool'),
-      };
-      const updated = updater(current);
-      const next = new URLSearchParams(prev);
-      const writeSet = (k: string, s: Set<string>) => {
-        if (s.size === 0) next.delete(k);
-        else next.set(k, Array.from(s).join(','));
-      };
-      writeSet('hide_severity', updated.disabledSeverities);
-      writeSet('hide_confidence', updated.disabledConfidences);
-      writeSet('hide_type', updated.disabledTypes);
-      writeSet('hide_category', updated.disabledCategories);
-      writeSet('hide_subcategory', updated.disabledSubcategories);
-      writeSet('hide_tool', updated.disabledTools);
-      return next;
-    });
-  }, [setSearchParams]);
-
-  const viewWithheld = searchParams.get('view') === 'withheld';
-  const rawSkip = parseInt(searchParams.get('skip') || '0', 10);
-  const skipCount = viewWithheld && Number.isFinite(rawSkip) && rawSkip > 0 ? rawSkip : 0;
+  const filterTree = useMemo(
+    () => (data?.filter_tree && data.filter_tree.length > 0 ? data.filter_tree : buildFilterTreeFromFiles(data?.files)),
+    [data?.filter_tree, data?.files]
+  );
+  const resolvedView = useMemo(
+    () => resolveFilterViewFromParams(reviewId, searchParams, filterTree),
+    [reviewId, searchParams, filterTree]
+  );
+  const { viewWithheld, skipCount, sortMode, filters, scopedPairs } = resolvedView;
   const actionParam = searchParams.get('action');
+
+  const updateFilterViewInUrl = useCallback(
+    (updater: (curr: ResolvedFilterView) => ResolvedFilterView) => {
+      setSearchParams((prev) => {
+        const curr = resolveFilterViewFromParams(reviewId, prev, filterTree);
+        const updated = updater(curr);
+        const next = new URLSearchParams(prev);
+        for (const k of [
+          'id',
+          'fid',
+          'f',
+          'hide',
+          'view',
+          'skip',
+          'sort',
+          'hide_severity',
+          'hide_confidence',
+          'hide_type',
+          'hide_category',
+          'hide_subcategory',
+          'hide_tool',
+        ]) {
+          next.delete(k);
+        }
+        if (filterTree && filterTree.length > 0) {
+          const hideTokens = encodeFiltersToTreeHide(filterTree, updated.filters);
+          const numericIds: number[] = [];
+          const nonNumericTokens: string[] = [];
+          for (const tok of hideTokens) {
+            const parsed = parseInt(tok, 10);
+            if (/^\d+$/.test(tok) && Number.isFinite(parsed)) {
+              numericIds.push(parsed);
+            } else {
+              nonNumericTokens.push(tok);
+            }
+          }
+          if (updated.scopedPairs && updated.scopedPairs.length > 0) {
+            nonNumericTokens.push(...updated.scopedPairs);
+          }
+          if (nonNumericTokens.length > 0) {
+            next.set('hide', [...numericIds.map(String), ...nonNumericTokens].join(','));
+          } else if (numericIds.length > 0) {
+            const bitmask = encodeIdsToBase36Bitmask(numericIds);
+            if (bitmask) next.set('hide', bitmask);
+          }
+          if (updated.viewWithheld) {
+            next.set('view', 'withheld');
+          }
+          if (updated.skipCount > 0) {
+            next.set('skip', String(updated.skipCount));
+          }
+          if (updated.sortMode !== 'risk-flat') {
+            next.set('sort', updated.sortMode);
+          }
+        } else if (!isFilterViewEmpty(updated)) {
+          const id = saveFilterViewToStorage(reviewId, updated);
+          next.set('id', id);
+        }
+        return next;
+      });
+    },
+    [reviewId, setSearchParams, filterTree]
+  );
+
+  const setSortMode = useCallback(
+    (mode: SortMode) => {
+      updateFilterViewInUrl((curr) => ({ ...curr, sortMode: mode }));
+    },
+    [updateFilterViewInUrl]
+  );
+
+  const updateFiltersInUrl = useCallback(
+    (updater: (curr: IssueFilters) => IssueFilters) => {
+      updateFilterViewInUrl((curr) => ({ ...curr, filters: updater(curr.filters) }));
+    },
+    [updateFilterViewInUrl]
+  );
 
   useEffect(() => {
     if (actionParam !== 'post-remaining' || !reviewId) return;
@@ -317,21 +353,12 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   }, [actionParam, reviewId, setSearchParams]);
 
   const clearWithheldView = useCallback(() => {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.delete('view');
-      next.delete('skip');
-      return next;
-    });
-  }, [setSearchParams]);
+    updateFilterViewInUrl((curr) => ({ ...curr, viewWithheld: false, skipCount: 0 }));
+  }, [updateFilterViewInUrl]);
 
   const clearSkipOnly = useCallback(() => {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.delete('skip');
-      return next;
-    });
-  }, [setSearchParams]);
+    updateFilterViewInUrl((curr) => ({ ...curr, skipCount: 0 }));
+  }, [updateFilterViewInUrl]);
 
   // "Install now": leave for GitHub and come back to this review, still signed in as the same user (the round trip
   // is bound to this session and org on the server).
@@ -416,6 +443,20 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
       return;
     }
     let cancelled = false;
+    if (reviewStatus === 'completed' || reviewStatus === 'failed') {
+      getDiffReview(reviewId)
+        .then((finalRes) => {
+          if (cancelled) return;
+          setData(finalRes);
+          if (shouldClearStreamedComments(finalRes.status === 'completed' ? 'completed' : 'failed')) {
+            setStreamedComments([]);
+          }
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
 
     const poll = () => {
       getReviewEvents(reviewId, sinceWithOverlap(lastEventTimeRef.current), EVENTS_POLL_LIMIT)
@@ -455,7 +496,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
       clearInterval(interval);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reviewId, data?.status]);
+  }, [reviewId, data?.status, reviewStatus]);
 
   // Merges in-flight streamedComments on top of whatever getDiffReview last
   // returned. Once the review completes, streamedComments is cleared (see
@@ -476,26 +517,46 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
     return count;
   }, [enrichedFiles]);
 
+  const scopedHiddenSet = useMemo(
+    () => computeScopedHiddenIndexes(filterTree, scopedPairs),
+    [filterTree, scopedPairs]
+  );
+
   const viewFilteredFiles = useMemo(() => {
-    if (!viewWithheld) return enrichedFiles;
+    if (!viewWithheld && skipCount === 0 && scopedHiddenSet.size === 0) return enrichedFiles;
     let remainingSkip = skipCount;
+    let globalIdx = 0;
     const out: DiffReviewFile[] = [];
     for (const f of enrichedFiles) {
-      const withheldInFile: DiffReviewComment[] = [];
+      const keptInFile: DiffReviewComment[] = [];
       for (const c of f.comments || []) {
-        if (c.delivery_status !== 'withheld') continue;
+        const currentIdx = globalIdx++;
+        if (scopedHiddenSet.has(currentIdx)) continue;
+        if (viewWithheld && c.delivery_status !== 'withheld') continue;
         if (remainingSkip > 0) {
           remainingSkip -= 1;
           continue;
         }
-        withheldInFile.push(c);
+        keptInFile.push(c);
       }
-      if (withheldInFile.length > 0) {
-        out.push({ ...f, comments: withheldInFile });
+      if (keptInFile.length > 0) {
+        out.push({ ...f, comments: keptInFile });
       }
     }
     return out;
-  }, [enrichedFiles, viewWithheld, skipCount]);
+  }, [enrichedFiles, viewWithheld, skipCount, scopedHiddenSet]);
+
+  const sidebarFiles = useMemo(() => {
+    if (!viewWithheld && skipCount === 0 && scopedHiddenSet.size === 0) return enrichedFiles;
+    const filteredCommentsByPath = new Map<string, DiffReviewComment[]>();
+    for (const f of viewFilteredFiles) {
+      filteredCommentsByPath.set(f.file_path, f.comments || []);
+    }
+    return enrichedFiles.map((f) => ({
+      ...f,
+      comments: filteredCommentsByPath.get(f.file_path) || [],
+    }));
+  }, [enrichedFiles, viewFilteredFiles, viewWithheld, skipCount, scopedHiddenSet]);
 
   const canSortByRisk = useMemo(() => hasBlastRadiusData(viewFilteredFiles), [viewFilteredFiles]);
   useEffect(() => {
@@ -708,7 +769,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   return (
     <div className="flex items-start gap-4">
       <Sidebar
-        files={enrichedFiles}
+        files={sidebarFiles}
         hunkNav={hunkNav}
         activeFileId={activeFileId}
         filters={filters}
