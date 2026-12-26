@@ -149,6 +149,27 @@ const buildLrcPolicyExternalUrl = (repoContext?: ToolAnalysisRepoContext, lrcPol
   return isSafeExternalUrl(candidate) ? candidate : undefined;
 };
 
+const resolveConfigLayerLinks = (
+  src: string,
+  configSource: ToolsConfigSource,
+  repoContext?: ToolAnalysisRepoContext,
+): { internalTo?: string; externalHref?: string } => {
+  if (src === 'org') {
+    return { internalTo: '/settings#sast-tools' };
+  }
+  if (src === 'repo_ui') {
+    return {
+      internalTo: configSource.repository_id
+        ? `/explore/repositories/${configSource.repository_id}/settings#sast-tools`
+        : '/explore/repositories',
+    };
+  }
+  if (src === 'lrc_policy') {
+    return { externalHref: buildLrcPolicyExternalUrl(repoContext, configSource.lrc_policy_path) };
+  }
+  return {};
+};
+
 const buildConfigLayerRows = (
   configSource: ToolsConfigSource,
   appliedSource: string,
@@ -175,17 +196,7 @@ const buildConfigLayerRows = (
       ? 'Base default'
       : 'Overridden';
 
-    let internalTo: string | undefined;
-    let externalHref: string | undefined;
-    if (src === 'org') {
-      internalTo = '/settings#sast-tools';
-    } else if (src === 'repo_ui') {
-      internalTo = configSource.repository_id
-        ? `/explore/repositories/${configSource.repository_id}/settings#sast-tools`
-        : '/explore/repositories';
-    } else if (src === 'lrc_policy') {
-      externalHref = buildLrcPolicyExternalUrl(repoContext, configSource.lrc_policy_path);
-    }
+    const { internalTo, externalHref } = resolveConfigLayerLinks(src, configSource, repoContext);
 
     rows.push({
       source: src,
@@ -680,10 +691,30 @@ export const ToolAnalysisCard: React.FC<ToolAnalysisCardProps> = ({
           {(() => {
             const applied = resolveAppliedToolsConfig(configSource);
             if (!applied || !configSource) return null;
+            const { internalTo, externalHref } = resolveConfigLayerLinks(applied.source, configSource, repoContext);
+            const labelEl = internalTo ? (
+              <Link
+                to={internalTo}
+                className="font-medium text-blue-300 hover:text-blue-200 hover:underline underline-offset-2"
+              >
+                {applied.label}
+              </Link>
+            ) : externalHref ? (
+              <a
+                href={externalHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-blue-300 hover:text-blue-200 hover:underline underline-offset-2"
+              >
+                {applied.label}
+              </a>
+            ) : (
+              <strong className="font-medium text-blue-300">{applied.label}</strong>
+            );
             return (
               <div className="flex items-center justify-end gap-1.5 pb-2 border-b border-slate-800/80 text-[11px] text-slate-400">
                 <span>
-                  Used <strong className="font-medium text-blue-300">{applied.label}</strong>
+                  Used {labelEl}
                   {applied.updatedAt && (
                     <>
                       {' '}

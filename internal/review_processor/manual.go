@@ -199,6 +199,7 @@ func ProcessManualReviewWithTools(
 				postCfg.ChangedDiffs = request.PreloadedChanges
 			}
 			postCtx, postCancel := boundedPostContext(ctx, 2*time.Second)
+			PostCombinedSummaryComment(postCtx, db, reviewID, postCfg, result.Summary, mergedComments)
 			if hasInlinePostTarget && len(toPost) > 0 {
 				var aiToPost []*models.ReviewComment
 				var sastToPost []*models.ReviewComment
@@ -223,7 +224,6 @@ func ProcessManualReviewWithTools(
 					PostToolCommentsToProvider(postCtx, db, orgID, reviewID, sastToPost, postCfg, eventSink)
 				}
 			}
-			PostCombinedSummaryComment(postCtx, db, reviewID, postCfg, result.Summary, mergedComments)
 			postCancel()
 		}
 

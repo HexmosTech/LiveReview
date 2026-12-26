@@ -1257,7 +1257,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
   }, [isVisible, resolvedPosition, content]);
 
   return (
-    <div ref={wrapperRef} className="relative inline-block" onMouseEnter={onEnter} onMouseLeave={onLeave}>
+    <div ref={wrapperRef} className="relative inline-flex items-center" onMouseEnter={onEnter} onMouseLeave={onLeave}>
       {children}
       {isVisible && createPortal(
         <div

@@ -313,3 +313,68 @@ describe('DiffViewerPanel - failed review notice', () => {
     expect(onViewFailureDetail).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('DiffViewerPanel - delivery toggles, SAST batch toggle, and diff visibility', () => {
+  beforeEach(() => {
+    mockGetDiffReview.mockReset();
+    mockGetReviewEvents.mockReset();
+    mockGetReviewEvents.mockResolvedValue({ events: [] });
+  });
+
+  const sampleReview: DiffReviewStatusResponse = {
+    status: 'completed',
+    review_id: '20756',
+    files: [
+      {
+        file_path: 'src/auth.py',
+        hunks: [],
+        comments: [
+          { line: 1, content: 'AI posted issue', severity: 'warning', source: 'ai', delivery_status: 'posted' },
+          { line: 2, content: 'Bandit withheld issue', severity: 'critical', tool_name: 'bandit', tool_category: 'Security Scanning', source: 'tool', delivery_status: 'withheld' },
+          { line: 3, content: 'Eslint withheld issue', severity: 'warning', tool_name: 'eslint', tool_category: 'Code Quality', source: 'tool', delivery_status: 'withheld' },
+        ],
+      },
+    ],
+  };
+
+  it('allows deselecting both Posted and Withheld while keeping diff files and Reset Filters visible', async () => {
+    mockGetDiffReview.mockResolvedValue(sampleReview);
+    renderPanel(20756);
+
+    expect(await screen.findByText('3 issues visible')).toBeInTheDocument();
+    expect(screen.getAllByText('src/auth.py').length).toBeGreaterThan(0);
+
+    // Deselect Posted -> only Withheld (2 issues)
+    act(() => {
+      screen.getByRole('button', { name: /Posted/i }).click();
+    });
+    expect(await screen.findByText('2 issues visible')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Reset Filters/i })).toBeInTheDocument();
+
+    // Deselect Withheld -> both deselected (0 issues), diff file still visible!
+    act(() => {
+      screen.getByRole('button', { name: /Withheld/i }).click();
+    });
+    expect(await screen.findByText('0 issues visible')).toBeInTheDocument();
+    expect(screen.getAllByText('src/auth.py').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: /Reset Filters/i })).toBeInTheDocument();
+
+    // Reset Filters restores all 3 issues
+    act(() => {
+      screen.getByRole('button', { name: /Reset Filters/i }).click();
+    });
+    expect(await screen.findByText('3 issues visible')).toBeInTheDocument();
+  });
+
+  it('disables all SAST tools together when clicking SAST Tools', async () => {
+    mockGetDiffReview.mockResolvedValue(sampleReview);
+    renderPanel(20756);
+
+    expect(await screen.findByText('3 issues visible')).toBeInTheDocument();
+    act(() => {
+      screen.getByRole('button', { name: /SAST Tools/i }).click();
+    });
+
+    expect(await screen.findByText('1 of 3 visible')).toBeInTheDocument();
+  });
+});

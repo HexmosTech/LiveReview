@@ -3,8 +3,10 @@ import { createDefaultIssueFilters, hasActiveIssueFilters, IssueFilters } from '
 
 export type SortMode = 'risk-flat' | 'risk-file' | 'diff';
 
+export type DeliveryView = 'all' | 'posted' | 'withheld' | 'none';
+
 export interface StoredFilterState {
-  view?: 'withheld';
+  view?: 'withheld' | 'posted' | 'none';
   skip?: number;
   sort?: SortMode;
   hide_severity?: string[];
@@ -16,6 +18,7 @@ export interface StoredFilterState {
 }
 
 export interface ResolvedFilterView {
+  deliveryView: DeliveryView;
   viewWithheld: boolean;
   skipCount: number;
   sortMode: SortMode;
@@ -66,7 +69,7 @@ const parseCsv = (raw: string | null): Set<string> => {
 
 export function isFilterViewEmpty(view: ResolvedFilterView): boolean {
   return (
-    !view.viewWithheld &&
+    view.deliveryView === 'all' &&
     view.skipCount === 0 &&
     view.sortMode === 'risk-flat' &&
     !hasActiveIssueFilters(view.filters)
@@ -74,11 +77,15 @@ export function isFilterViewEmpty(view: ResolvedFilterView): boolean {
 }
 
 function parseCommonViewParams(searchParams: URLSearchParams): {
+  deliveryView: DeliveryView;
   viewWithheld: boolean;
   skipCount: number;
   sortMode: SortMode;
 } {
-  const viewWithheld = searchParams.get('view') === 'withheld';
+  const rawView = searchParams.get('view');
+  const deliveryView: DeliveryView =
+    rawView === 'withheld' || rawView === 'posted' || rawView === 'none' ? rawView : 'all';
+  const viewWithheld = deliveryView === 'withheld';
   const rawSkip = parseInt(searchParams.get('skip') || '0', 10);
   const skipCount = viewWithheld && Number.isFinite(rawSkip) && rawSkip > 0 ? rawSkip : 0;
   const sortParam = searchParams.get('sort');
@@ -86,7 +93,7 @@ function parseCommonViewParams(searchParams: URLSearchParams): {
     sortParam === 'risk-file' || sortParam === 'diff' || sortParam === 'risk-flat'
       ? sortParam
       : 'risk-flat';
-  return { viewWithheld, skipCount, sortMode };
+  return { deliveryView, viewWithheld, skipCount, sortMode };
 }
 
 export function resolveFilterViewFromParams(
@@ -98,33 +105,47 @@ export function resolveFilterViewFromParams(
   const hideRaw = searchParams.get('hide');
   const bitmaskRaw =
     fParam ||
-    (hideRaw && /^[0-9a-z]+$/i.test(hideRaw.trim()) && !hideRaw.includes(',') && !hideRaw.includes(':')
+    (hideRaw && /^[0-9a-z]+(\.(w|p|n)(\.[0-9a-z]+)?)?$/i.test(hideRaw.trim()) && !hideRaw.includes(',') && !hideRaw.includes(':')
       ? hideRaw
       : null);
 
+  const resolveFromIds = (
+    ids: string[],
+    tokenDelivery: DeliveryView = 'all',
+    tokenSkip = 0
+  ): ResolvedFilterView => {
+    const common = parseCommonViewParams(searchParams);
+    const deliveryView: DeliveryView = common.deliveryView !== 'all' ? common.deliveryView : tokenDelivery;
+    const viewWithheld = deliveryView === 'withheld';
+    const skipCount = viewWithheld ? (tokenSkip > 0 ? tokenSkip : common.skipCount) : 0;
+    const { filters, scopedPairs } = decodeTreeHideToFilters(filterTree || [], ids);
+    return { deliveryView, viewWithheld, skipCount, sortMode: common.sortMode, filters, scopedPairs };
+  };
+
   if (bitmaskRaw && filterTree && filterTree.length > 0) {
-    const tokens = decodeBase36BitmaskToIds(bitmaskRaw);
-    const { filters, scopedPairs } = decodeTreeHideToFilters(filterTree, tokens);
-    return { ...parseCommonViewParams(searchParams), filters, scopedPairs };
+    const { ids, deliveryView, skipCount: tokenSkip } = decodeHideToken(bitmaskRaw);
+    return resolveFromIds(ids, deliveryView, tokenSkip);
   }
 
   if (hideRaw && filterTree && filterTree.length > 0) {
     const tokens = hideRaw.split(',').map((s) => s.trim()).filter(Boolean);
-    const { filters, scopedPairs } = decodeTreeHideToFilters(filterTree, tokens);
-    return { ...parseCommonViewParams(searchParams), filters, scopedPairs };
+    return resolveFromIds(tokens);
   }
 
   const id = searchParams.get('id') || searchParams.get('fid');
   if (id) {
     const saved = readMap(reviewId)[id];
     if (saved) {
-      const viewWithheld = saved.view === 'withheld';
+      const deliveryView: DeliveryView =
+        saved.view === 'withheld' || saved.view === 'posted' ? saved.view : 'all';
+      const viewWithheld = deliveryView === 'withheld';
       const skipCount = viewWithheld && typeof saved.skip === 'number' && saved.skip > 0 ? saved.skip : 0;
       const sortMode: SortMode =
         saved.sort === 'risk-file' || saved.sort === 'diff' || saved.sort === 'risk-flat'
           ? saved.sort
           : 'risk-flat';
       return {
+        deliveryView,
         viewWithheld,
         skipCount,
         sortMode,
@@ -140,9 +161,10 @@ export function resolveFilterViewFromParams(
     }
   }
 
-  const { viewWithheld, skipCount, sortMode } = parseCommonViewParams(searchParams);
+  const { deliveryView, viewWithheld, skipCount, sortMode } = parseCommonViewParams(searchParams);
 
   return {
+    deliveryView,
     viewWithheld,
     skipCount,
     sortMode,
@@ -159,8 +181,8 @@ export function resolveFilterViewFromParams(
 
 export function saveFilterViewToStorage(reviewId: number, view: ResolvedFilterView): string {
   const payload: StoredFilterState = {};
-  if (view.viewWithheld) payload.view = 'withheld';
-  if (view.viewWithheld && view.skipCount > 0) payload.skip = view.skipCount;
+  if (view.deliveryView !== 'all') payload.view = view.deliveryView;
+  if (view.deliveryView === 'withheld' && view.skipCount > 0) payload.skip = view.skipCount;
   if (view.sortMode !== 'risk-flat') payload.sort = view.sortMode;
   const hs = toSortedArray(view.filters.disabledSeverities);
   const hc = toSortedArray(view.filters.disabledConfidences);
@@ -195,6 +217,7 @@ export function saveFilterViewToStorage(reviewId: number, view: ResolvedFilterVi
 
 export function defaultFilterView(): ResolvedFilterView {
   return {
+    deliveryView: 'all',
     viewWithheld: false,
     skipCount: 0,
     sortMode: 'risk-flat',
@@ -209,7 +232,12 @@ interface FlatTreeIndex {
   leafByGroupAndKey: Map<string, number>;
 }
 
+const flatTreeCache = new WeakMap<FilterTreeNode[], FlatTreeIndex>();
+
 export function flattenFilterTree(tree: FilterTreeNode[]): FlatTreeIndex {
+  const cached = flatTreeCache.get(tree);
+  if (cached) return cached;
+
   const nodeMap = new Map<number, Set<number>>();
   const nodeById = new Map<number, FilterTreeNode>();
   const groupKeyById = new Map<number, string>();
@@ -235,7 +263,9 @@ export function flattenFilterTree(tree: FilterTreeNode[]): FlatTreeIndex {
   for (const root of tree) {
     walk(root, root.key.toLowerCase());
   }
-  return { nodeMap, nodeById, groupKeyById, leafByGroupAndKey };
+  const result = { nodeMap, nodeById, groupKeyById, leafByGroupAndKey };
+  flatTreeCache.set(tree, result);
+  return result;
 }
 
 export function computeScopedHiddenIndexes(
@@ -295,6 +325,49 @@ export function decodeBase36BitmaskToIds(encoded: string): string[] {
   } catch {
     return [];
   }
+}
+
+export function encodeHideToken(
+  numericIds: number[],
+  deliveryView: DeliveryView = 'all',
+  skipCount = 0
+): string {
+  const base = encodeIdsToBase36Bitmask(numericIds);
+  if (deliveryView === 'all') {
+    return base;
+  }
+  const maskPart = base || '0';
+  const viewCode = deliveryView === 'withheld' ? 'w' : deliveryView === 'posted' ? 'p' : 'n';
+  if (deliveryView === 'withheld' && skipCount > 0) {
+    return `${maskPart}.${viewCode}.${skipCount.toString(36)}`;
+  }
+  return `${maskPart}.${viewCode}`;
+}
+
+export function decodeHideToken(encoded: string): {
+  ids: string[];
+  deliveryView: DeliveryView;
+  skipCount: number;
+} {
+  const parts = encoded.trim().toLowerCase().split('.');
+  if (parts.length > 3) {
+    return { ids: [], deliveryView: 'all', skipCount: 0 };
+  }
+  const [maskPart = '', viewPart = '', skipPart = ''] = parts;
+  if (viewPart && viewPart !== 'w' && viewPart !== 'p' && viewPart !== 'n') {
+    return { ids: [], deliveryView: 'all', skipCount: 0 };
+  }
+  const ids = maskPart && maskPart !== '0' ? decodeBase36BitmaskToIds(maskPart) : [];
+  const deliveryView: DeliveryView =
+    viewPart === 'w' ? 'withheld' : viewPart === 'p' ? 'posted' : viewPart === 'n' ? 'none' : 'all';
+  let skipCount = 0;
+  if (deliveryView === 'withheld' && skipPart && /^[0-9a-z]+$/.test(skipPart)) {
+    const parsed = parseInt(skipPart, 36);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      skipCount = parsed;
+    }
+  }
+  return { ids, deliveryView, skipCount };
 }
 
 export function encodeFiltersToTreeHide(tree: FilterTreeNode[], filters: IssueFilters): string[] {
