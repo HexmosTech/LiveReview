@@ -44,6 +44,7 @@ import {
   toggleSubcategoryFilter,
   toggleTypeFilter,
   toggleToolFilter,
+  setToolsFilter,
 } from './issueFilters';
 import FileBlock from './FileBlock';
 import Sidebar, { HunkNav } from './Sidebar';
@@ -55,7 +56,7 @@ import { buildFilterTreeFromFiles } from './filterTreeBuilder';
 import {
   computeScopedHiddenIndexes,
   encodeFiltersToTreeHide,
-  encodeIdsToBase36Bitmask,
+  encodeHideToken,
   isFilterViewEmpty,
   resolveFilterViewFromParams,
   ResolvedFilterView,
@@ -239,67 +240,69 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
     () => resolveFilterViewFromParams(reviewId, searchParams, filterTree),
     [reviewId, searchParams, filterTree]
   );
-  const { viewWithheld, skipCount, sortMode, filters, scopedPairs } = resolvedView;
+  const { deliveryView, viewWithheld, skipCount, sortMode, filters, scopedPairs } = resolvedView;
   const actionParam = searchParams.get('action');
 
   const updateFilterViewInUrl = useCallback(
     (updater: (curr: ResolvedFilterView) => ResolvedFilterView) => {
-      setSearchParams((prev) => {
-        const curr = resolveFilterViewFromParams(reviewId, prev, filterTree);
-        const updated = updater(curr);
-        const next = new URLSearchParams(prev);
-        for (const k of [
-          'id',
-          'fid',
-          'f',
-          'hide',
-          'view',
-          'skip',
-          'sort',
-          'hide_severity',
-          'hide_confidence',
-          'hide_type',
-          'hide_category',
-          'hide_subcategory',
-          'hide_tool',
-        ]) {
-          next.delete(k);
-        }
-        if (filterTree && filterTree.length > 0) {
-          const hideTokens = encodeFiltersToTreeHide(filterTree, updated.filters);
-          const numericIds: number[] = [];
-          const nonNumericTokens: string[] = [];
-          for (const tok of hideTokens) {
-            const parsed = parseInt(tok, 10);
-            if (/^\d+$/.test(tok) && Number.isFinite(parsed)) {
-              numericIds.push(parsed);
-            } else {
-              nonNumericTokens.push(tok);
+      React.startTransition(() => {
+        setSearchParams((prev) => {
+          const curr = resolveFilterViewFromParams(reviewId, prev, filterTree);
+          const updated = updater(curr);
+          const next = new URLSearchParams(prev);
+          for (const k of [
+            'id',
+            'fid',
+            'f',
+            'hide',
+            'view',
+            'skip',
+            'sort',
+            'hide_severity',
+            'hide_confidence',
+            'hide_type',
+            'hide_category',
+            'hide_subcategory',
+            'hide_tool',
+          ]) {
+            next.delete(k);
+          }
+          if (filterTree && filterTree.length > 0) {
+            const hideTokens = encodeFiltersToTreeHide(filterTree, updated.filters);
+            const numericIds: number[] = [];
+            const nonNumericTokens: string[] = [];
+            for (const tok of hideTokens) {
+              const parsed = parseInt(tok, 10);
+              if (/^\d+$/.test(tok) && Number.isFinite(parsed)) {
+                numericIds.push(parsed);
+              } else {
+                nonNumericTokens.push(tok);
+              }
             }
+            if (updated.scopedPairs && updated.scopedPairs.length > 0) {
+              nonNumericTokens.push(...updated.scopedPairs);
+            }
+            if (nonNumericTokens.length > 0) {
+              next.set('hide', [...numericIds.map(String), ...nonNumericTokens].join(','));
+              if (updated.deliveryView !== 'all') {
+                next.set('view', updated.deliveryView);
+              }
+              if (updated.deliveryView === 'withheld' && updated.skipCount > 0) {
+                next.set('skip', String(updated.skipCount));
+              }
+            } else {
+              const token = encodeHideToken(numericIds, updated.deliveryView, updated.skipCount);
+              if (token) next.set('hide', token);
+            }
+            if (updated.sortMode !== 'risk-flat') {
+              next.set('sort', updated.sortMode);
+            }
+          } else if (!isFilterViewEmpty(updated)) {
+            const id = saveFilterViewToStorage(reviewId, updated);
+            next.set('id', id);
           }
-          if (updated.scopedPairs && updated.scopedPairs.length > 0) {
-            nonNumericTokens.push(...updated.scopedPairs);
-          }
-          if (nonNumericTokens.length > 0) {
-            next.set('hide', [...numericIds.map(String), ...nonNumericTokens].join(','));
-          } else if (numericIds.length > 0) {
-            const bitmask = encodeIdsToBase36Bitmask(numericIds);
-            if (bitmask) next.set('hide', bitmask);
-          }
-          if (updated.viewWithheld) {
-            next.set('view', 'withheld');
-          }
-          if (updated.skipCount > 0) {
-            next.set('skip', String(updated.skipCount));
-          }
-          if (updated.sortMode !== 'risk-flat') {
-            next.set('sort', updated.sortMode);
-          }
-        } else if (!isFilterViewEmpty(updated)) {
-          const id = saveFilterViewToStorage(reviewId, updated);
-          next.set('id', id);
-        }
-        return next;
+          return next;
+        });
       });
     },
     [reviewId, setSearchParams, filterTree]
@@ -352,9 +355,47 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
     };
   }, [actionParam, reviewId, setSearchParams]);
 
+  const setDeliveryView = useCallback(
+    (nextView: 'all' | 'posted' | 'withheld') => {
+      updateFilterViewInUrl((curr) => ({
+        ...curr,
+        deliveryView: nextView,
+        viewWithheld: nextView === 'withheld',
+        skipCount: nextView === 'withheld' && curr.deliveryView === 'withheld' ? curr.skipCount : 0,
+      }));
+    },
+    [updateFilterViewInUrl]
+  );
+
+  const toggleDeliveryBucket = useCallback(
+    (bucket: 'posted' | 'withheld') => {
+      updateFilterViewInUrl((curr) => {
+        const hasPosted = curr.deliveryView === 'all' || curr.deliveryView === 'posted';
+        const hasWithheld = curr.deliveryView === 'all' || curr.deliveryView === 'withheld';
+        const nextPosted = bucket === 'posted' ? !hasPosted : hasPosted;
+        const nextWithheld = bucket === 'withheld' ? !hasWithheld : hasWithheld;
+        const nextView: 'all' | 'posted' | 'withheld' | 'none' =
+          nextPosted && nextWithheld
+            ? 'all'
+            : nextPosted
+            ? 'posted'
+            : nextWithheld
+            ? 'withheld'
+            : 'none';
+        return {
+          ...curr,
+          deliveryView: nextView,
+          viewWithheld: nextView === 'withheld',
+          skipCount: nextView === 'withheld' && curr.deliveryView === 'withheld' ? curr.skipCount : 0,
+        };
+      });
+    },
+    [updateFilterViewInUrl]
+  );
+
   const clearWithheldView = useCallback(() => {
-    updateFilterViewInUrl((curr) => ({ ...curr, viewWithheld: false, skipCount: 0 }));
-  }, [updateFilterViewInUrl]);
+    setDeliveryView('all');
+  }, [setDeliveryView]);
 
   const clearSkipOnly = useCallback(() => {
     updateFilterViewInUrl((curr) => ({ ...curr, skipCount: 0 }));
@@ -522,9 +563,26 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
     [filterTree, scopedPairs]
   );
 
+  const deliveryCounts = useMemo(() => {
+    let all = 0;
+    let posted = 0;
+    let withheld = 0;
+    for (const f of enrichedFiles) {
+      for (const c of f.comments || []) {
+        all += 1;
+        if (c.delivery_status === 'withheld') withheld += 1;
+        else posted += 1;
+      }
+    }
+    return { all, posted, withheld };
+  }, [enrichedFiles]);
+
   const viewFilteredFiles = useMemo(() => {
-    if (!viewWithheld && skipCount === 0 && scopedHiddenSet.size === 0) return enrichedFiles;
-    let remainingSkip = skipCount;
+    if (deliveryView === 'all' && skipCount === 0 && scopedHiddenSet.size === 0) return enrichedFiles;
+    if (deliveryView === 'none') {
+      return enrichedFiles.map((f) => ({ ...f, comments: [] as DiffReviewComment[] }));
+    }
+    let remainingSkip = deliveryView === 'withheld' ? skipCount : 0;
     let globalIdx = 0;
     const out: DiffReviewFile[] = [];
     for (const f of enrichedFiles) {
@@ -532,22 +590,21 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
       for (const c of f.comments || []) {
         const currentIdx = globalIdx++;
         if (scopedHiddenSet.has(currentIdx)) continue;
-        if (viewWithheld && c.delivery_status !== 'withheld') continue;
+        if (deliveryView === 'withheld' && c.delivery_status !== 'withheld') continue;
+        if (deliveryView === 'posted' && c.delivery_status === 'withheld') continue;
         if (remainingSkip > 0) {
           remainingSkip -= 1;
           continue;
         }
         keptInFile.push(c);
       }
-      if (keptInFile.length > 0) {
-        out.push({ ...f, comments: keptInFile });
-      }
+      out.push({ ...f, comments: keptInFile });
     }
     return out;
-  }, [enrichedFiles, viewWithheld, skipCount, scopedHiddenSet]);
+  }, [enrichedFiles, deliveryView, skipCount, scopedHiddenSet]);
 
   const sidebarFiles = useMemo(() => {
-    if (!viewWithheld && skipCount === 0 && scopedHiddenSet.size === 0) return enrichedFiles;
+    if (deliveryView === 'all' && skipCount === 0 && scopedHiddenSet.size === 0) return enrichedFiles;
     const filteredCommentsByPath = new Map<string, DiffReviewComment[]>();
     for (const f of viewFilteredFiles) {
       filteredCommentsByPath.set(f.file_path, f.comments || []);
@@ -556,7 +613,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
       ...f,
       comments: filteredCommentsByPath.get(f.file_path) || [],
     }));
-  }, [enrichedFiles, viewFilteredFiles, viewWithheld, skipCount, scopedHiddenSet]);
+  }, [enrichedFiles, viewFilteredFiles, deliveryView, skipCount, scopedHiddenSet]);
 
   const canSortByRisk = useMemo(() => hasBlastRadiusData(viewFilteredFiles), [viewFilteredFiles]);
   useEffect(() => {
@@ -721,7 +778,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
     ? `The AI provider returned an error for ${modelLabel}, so this review couldn't finish.`
     : data.message || 'The review did not complete.';
 
-  if (data.status === 'failed' && files.length === 0) {
+  if (data.status === 'failed' && enrichedFiles.length === 0) {
     return (
       <EmptyState
         icon={<Icons.Error />}
@@ -739,21 +796,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   const quiz = data.quiz || [];
   const isRunning = data.status === 'created' || data.status === 'in_progress';
 
-  if (files.length === 0) {
-    if (viewWithheld) {
-      return (
-        <EmptyState
-          icon={<Icons.Reviews />}
-          title="No withheld comments match this view"
-          description="Every finding may already be posted on the pull request, or skipped by the URL filter."
-          action={(
-            <Button variant="primary" size="sm" onClick={clearWithheldView}>
-              Clear all filters
-            </Button>
-          )}
-        />
-      );
-    }
+  if (enrichedFiles.length === 0) {
     if (isRunning) {
       return (
         <EmptyState
@@ -820,7 +863,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
         {/* Toolbar row (sort mode + Expand All) — NOT sticky, matching
             git-lrc: only IssueFilterBar itself is sticky (styles.css:4969),
             the Toolbar above it just scrolls away normally. */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-end gap-3">
           {canSortByRisk && (
             <div className="flex items-center gap-0.5 rounded-full border border-slate-700 bg-slate-900/80 p-0.5 text-xs">
               <span className="px-2 text-slate-500">Order By</span>
@@ -837,7 +880,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
               ))}
             </div>
           )}
-          <Button variant="outline" size="sm" onClick={toggleAll} className="ml-auto">
+          <Button variant="outline" size="sm" onClick={toggleAll}>
             {allExpanded ? 'Collapse All' : 'Expand All'}
           </Button>
         </div>
@@ -849,60 +892,37 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
           reviewId={reviewId}
           filters={filters}
           facets={facets}
+          deliveryControl={
+            deliveryCounts.withheld > 0 || deliveryView !== 'all'
+              ? {
+                  active: deliveryView,
+                  counts: { posted: deliveryCounts.posted, withheld: deliveryCounts.withheld },
+                  skipCount,
+                  onToggle: toggleDeliveryBucket,
+                  onClearSkip: clearSkipOnly,
+                }
+              : undefined
+          }
           onToggleSeverity={(v) => updateFiltersInUrl((f) => toggleSeverityFilter(f, v))}
           onToggleConfidence={(v) => updateFiltersInUrl((f) => toggleConfidenceFilter(f, v))}
           onToggleType={(v) => updateFiltersInUrl((f) => toggleTypeFilter(f, v))}
           onToggleCategory={(v, children) => updateFiltersInUrl((f) => toggleCategoryFilter(f, v, children))}
           onToggleSubcategory={(v) => updateFiltersInUrl((f) => toggleSubcategoryFilter(f, v))}
           onToggleTool={(v) => updateFiltersInUrl((f) => toggleToolFilter(f, v))}
-          onReset={() => updateFiltersInUrl(() => createDefaultIssueFilters())}
+          onToggleTools={(values, active) => updateFiltersInUrl((f) => setToolsFilter(f, values, active))}
+          onReset={() =>
+            updateFilterViewInUrl((curr) => ({
+              ...curr,
+              deliveryView: 'all',
+              viewWithheld: false,
+              skipCount: 0,
+              filters: createDefaultIssueFilters(),
+              scopedPairs: [],
+            }))
+          }
           onCopyVisibleIssues={copyVisibleIssues}
           copyStatus={copyStatus}
         />
-        {viewWithheld && (
-          <div
-            role="region"
-            aria-label="Active filters"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs text-slate-200"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-blue-400/40 bg-blue-500/20 px-2 py-1 font-medium text-blue-100">
-                <span>Withheld on PR</span>
-                <button
-                  type="button"
-                  onClick={clearWithheldView}
-                  aria-label="Remove Withheld on PR filter"
-                  className="rounded px-1 text-blue-200 hover:bg-blue-400/20 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-                >
-                  ×
-                </button>
-              </span>
-              {skipCount > 0 && (
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-blue-400/40 bg-blue-500/20 px-2 py-1 font-medium text-blue-100">
-                  <span>Skipping top {skipCount}</span>
-                  <button
-                    type="button"
-                    onClick={clearSkipOnly}
-                    aria-label={`Remove Skipping top ${skipCount} filter`}
-                    className="rounded px-1 text-blue-200 hover:bg-blue-400/20 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-                  >
-                    ×
-                  </button>
-                </span>
-              )}
-              <span className="text-slate-300" aria-live="polite">
-                Showing {navComments.length} of {totalFindingsCount} findings
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={clearWithheldView}
-              className="font-medium text-blue-300 hover:text-blue-200 underline underline-offset-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded"
-            >
-              Clear
-            </button>
-          </div>
-        )}
         {!!data.excluded_files?.length && (
           <p className="text-xs text-slate-500">{data.excluded_files.length} file(s) excluded from review.</p>
         )}

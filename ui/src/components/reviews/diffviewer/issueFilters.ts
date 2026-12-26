@@ -87,6 +87,16 @@ export function toggleToolFilter(filters: IssueFilters, tool: string): IssueFilt
   return next;
 }
 
+export function setToolsFilter(filters: IssueFilters, tools: string[], active: boolean): IssueFilters {
+  const next = cloneIssueFilters(filters);
+  tools.forEach((tool) => {
+    const key = tool.toLowerCase();
+    if (active) next.disabledTools.delete(key);
+    else next.disabledTools.add(key);
+  });
+  return next;
+}
+
 export function getCommentToolKey(comment: DiffReviewComment): string {
   if (comment.tool_name && comment.tool_name.trim()) {
     return comment.tool_name.trim().toLowerCase();

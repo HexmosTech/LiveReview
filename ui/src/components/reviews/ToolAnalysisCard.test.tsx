@@ -41,7 +41,8 @@ describe('ToolAnalysisCard configuration provenance', () => {
 
     expect(screen.queryByText('Active config')).not.toBeInTheDocument();
     expect(screen.queryByText('Org Settings')).not.toBeInTheDocument();
-    expect(screen.getByText('Repository Settings')).toBeInTheDocument();
+    const summaryRepoLink = screen.getByRole('link', { name: /Repository Settings/i });
+    expect(summaryRepoLink).toHaveAttribute('href', '/explore/repositories/3237/settings#sast-tools');
     expect(screen.getByText(/latest updated at/i)).toBeInTheDocument();
 
     fireEvent.mouseEnter(screen.getByRole('button', { name: /Inspect config source details/i }));
@@ -50,8 +51,11 @@ describe('ToolAnalysisCard configuration provenance', () => {
     expect(screen.getByText('Overridden')).toBeInTheDocument();
     expect(screen.getByText('Base default')).toBeInTheDocument();
 
-    const repoLink = screen.getByRole('link', { name: /Repository Settings/i });
-    expect(repoLink).toHaveAttribute('href', '/explore/repositories/3237/settings#sast-tools');
+    const repoLinks = screen.getAllByRole('link', { name: /Repository Settings/i });
+    expect(repoLinks).toHaveLength(2);
+    repoLinks.forEach((link) => {
+      expect(link).toHaveAttribute('href', '/explore/repositories/3237/settings#sast-tools');
+    });
 
     const orgLink = screen.getByRole('link', { name: /Org Settings/i });
     expect(orgLink).toHaveAttribute('href', '/settings#sast-tools');

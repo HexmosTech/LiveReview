@@ -78,4 +78,13 @@ const FileBlock: React.FC<FileBlockProps> = ({ reviewId, file, expanded, onToggl
   );
 };
 
-export default FileBlock;
+export default React.memo(
+  FileBlock,
+  (prev, next) =>
+    prev.reviewId === next.reviewId &&
+    prev.file === next.file &&
+    prev.expanded === next.expanded &&
+    prev.filters === next.filters &&
+    prev.baselineMs === next.baselineMs &&
+    prev.commentRenderTimes === next.commentRenderTimes
+);

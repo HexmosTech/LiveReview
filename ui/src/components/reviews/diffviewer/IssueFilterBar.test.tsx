@@ -1,6 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { MemoryRouter } from 'react-router-dom';
 import IssueFilterBar from './IssueFilterBar';
 import {
   buildFilterFacets,
@@ -452,5 +453,110 @@ describe('IssueFilterBar chip styling', () => {
         Object.defineProperty(document.documentElement, 'scrollHeight', origScrollHeight);
       }
     }
+  });
+
+  it('shows Reset Filters when Posted/Withheld is filtered or both deselected, even with 0 visible issues', () => {
+    const filters = createDefaultIssueFilters();
+    const emptyFacets = buildFilterFacets([], filters);
+    const onReset = jest.fn();
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <IssueFilterBar
+          reviewId={12557}
+          filters={filters}
+          facets={emptyFacets}
+          deliveryControl={{
+            active: 'none',
+            counts: { posted: 10, withheld: 5 },
+            skipCount: 0,
+            onToggle: jest.fn(),
+            onClearSkip: jest.fn(),
+          }}
+          onToggleSeverity={jest.fn()}
+          onToggleConfidence={jest.fn()}
+          onToggleType={jest.fn()}
+          onToggleCategory={jest.fn()}
+          onToggleSubcategory={jest.fn()}
+          onToggleTool={jest.fn()}
+          onReset={onReset}
+          onCopyVisibleIssues={jest.fn()}
+          copyStatus="idle"
+        />
+      </MemoryRouter>
+    );
+
+    const resetBtn = screen.getByRole('button', { name: /Reset Filters/i });
+    expect(resetBtn).toBeInTheDocument();
+    fireEvent.click(resetBtn);
+    expect(onReset).toHaveBeenCalledTimes(1);
+
+    // Posted-only active also shows Reset Filters
+    rerender(
+      <MemoryRouter>
+        <IssueFilterBar
+          reviewId={12557}
+          filters={filters}
+          facets={buildFilterFacets(mockFiles, filters)}
+          deliveryControl={{
+            active: 'posted',
+            counts: { posted: 1, withheld: 1 },
+            skipCount: 0,
+            onToggle: jest.fn(),
+            onClearSkip: jest.fn(),
+          }}
+          onToggleSeverity={jest.fn()}
+          onToggleConfidence={jest.fn()}
+          onToggleType={jest.fn()}
+          onToggleCategory={jest.fn()}
+          onToggleSubcategory={jest.fn()}
+          onToggleTool={jest.fn()}
+          onReset={onReset}
+          onCopyVisibleIssues={jest.fn()}
+          copyStatus="idle"
+        />
+      </MemoryRouter>
+    );
+    expect(screen.getByRole('button', { name: /Reset Filters/i })).toBeInTheDocument();
+  });
+
+  it('toggles all SAST tools in one batch call when clicking SAST Tools', () => {
+    const filters = createDefaultIssueFilters();
+    const multiSastFiles: DiffReviewFile[] = [
+      {
+        file_path: 'src/app.py',
+        hunks: [],
+        comments: [
+          { line: 1, content: 'ai', severity: 'warning', source: 'ai' },
+          { line: 2, content: 'b', severity: 'critical', tool_name: 'bandit', tool_category: 'Security Scanning', source: 'tool' },
+          { line: 3, content: 'e', severity: 'warning', tool_name: 'eslint', tool_category: 'Code Quality', source: 'tool' },
+          { line: 4, content: 's', severity: 'info', tool_name: 'spectral', tool_category: 'API & Schemas', source: 'tool' },
+        ],
+      },
+    ];
+    const onToggleTools = jest.fn();
+
+    render(
+      <IssueFilterBar
+        reviewId={12557}
+        filters={filters}
+        facets={buildFilterFacets(multiSastFiles, filters)}
+        onToggleSeverity={jest.fn()}
+        onToggleConfidence={jest.fn()}
+        onToggleType={jest.fn()}
+        onToggleCategory={jest.fn()}
+        onToggleSubcategory={jest.fn()}
+        onToggleTool={jest.fn()}
+        onToggleTools={onToggleTools}
+        onReset={jest.fn()}
+        onCopyVisibleIssues={jest.fn()}
+        copyStatus="idle"
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /SAST Tools/i }));
+    expect(onToggleTools).toHaveBeenCalledTimes(1);
+    expect(onToggleTools.mock.calls[0][0].slice().sort()).toEqual(['bandit', 'eslint', 'spectral']);
+    expect(onToggleTools.mock.calls[0][1]).toBe(false);
   });
 });

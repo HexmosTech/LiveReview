@@ -15,7 +15,8 @@
 // including the exact copy, spacing rhythm, and transition timing, is a direct port).
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import classNames from 'classnames';
-import { Button } from '../../UIPrimitives';
+import { Button, Icons, Tooltip } from '../../UIPrimitives';
+import { Link } from 'react-router-dom';
 import { CategoryGroup, FacetOption, FilterFacets, hasActiveIssueFilters, IssueFilters } from './issueFilters';
 import VoteButtons from './VoteButtons';
 
@@ -145,7 +146,8 @@ function balanceIntoColumns<T>(items: T[], colCount: number, getWeight: (item: T
 const SourceSection: React.FC<{
   tools: FacetOption[];
   onToggleTool: (value: string) => void;
-}> = ({ tools, onToggleTool }) => {
+  onToggleTools?: (values: string[], active: boolean) => void;
+}> = ({ tools, onToggleTool, onToggleTools }) => {
   if (tools.length === 0) return null;
 
   const aiOption = tools.find((t) => t.value === 'ai');
@@ -175,6 +177,10 @@ const SourceSection: React.FC<{
 
   const toggleAllStatic = () => {
     const targetState = !isAllStaticActive;
+    if (onToggleTools) {
+      onToggleTools(staticTools.map((t) => t.value), targetState);
+      return;
+    }
     staticTools.forEach((t) => {
       if (t.active !== targetState) {
         onToggleTool(t.value);
@@ -185,6 +191,10 @@ const SourceSection: React.FC<{
   const toggleCategoryGroup = (groupTools: FacetOption[]) => {
     const allActive = groupTools.every((t) => t.active);
     const targetState = !allActive;
+    if (onToggleTools) {
+      onToggleTools(groupTools.map((t) => t.value), targetState);
+      return;
+    }
     groupTools.forEach((t) => {
       if (t.active !== targetState) {
         onToggleTool(t.value);
@@ -419,16 +429,26 @@ const CategoryTree: React.FC<{
   );
 };
 
+export interface DeliveryControlProps {
+  active: 'all' | 'posted' | 'withheld' | 'none';
+  counts: { posted: number; withheld: number };
+  skipCount: number;
+  onToggle: (bucket: 'posted' | 'withheld') => void;
+  onClearSkip: () => void;
+}
+
 interface IssueFilterBarProps {
   reviewId: number;
   filters: IssueFilters;
   facets: FilterFacets;
+  deliveryControl?: DeliveryControlProps;
   onToggleSeverity: (value: string) => void;
   onToggleConfidence: (value: string) => void;
   onToggleType: (value: string) => void;
   onToggleCategory: (value: string, childSubcategories: string[]) => void;
   onToggleSubcategory: (value: string) => void;
   onToggleTool: (value: string) => void;
+  onToggleTools?: (values: string[], active: boolean) => void;
   onReset: () => void;
   onCopyVisibleIssues: () => void;
   copyStatus: 'idle' | 'copied';
@@ -438,8 +458,8 @@ const HOVER_OPEN_DELAY_MS = 300;
 const HOVER_CLOSE_DELAY_MS = 300;
 
 const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
-  reviewId, filters, facets, onToggleSeverity, onToggleConfidence, onToggleType,
-  onToggleCategory, onToggleSubcategory, onToggleTool, onReset, onCopyVisibleIssues, copyStatus,
+  reviewId, filters, facets, deliveryControl, onToggleSeverity, onToggleConfidence, onToggleType,
+  onToggleCategory, onToggleSubcategory, onToggleTool, onToggleTools, onReset, onCopyVisibleIssues, copyStatus,
 }) => {
   const [openMode, setOpenMode] = useState<'hover' | 'click' | null>(null);
   const [suppressHover, setSuppressHover] = useState(false);
@@ -598,8 +618,10 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
     }
   };
 
-  if (facets.total === 0) return null;
-  const hasActiveFilters = hasActiveIssueFilters(filters);
+  if (facets.total === 0 && !deliveryControl) return null;
+  const hasActiveFilters =
+    hasActiveIssueFilters(filters) ||
+    (!!deliveryControl && (deliveryControl.active !== 'all' || deliveryControl.skipCount > 0));
   const filterLabel = facets.visible === facets.total ? `${facets.total} issues visible` : `${facets.visible} of ${facets.total} visible`;
 
   const openFilters = (mode: 'hover' | 'click') => {
@@ -705,6 +727,71 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
         </div>
       </div>
 
+      {deliveryControl && (
+        <div className={FILTER_ROW_GRID_CLASS}>
+          <div className="flex min-h-[30px] items-center gap-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Comments</span>
+            <Tooltip
+              content="Filter by whether comments were posted to the PR or withheld in LiveReview by your PR Comments rules."
+              position="right"
+            >
+              <span
+                role="img"
+                tabIndex={0}
+                aria-label="Filter by PR delivery status"
+                className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-slate-600 bg-slate-800/80 text-[10px] font-semibold text-slate-400 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400"
+              >
+                i
+              </span>
+            </Tooltip>
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Chip
+                option={{
+                  value: 'posted',
+                  label: 'Posted',
+                  count: deliveryControl.counts.posted,
+                  active: deliveryControl.active === 'all' || deliveryControl.active === 'posted',
+                }}
+                onClick={() => deliveryControl.onToggle('posted')}
+              />
+              <Chip
+                option={{
+                  value: 'withheld',
+                  label: 'Withheld',
+                  count: deliveryControl.counts.withheld,
+                  active: deliveryControl.active === 'all' || deliveryControl.active === 'withheld',
+                }}
+                onClick={() => deliveryControl.onToggle('withheld')}
+              />
+              {deliveryControl.active === 'withheld' && deliveryControl.skipCount > 0 && (
+                <button
+                  type="button"
+                  onClick={deliveryControl.onClearSkip}
+                  aria-label={`Remove Skipping first ${deliveryControl.skipCount} withheld filter`}
+                  className={classNames(
+                    CHIP_BASE_CLASS,
+                    'border-blue-400/50 bg-blue-500/20 text-blue-100 hover:bg-blue-500/30 hover:text-white'
+                  )}
+                >
+                  <span>Skipping first {deliveryControl.skipCount}</span>
+                  <Icons.Close />
+                </button>
+              )}
+            </div>
+            <Link
+              to="/settings#pr-comments"
+              title="Configure PR comment withholding rules"
+              className="inline-flex min-h-[30px] items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900/70 px-2.5 text-xs font-medium text-slate-300 transition-colors hover:border-slate-500 hover:bg-slate-800 hover:text-white"
+            >
+              <Icons.Settings />
+              <span>Settings</span>
+            </Link>
+          </div>
+        </div>
+      )}
+
       <div className={FILTER_ROW_GRID_CLASS}>
         <span className={FILTER_ROW_LABEL_CLASS}>Severity</span>
         <div className="flex min-w-0 flex-wrap gap-1.5">
@@ -744,7 +831,7 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
           <FacetSection title="Type" options={facets.types} onToggle={onToggleType} />
           <CategoryTree groups={facets.categoryGroups} onToggleCategory={onToggleCategory} onToggleSubcategory={onToggleSubcategory} />
           {facets.tools.length > 0 && (
-            <SourceSection tools={facets.tools} onToggleTool={onToggleTool} />
+            <SourceSection tools={facets.tools} onToggleTool={onToggleTool} onToggleTools={onToggleTools} />
           )}
           <div className="-mt-6 flex justify-end">
             <button

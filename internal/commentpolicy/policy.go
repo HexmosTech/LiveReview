@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/livereview/pkg/models"
@@ -516,7 +517,7 @@ func FormatWithheldSummaryWithOptions(withheld []*models.ReviewComment, opts Sum
 	if more := len(withheld) - shown; more > 0 {
 		moreText := fmt.Sprintf("+%d more withheld comments", more)
 		if url := strings.TrimSpace(opts.ReviewURL); url != "" {
-			moreURL := fmt.Sprintf("%s?view=withheld&skip=%d", url, shown)
+			moreURL := fmt.Sprintf("%s?hide=0.w.%s", url, strconv.FormatInt(int64(shown), 36))
 			b.WriteString(fmt.Sprintf("| … | [%s](%s) | | |\n", moreText, moreURL))
 		} else {
 			b.WriteString(fmt.Sprintf("| … | %s | | |\n", moreText))
@@ -524,7 +525,7 @@ func FormatWithheldSummaryWithOptions(withheld []*models.ReviewComment, opts Sum
 	}
 
 	if url := strings.TrimSpace(opts.ReviewURL); url != "" {
-		withheldURL := fmt.Sprintf("%s?view=withheld", url)
+		withheldURL := fmt.Sprintf("%s?hide=0.w", url)
 		postURL := fmt.Sprintf("%s?action=post-remaining", url)
 		b.WriteString(fmt.Sprintf("\n🔍 [View all %d withheld comments](%s)  \n📤 [Post remaining %d comments](%s)\n", len(withheld), withheldURL, len(withheld), postURL))
 	}

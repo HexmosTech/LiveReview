@@ -178,7 +178,7 @@ func TestFormatWithheldSummary(t *testing.T) {
 	if !strings.Contains(out, "Showing the top 3 of 3 held back.") {
 		t.Fatalf("missing explanation text: %s", out)
 	}
-	linksIdx := strings.Index(out, "🔍 [View all 3 withheld comments](https://example.com/#/reviews/20707?view=withheld)")
+	linksIdx := strings.Index(out, "🔍 [View all 3 withheld comments](https://example.com/#/reviews/20707?hide=0.w)")
 	tableIdx := strings.Index(out, "| Source | Line | Category | Severity |")
 	if linksIdx < 0 || tableIdx < 0 || linksIdx < tableIdx {
 		t.Fatalf("expected links below table inside details: %s", out)
@@ -191,7 +191,7 @@ func TestFormatWithheldSummary(t *testing.T) {
 		PostedInline:  10,
 		MaxRows:       2,
 	})
-	if !strings.Contains(truncated, "| … | [+1 more withheld comments](https://example.com/#/reviews/20707?view=withheld&skip=2) | | |") {
+	if !strings.Contains(truncated, "| … | [+1 more withheld comments](https://example.com/#/reviews/20707?hide=0.w.2) | | |") {
 		t.Fatalf("missing linked more-withheld row: %s", truncated)
 	}
 
