@@ -249,7 +249,7 @@ type rankedComment struct {
 // buildRuleLookup builds a dictionary mapping normalized comment attributes to the
 // lowest-index (highest-priority) matching rule in p.Rules.
 func (p *Policy) buildRuleLookup() map[string]int {
-	lookup := make(map[string]int, len(p.Rules)*6)
+	lookup := make(map[string]int, len(p.Rules))
 	setIfAbsent := func(key string, idx int) {
 		if _, exists := lookup[key]; !exists {
 			lookup[key] = idx
@@ -408,7 +408,7 @@ func (p *Policy) rankAndCap(
 	}
 
 	post = make([]*models.ReviewComment, 0, limit)
-	withheld = make([]*models.ReviewComment, 0, (len(matched)-limit)+len(unmatched))
+	withheld = make([]*models.ReviewComment, 0, len(comments))
 	for i, rc := range matched {
 		if i < limit {
 			rc.comment.DeliveryStatus = "posted"
