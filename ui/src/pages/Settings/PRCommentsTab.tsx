@@ -3,6 +3,7 @@ import { Alert, Button, Card, Icons, Toggle, Tooltip } from '../../components/UI
 import { notify } from '../../utils/notify';
 import { InfoHint } from '../../components/AutoApprove/InfoHint';
 import { TAXONOMY_CATEGORIES } from '../../components/AutoApprove/taxonomyHelp';
+import SettingsTabHeader from './SettingsTabHeader';
 import { useOrgContext } from '../../hooks/useOrgContext';
 import {
     getPRCommentsPolicy,
@@ -678,39 +679,30 @@ const PRCommentsTab: React.FC = () => {
 
     return (
         <div className="space-y-6">
-            <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-4 min-h-[2.625rem]">
-                    <h2 className="text-xl font-semibold text-white">PR Comments</h2>
-                    <div className="flex items-center gap-3 shrink-0">
-                        {enabled && (
-                            <Button variant="outline" size="md" onClick={handleReset} disabled={!canEdit}>
-                                Reset defaults
-                            </Button>
-                        )}
-                        <Button
-                            variant={hasUnsavedChanges || saving ? 'primary' : 'outline'}
-                            size="md"
-                            className={
-                                hasUnsavedChanges || saving
-                                    ? 'min-w-[5.75rem] border border-blue-600'
-                                    : 'min-w-[5.75rem]'
-                            }
-                            onClick={handleSave}
-                            disabled={!canEdit || saving || loadingPolicy || !hasUnsavedChanges}
-                        >
-                            {saving ? 'Saving...' : 'Save'}
-                        </Button>
+            <SettingsTabHeader
+                title="PR Comments"
+                description={
+                    <div className="space-y-1">
+                        <p className="text-sm leading-relaxed text-slate-200">
+                            Choose which comments LiveReview posts on PR code lines.
+                        </p>
+                        <p className="text-sm leading-relaxed text-slate-300">
+                            This is helpful when PRs receive many comments, especially with SAST enabled. Unposted comments remain saved in LiveReview.
+                        </p>
                     </div>
-                </div>
-                <div className="space-y-1">
-                    <p className="text-sm leading-relaxed text-slate-200">
-                        Choose which comments LiveReview posts on PR code lines.
-                    </p>
-                    <p className="text-sm leading-relaxed text-slate-300">
-                        This is helpful when PRs receive many comments, especially with SAST enabled. Unposted comments remain saved in LiveReview.
-                    </p>
-                </div>
-            </div>
+                }
+                hasUnsavedChanges={hasUnsavedChanges}
+                saving={saving}
+                saveDisabled={!canEdit || loadingPolicy}
+                onSave={handleSave}
+                actions={
+                    enabled ? (
+                        <Button variant="outline" size="md" onClick={handleReset} disabled={!canEdit}>
+                            Reset defaults
+                        </Button>
+                    ) : null
+                }
+            />
 
             {!canEdit && (
                 <Alert variant="info">Only organization owners can change these controls.</Alert>

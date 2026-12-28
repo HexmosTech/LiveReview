@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom';
 import { getShareSettings, listOrgShareLinks, putShareSettings, revokeShareLink, ShareLink, ShareSettings } from '../../api/shareLinks';
 import { useOrgContext } from '../../hooks/useOrgContext';
 import { LuLink2Off } from 'react-icons/lu';
-import { Alert, Button, Toggle } from '../../components/UIPrimitives';
+import { Alert, Toggle } from '../../components/UIPrimitives';
 import { ShareLinkCard } from '../../components/reviews/ShareLinkControls';
+import SettingsTabHeader from './SettingsTabHeader';
 
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Request failed');
 
@@ -61,31 +62,18 @@ const SharingTab: React.FC = () => {
 
   return (
     <div className="space-y-6 text-sm text-slate-200">
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-4 min-h-[2.625rem]">
-          <h2 className="text-xl font-semibold text-white">Review sharing</h2>
-          <div className="flex items-center gap-3 shrink-0">
-            {saved && !hasUnsavedChanges && <span className="text-xs text-green-400">Saved</span>}
-            <Button
-              type="button"
-              size="md"
-              variant={hasUnsavedChanges || saving ? 'primary' : 'outline'}
-              className={
-                hasUnsavedChanges || saving
-                  ? 'min-w-[5.75rem] border border-blue-600'
-                  : 'min-w-[5.75rem]'
-              }
-              onClick={save}
-              disabled={saving || !hasUnsavedChanges}
-            >
-              {saving ? 'Saving...' : 'Save'}
-            </Button>
-          </div>
-        </div>
-        <p className="text-slate-400">
-          Members can create public, read-only links to a review. Anyone with one can see that review's code and findings without signing in.
-        </p>
-      </div>
+      <SettingsTabHeader
+        title="Review sharing"
+        description={
+          <p className="text-slate-400">
+            Members can create public, read-only links to a review. Anyone with one can see that review's code and findings without signing in.
+          </p>
+        }
+        hasUnsavedChanges={hasUnsavedChanges}
+        saving={saving}
+        saved={saved}
+        onSave={save}
+      />
       {error && <Alert variant="error">{error}</Alert>}
       <div className="space-y-4 rounded-lg border border-slate-700 p-4">
         <div className="flex items-center justify-between gap-4">
