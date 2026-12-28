@@ -105,7 +105,7 @@ DEPLOY_ACTUAL_ENV_FILE=.env.prod
 DEPLOY_LOW_PRICING_ENV_FILE=.env.prod.low-pricing
 DEPLOY_PLAN_CATALOG_FILE=config/plan_catalog.json
 DEPLOY_HOST=master
-DEPLOY_PATH=/root/public_lr
+DEPLOY_PATH=/opt/livereview
 SYFT_CMD=syft
 SBOM_DIR=security_issues/sbom
 SBOM_VERSION?=$(shell git describe --tags --exact-match 2>/dev/null || git describe --tags --abbrev=0 2>/dev/null || echo dev)
@@ -1235,11 +1235,12 @@ raw-deploy: check-env-prod build-with-ui ensure-seed-demo-env
 	rsync -avz ./$(DEPLOY_ACTUAL_ENV_FILE) $(DEPLOY_HOST):$(DEPLOY_PATH)/.env
 	ssh $(DEPLOY_HOST) "mkdir -p $(DEPLOY_PATH)/config"
 	rsync -avz ./$(DEPLOY_PLAN_CATALOG_FILE) $(DEPLOY_HOST):$(DEPLOY_PATH)/$(DEPLOY_PLAN_CATALOG_FILE)
-	rsync -avz ./db/ $(DEPLOY_HOST):$(DEPLOY_PATH)/db/
+	rsync -avz --exclude=prod-exports ./db/ $(DEPLOY_HOST):$(DEPLOY_PATH)/db/
 	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && chmod a+x db-ready.sh install-vl-convert.sh install-codebase-memory-mcp.sh && ./install-vl-convert.sh && ./install-codebase-memory-mcp.sh && ./db-ready.sh"
 	@echo "🔐 Verifying blob storage settings in the database (read-only unless the row is missing)..."
 	@./$(BINARY_NAME) storage ensure --env-file $(DEPLOY_ACTUAL_ENV_FILE) --test
-	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && pm2 reload ecosystem.config.js --update-env"
+	@# The service runs as the unprivileged livereview user: it may read, not change, the code and settings.
+	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && chown root:root livereview && chmod 755 livereview && chown root:livereview .env && chmod 640 .env && chown -R root:livereview config db && chmod -R g+rX config db && systemctl restart livereview-api livereview-ui livereview-worker livereview-worker-2 && sleep 5 && systemctl is-active livereview-api livereview-ui livereview-worker livereview-worker-2"
 	@echo "✅ Production deployment complete!"
 
 DEPLOY_STAGING_ENV_FILE=.env.staging
@@ -1333,11 +1334,12 @@ raw-deploy-low-pricing: check-env-low-pricing build-with-ui
 	rsync -avz ./$(DEPLOY_LOW_PRICING_ENV_FILE) $(DEPLOY_HOST):$(DEPLOY_PATH)/.env
 	ssh $(DEPLOY_HOST) "mkdir -p $(DEPLOY_PATH)/config"
 	rsync -avz ./$(DEPLOY_PLAN_CATALOG_FILE) $(DEPLOY_HOST):$(DEPLOY_PATH)/$(DEPLOY_PLAN_CATALOG_FILE)
-	rsync -avz ./db/ $(DEPLOY_HOST):$(DEPLOY_PATH)/db/
+	rsync -avz --exclude=prod-exports ./db/ $(DEPLOY_HOST):$(DEPLOY_PATH)/db/
 	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && chmod a+x db-ready.sh install-vl-convert.sh install-codebase-memory-mcp.sh && ./install-vl-convert.sh && ./install-codebase-memory-mcp.sh && ./db-ready.sh"
 	@echo "🔐 Verifying blob storage settings in the database (read-only unless the row is missing)..."
 	@./$(BINARY_NAME) storage ensure --env-file $(DEPLOY_LOW_PRICING_ENV_FILE) --test
-	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && pm2 reload ecosystem.config.js --update-env"
+	@# The service runs as the unprivileged livereview user: it may read, not change, the code and settings.
+	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && chown root:root livereview && chmod 755 livereview && chown root:livereview .env && chmod 640 .env && chown -R root:livereview config db && chmod -R g+rX config db && systemctl restart livereview-api livereview-ui livereview-worker livereview-worker-2 && sleep 5 && systemctl is-active livereview-api livereview-ui livereview-worker livereview-worker-2"
 	@echo "✅ Production deployment complete!"
 
 raw-deploy-backend: check-env-prod ensure-seed-demo-env
@@ -1378,11 +1380,12 @@ raw-deploy-backend: check-env-prod ensure-seed-demo-env
 	rsync -avz ./$(DEPLOY_ACTUAL_ENV_FILE) $(DEPLOY_HOST):$(DEPLOY_PATH)/.env
 	ssh $(DEPLOY_HOST) "mkdir -p $(DEPLOY_PATH)/config"
 	rsync -avz ./$(DEPLOY_PLAN_CATALOG_FILE) $(DEPLOY_HOST):$(DEPLOY_PATH)/$(DEPLOY_PLAN_CATALOG_FILE)
-	rsync -avz ./db/ $(DEPLOY_HOST):$(DEPLOY_PATH)/db/
+	rsync -avz --exclude=prod-exports ./db/ $(DEPLOY_HOST):$(DEPLOY_PATH)/db/
 	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && chmod a+x db-ready.sh install-vl-convert.sh install-codebase-memory-mcp.sh && ./install-vl-convert.sh && ./install-codebase-memory-mcp.sh && ./db-ready.sh"
 	@echo "🔐 Verifying blob storage settings in the database (read-only unless the row is missing)..."
 	@./$(BINARY_NAME) storage ensure --env-file $(DEPLOY_ACTUAL_ENV_FILE) --test
-	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && pm2 reload ecosystem.config.js --update-env"
+	@# The service runs as the unprivileged livereview user: it may read, not change, the code and settings.
+	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && chown root:root livereview && chmod 755 livereview && chown root:livereview .env && chmod 640 .env && chown -R root:livereview config db && chmod -R g+rX config db && systemctl restart livereview-api livereview-ui livereview-worker livereview-worker-2 && sleep 5 && systemctl is-active livereview-api livereview-ui livereview-worker livereview-worker-2"
 	@echo "✅ Production deployment complete!"
 
 raw-deploy-backend-low-pricing: check-env-low-pricing
@@ -1431,11 +1434,12 @@ raw-deploy-backend-low-pricing: check-env-low-pricing
 	rsync -avz ./$(DEPLOY_LOW_PRICING_ENV_FILE) $(DEPLOY_HOST):$(DEPLOY_PATH)/.env
 	ssh $(DEPLOY_HOST) "mkdir -p $(DEPLOY_PATH)/config"
 	rsync -avz ./$(DEPLOY_PLAN_CATALOG_FILE) $(DEPLOY_HOST):$(DEPLOY_PATH)/$(DEPLOY_PLAN_CATALOG_FILE)
-	rsync -avz ./db/ $(DEPLOY_HOST):$(DEPLOY_PATH)/db/
+	rsync -avz --exclude=prod-exports ./db/ $(DEPLOY_HOST):$(DEPLOY_PATH)/db/
 	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && chmod a+x db-ready.sh install-vl-convert.sh install-codebase-memory-mcp.sh && ./install-vl-convert.sh && ./install-codebase-memory-mcp.sh && ./db-ready.sh"
 	@echo "🔐 Verifying blob storage settings in the database (read-only unless the row is missing)..."
 	@./$(BINARY_NAME) storage ensure --env-file $(DEPLOY_LOW_PRICING_ENV_FILE) --test
-	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && pm2 reload ecosystem.config.js --update-env"
+	@# The service runs as the unprivileged livereview user: it may read, not change, the code and settings.
+	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && chown root:root livereview && chmod 755 livereview && chown root:livereview .env && chmod 640 .env && chown -R root:livereview config db && chmod -R g+rX config db && systemctl restart livereview-api livereview-ui livereview-worker livereview-worker-2 && sleep 5 && systemctl is-active livereview-api livereview-ui livereview-worker livereview-worker-2"
 	@echo "✅ Production deployment complete!"
 
 # Deploy nginx config to production server
