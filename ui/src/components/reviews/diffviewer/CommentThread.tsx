@@ -3,7 +3,7 @@
 // git-lrc HEAD current when this port was written. Styles mirror git-lrc's actual
 // .comment-container, .badge-info/.badge-warning/.badge-critical, .comment-tool-badge,
 // .comment-meta-line, and .comment-body CSS rules (Comment.js/styles.css) 1:1.
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { DiffReviewComment } from '../../../types/reviews';
 import { BlastRadiusHunkReport } from '../../../types/reviews';
 import { commentDomId, severityBadgeStyle } from './diffUtils';
@@ -13,6 +13,13 @@ import VoteButtons from './VoteButtons';
 import RiskBadge from './RiskBadge';
 import TriageDialog from '../TriageDialog';
 import { useSecurityTriage } from '../SecurityTriageContext';
+
+export interface HiddenCommentsContextValue {
+  hiddenIds: Set<string>;
+  setHidden: (domId: string, hidden: boolean) => void;
+}
+
+export const HiddenCommentsContext = createContext<HiddenCommentsContextValue | null>(null);
 
 interface CommentThreadProps {
   reviewId: number;
@@ -169,6 +176,10 @@ const StandardsDetail: React.FC<{ comment: DiffReviewComment; filePath: string }
 
 function buildMetaItems(comment: DiffReviewComment): { label: string; value: string }[] {
   const items: { label: string; value: string }[] = [];
+  if (comment.tool_name) {
+    items.push({ label: 'Tool', value: comment.tool_name });
+    items.push({ label: 'Tool Category', value: comment.tool_category || comment.category || 'SAST Tools' });
+  }
   if (comment.confidence) items.push({ label: 'Confidence', value: comment.confidence });
   if (comment.type) items.push({ label: 'Type', value: comment.type });
   if (comment.category || comment.subcategory) {
@@ -196,6 +207,18 @@ function buildCopyText(filePath: string, comment: DiffReviewComment, codeExcerpt
   return copyText;
 }
 
+function severityIndicator(severity?: string): { label: string; dotClass: string; textClass: string } {
+  switch ((severity || '').toLowerCase()) {
+    case 'critical':
+      return { label: 'Critical', dotClass: 'bg-red-400', textClass: 'text-red-300/85' };
+    case 'warning':
+      return { label: 'Warning', dotClass: 'bg-amber-400', textClass: 'text-amber-300/85' };
+    case 'info':
+    default:
+      return { label: 'Info', dotClass: 'bg-sky-400', textClass: 'text-sky-300/85' };
+  }
+}
+
 const CommentCard: React.FC<{
   id: string; reviewId: number; filePath: string; comment: DiffReviewComment;
   hunkBlastDetail?: BlastRadiusHunkReport;
@@ -205,7 +228,16 @@ const CommentCard: React.FC<{
   renderLabel?: string;
   onRendered?: () => void;
 }> = ({ id, reviewId, filePath, comment, hunkBlastDetail, hunkRiskScore, codeExcerpt, onOpenBreakdown, renderLabel, onRendered }) => {
-  const [hidden, setHidden] = useState(false);
+  const hiddenCtx = useContext(HiddenCommentsContext);
+  const [localHidden, setLocalHidden] = useState(false);
+  const hidden = hiddenCtx ? hiddenCtx.hiddenIds.has(id) : localHidden;
+  const setHidden = useCallback(
+    (next: boolean) => {
+      if (hiddenCtx) hiddenCtx.setHidden(id, next);
+      else setLocalHidden(next);
+    },
+    [hiddenCtx, id]
+  );
   const [copyLabel, setCopyLabel] = useState<string | null>(null);
   const [standardsOpen, setStandardsOpen] = useState(false);
 
@@ -248,115 +280,98 @@ const CommentCard: React.FC<{
     );
   }
 
+  const sev = severityIndicator(comment.severity);
+
   return (
     <div
       id={id}
-      className="scroll-mt-24 relative my-2.5 rounded-[10px] border border-slate-700/80 bg-slate-900 p-4 md:px-[18px] md:pt-4 md:pb-[18px] shadow-lg shadow-black/40 font-sans target:border-blue-500 transition-colors"
+      className="group scroll-mt-24 relative my-2.5 rounded-[10px] border border-slate-700/80 bg-slate-900 p-4 md:px-[18px] md:pt-4 md:pb-3.5 shadow-lg shadow-black/40 font-sans target:border-blue-500 transition-colors"
     >
-      {/* Header row — git-lrc .comment-header: pr-28 reserves space for action buttons */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-2 pr-28 text-slate-300">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span
-            className="inline-flex items-center uppercase px-2.5 py-[3px] rounded-full text-[11px] font-extrabold tracking-[0.02em]"
-            style={severityBadgeStyle(comment.severity)}
-          >
-            {(comment.severity || 'info').toUpperCase()}
-          </span>
-          {comment.tool_name && (
-            <>
-              <span className="comment-tool-category-badge inline-flex items-center rounded-full border border-slate-600/60 bg-slate-800/80 px-2 py-0.5 text-[11px] font-semibold text-slate-300">
-                {comment.tool_category || comment.category || 'SAST Tools'}
-              </span>
-              <span className="comment-tool-badge inline-flex items-center rounded-full border border-[rgba(56,189,248,0.35)] bg-[rgba(56,189,248,0.15)] px-2 py-0.5 text-[11px] font-semibold text-[#38bdf8]">
-                {comment.tool_name}
-              </span>
-            </>
-          )}
-          <span className="text-xs text-slate-400">
-            {filePath}:{comment.line}
-          </span>
-          {renderLabel && (
-            <span className="text-xs font-medium tracking-[0.01em] text-slate-400">
-              {renderLabel}
-            </span>
-          )}
-          <StandardsToggle comment={comment} filePath={filePath} open={standardsOpen} onToggle={() => setStandardsOpen((v) => !v)} />
-        </div>
-        <div className="absolute right-3 top-3 flex items-center gap-1.5">
-          {hunkBlastDetail && typeof hunkRiskScore === 'number' && (
-            <RiskBadge score={hunkRiskScore} detail={hunkBlastDetail} size="large" onOpen={onOpenBreakdown} />
-          )}
-          <VoteButtons
-            reviewId={reviewId}
-            sourceType="comment"
-            commentContent={comment.content}
-            codeExcerpt={codeExcerpt}
-            filePath={filePath}
-            severity={comment.severity}
-          />
-          <button
-            type="button"
-            onClick={() => setHidden(true)}
-            title="Hide this comment"
-            className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[6px] border border-[rgba(110,118,129,0.3)] bg-[rgba(110,118,129,0.14)] text-[#c9d1d9] hover:bg-[rgba(110,118,129,0.22)] hover:border-[rgba(110,118,129,0.44)] hover:text-white transition-colors"
-          >
-            <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-              <path d="M10.58 10.58a2 2 0 0 0 2.84 2.84" />
-              <path d="M9.36 5.37A10.94 10.94 0 0 1 12 5c7 0 10 7 10 7a13.03 13.03 0 0 1-3.08 4.25" />
-              <path d="M6.61 6.61C3.61 8.13 2 12 2 12s3 7 10 7a9.76 9.76 0 0 0 4.39-1.02" />
-              <line x1="2" y1="2" x2="22" y2="22" />
+      {/* Top-right action buttons — muted until card hover */}
+      <div className="absolute right-3 top-3 flex items-center gap-1.5 opacity-75 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+        {hunkBlastDetail && typeof hunkRiskScore === 'number' && (
+          <RiskBadge score={hunkRiskScore} detail={hunkBlastDetail} size="large" onOpen={onOpenBreakdown} />
+        )}
+        <VoteButtons
+          reviewId={reviewId}
+          sourceType="comment"
+          commentContent={comment.content}
+          codeExcerpt={codeExcerpt}
+          filePath={filePath}
+          severity={comment.severity}
+        />
+        <button
+          type="button"
+          onClick={() => setHidden(true)}
+          title="Hide this comment"
+          className="inline-flex h-[30px] w-[30px] items-center justify-center rounded-[6px] border border-[rgba(110,118,129,0.3)] bg-[rgba(110,118,129,0.14)] text-[#c9d1d9] hover:bg-[rgba(110,118,129,0.22)] hover:border-[rgba(110,118,129,0.44)] hover:text-white transition-colors"
+        >
+          <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+            <path d="M10.58 10.58a2 2 0 0 0 2.84 2.84" />
+            <path d="M9.36 5.37A10.94 10.94 0 0 1 12 5c7 0 10 7 10 7a13.03 13.03 0 0 1-3.08 4.25" />
+            <path d="M6.61 6.61C3.61 8.13 2 12 2 12s3 7 10 7a9.76 9.76 0 0 0 4.39-1.02" />
+            <line x1="2" y1="2" x2="22" y2="22" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          onClick={handleCopy}
+          title="Copy issue details"
+          className={copyLabel === 'Copied!'
+            ? 'inline-flex h-[30px] w-[30px] items-center justify-center rounded-[6px] border border-[rgba(34,197,94,0.3)] bg-[rgba(34,197,94,0.15)] text-[#bbf7d0]'
+            : 'inline-flex h-[30px] w-[30px] items-center justify-center rounded-[6px] border border-[rgba(56,139,253,0.28)] bg-[rgba(56,139,253,0.12)] text-[#9ecbff] hover:bg-[rgba(56,139,253,0.2)] hover:border-[rgba(56,139,253,0.42)] transition-colors'}
+        >
+          {copyLabel === 'Copied!' ? (
+            <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+              <path d="M5 13l4 4L19 7" />
             </svg>
-          </button>
-          <button
-            type="button"
-            onClick={handleCopy}
-            title="Copy issue details"
-            className={copyLabel === 'Copied!'
-              ? 'inline-flex h-[30px] w-[30px] items-center justify-center rounded-[6px] border border-[rgba(34,197,94,0.3)] bg-[rgba(34,197,94,0.15)] text-[#bbf7d0]'
-              : 'inline-flex h-[30px] w-[30px] items-center justify-center rounded-[6px] border border-[rgba(56,139,253,0.28)] bg-[rgba(56,139,253,0.12)] text-[#9ecbff] hover:bg-[rgba(56,139,253,0.2)] hover:border-[rgba(56,139,253,0.42)] transition-colors'}
-          >
-            {copyLabel === 'Copied!' ? (
-              <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-                <path d="M5 13l4 4L19 7" />
-              </svg>
-            ) : (
-              <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-                <path d="M8 16H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2" />
-                <path d="M10 10h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z" />
-              </svg>
-            )}
-          </button>
-        </div>
+          ) : (
+            <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+              <path d="M8 16H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2" />
+              <path d="M10 10h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z" />
+            </svg>
+          )}
+        </button>
       </div>
-      {standardsOpen && <StandardsDetail comment={comment} filePath={filePath} />}
 
-      {/* Meta row — git-lrc .comment-meta-line */}
-      {metaItems.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 mb-3">
-          {metaItems.map((item, i) => (
-            <React.Fragment key={item.label}>
-              {i > 0 && (
-                <span className="select-none text-[11px] text-[rgba(148,163,184,0.55)]">
-                  •
-                </span>
-              )}
-              <span className="inline-flex items-center gap-1.5">
-                <span className="text-[11px] font-bold uppercase tracking-[0.04em] text-[#8b949e]">
-                  {item.label}
-                </span>
-                <span className={`text-xs font-medium break-words ${item.label === 'Classification' ? 'text-white' : 'text-[#d4d4d4]'}`}>
-                  {item.value}
-                </span>
-              </span>
-            </React.Fragment>
-          ))}
-        </div>
-      )}
-
-      {/* Body — git-lrc .comment-body with subtle 12% border */}
-      <div className="whitespace-pre-wrap pt-3.5 px-0.5 text-sm font-medium leading-[1.72] tracking-[0.01em] text-[#cccccc] border-t border-[rgba(110,118,129,0.12)] font-sans">
+      {/* Primary content first — pr-28 reserves space for top-right action buttons */}
+      <div className="whitespace-pre-wrap pr-28 text-[15px] font-normal leading-[1.7] text-slate-100 font-sans">
         {renderInline(comment.content || '', `comment-text-${id}`)}
       </div>
+
+      {/* Quiet single-row footer: severity dot, location, tool, and metadata */}
+      <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400">
+        <span className={`inline-flex items-center gap-1.5 font-medium ${sev.textClass}`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${sev.dotClass}`} aria-hidden="true" />
+          {sev.label}
+        </span>
+        <span className="select-none text-slate-600" aria-hidden="true">·</span>
+        <span className="tabular-nums text-slate-400">
+          {filePath}:{comment.line}
+        </span>
+        {metaItems.map((item) => (
+          <React.Fragment key={item.label}>
+            <span className="select-none text-slate-600" aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1">
+              <span className="text-slate-500">{item.label}</span>
+              <span className="text-slate-300">{item.value}</span>
+            </span>
+          </React.Fragment>
+        ))}
+        {renderLabel && (
+          <>
+            <span className="select-none text-slate-600" aria-hidden="true">·</span>
+            <span className="text-slate-500">{renderLabel}</span>
+          </>
+        )}
+        <StandardsToggle comment={comment} filePath={filePath} open={standardsOpen} onToggle={() => setStandardsOpen((v) => !v)} />
+      </div>
+
+      {standardsOpen && (
+        <div className="mt-3">
+          <StandardsDetail comment={comment} filePath={filePath} />
+        </div>
+      )}
     </div>
   );
 };

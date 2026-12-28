@@ -452,14 +452,11 @@ const ReviewDetail: React.FC<{ sharedReviewId?: string }> = ({ sharedReviewId })
         setToolAccounting(null);
     }, [id]);
 
-    // Default to Events tab while review is running or failed; once completed, default to Findings
+    // Always open Findings directly by default (even while in_progress or failed, unless ?tab= specifies otherwise).
     useEffect(() => {
         if (!review || defaultedTabForReviewRef.current === review.id) return;
         defaultedTabForReviewRef.current = review.id;
-        if (review.status !== 'completed' && (review.status as string) !== 'partial') {
-            setActiveTab('events');
-        }
-    }, [review, setActiveTab]);
+    }, [review]);
 
     // Jump to Findings when active review finishes
     const lastStatusRef = useRef<string | undefined>(undefined);

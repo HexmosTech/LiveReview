@@ -102,7 +102,7 @@ func (s *Server) PostRemainingReviewComments(c echo.Context) error {
 
 	reviewID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || reviewID <= 0 {
-		return JSONErrorWithEnvelope(c, http.StatusBadRequest, "Invalid review id")
+		return JSONErrorWithEnvelope(c, http.StatusBadRequest, "Invalid review ID")
 	}
 
 	var reviewURL sql.NullString

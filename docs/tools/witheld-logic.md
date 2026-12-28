@@ -96,7 +96,7 @@ In a review, AI and SAST tools run in parallel (streaming live updates to `publi
 
 4. **Save in Priority Order, Then Post (Summary First)**
    - The sorted list (with `delivery_status` on each item) is saved to Postgres (`public.reviews.metadata->'review_result'->'comments'`) **before** posting.
-   - **1 combined PR summary comment** is posted **first** (with a withheld table and `?hide=0.w` / `?hide=0.w.<base36(skip)>` links when anything is withheld), followed by the `"posted"` inline comments sent to GitHub/GitLab.
+   - **1 combined PR summary comment** is posted **first** (with a withheld table and a `?hide=0.w` link to view all withheld comments), followed by the `"posted"` inline comments sent to GitHub/GitLab.
 
 ---
 
@@ -106,9 +106,8 @@ In a review, AI and SAST tools run in parallel (streaming live updates to `publi
   - Toggling either chip filters between posted and withheld findings; deselecting both still keeps the diff files visible.
   - **Reset Filters** resets both attribute filters and the **Posted** / **Withheld** chips back to all findings.
 - **Unified `?hide=` URL Format**:
-  - Delivery state and skip count share the same `?hide=` query parameter as attribute filters: `<base36-mask>.<delivery>.<base36-skip>`:
+  - Delivery state shares the same `?hide=` query parameter as attribute filters (`<base36-mask>.<delivery>`):
     - `?hide=0.w` — Withheld comments only
-    - `?hide=0.w.3` — Withheld comments, skipping the top `3` already shown in the PR summary table
     - `?hide=0.p` — Posted comments only
     - `?hide=0.n` — Both Posted and Withheld deselected
   - Legacy `?view=withheld&skip=N` links remain supported on decode for older PR comments.

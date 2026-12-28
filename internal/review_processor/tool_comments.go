@@ -596,8 +596,12 @@ func postToolCommentsWithProvider(
 				log.Printf("[INFO] PostToolCommentsToProvider: withholding %d SAST comment(s) for review %d (posting %d)",
 					len(withheld), reviewID, len(pending))
 				if eventSink != nil {
+					findingWord := "findings"
+					if len(withheld) == 1 {
+						findingWord = "finding"
+					}
 					_ = eventSink.EmitLogEvent(ctx, reviewID, orgID, "info",
-						fmt.Sprintf("Withheld %d SAST findings from PR code lines per org policy", len(withheld)), "")
+						fmt.Sprintf("Withheld %d SAST %s from PR code lines per organization policy.", len(withheld), findingWord), "")
 				}
 			}
 			if err := persistCommentDeliveryStatuses(ctx, db, orgID, reviewID, pending, withheld); err != nil {
@@ -654,13 +658,17 @@ func postToolCommentsWithProvider(
 			log.Printf("[INFO] PostToolCommentsToProvider: posted %d/%d %s comments to %s for review %d",
 				postedCount, len(group), displayToolName, providerType, reviewID)
 			if eventSink != nil {
+				findingWord := "findings"
+				if postedCount == 1 {
+					findingWord = "finding"
+				}
 				_ = eventSink.EmitLogEvent(ctx, reviewID, orgID, "success",
-					fmt.Sprintf("Posted %d %s findings to pull request", postedCount, strings.ToUpper(displayToolName)), "")
+					fmt.Sprintf("Posted %d %s %s to the pull request.", postedCount, strings.ToUpper(displayToolName), findingWord), "")
 			}
 		} else if permanentSkipped < len(group) {
 			if eventSink != nil {
 				_ = eventSink.EmitLogEvent(ctx, reviewID, orgID, "warn",
-					fmt.Sprintf("Failed to post %s comments to pull request", strings.ToUpper(displayToolName)), "")
+					fmt.Sprintf("Failed to post %s comments to the pull request.", strings.ToUpper(displayToolName)), "")
 			}
 		}
 	}

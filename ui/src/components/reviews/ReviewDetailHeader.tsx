@@ -207,41 +207,64 @@ export const ReviewDetailHeader: React.FC<ReviewDetailHeaderProps> = ({
                 )}
 
                 {/* Title, Branch & Provider Logo */}
-                <div
-                    className={`shrink-0 flex items-center gap-2.5 px-3.5 self-stretch transition-colors ${isSafeExternalUrl(review.prMrUrl) ? 'cursor-pointer hover:bg-slate-700/40' : ''}`}
-                    onClick={() => {
-                        if (isSafeExternalUrl(review.prMrUrl)) {
-                            window.open(review.prMrUrl, '_blank', 'noopener,noreferrer');
-                        }
-                    }}
-                    role={isSafeExternalUrl(review.prMrUrl) ? 'link' : undefined}
-                    tabIndex={isSafeExternalUrl(review.prMrUrl) ? 0 : undefined}
-                    onKeyDown={(e) => {
-                        if (!isSafeExternalUrl(review.prMrUrl)) return;
-                        if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            window.open(review.prMrUrl, '_blank', 'noopener,noreferrer');
-                        }
-                    }}
-                    title={isSafeExternalUrl(review.prMrUrl) ? `Open PR/MR: ${review.prMrUrl}` : review.repository}
-                >
-                    <div className="shrink-0 min-w-0 max-w-[240px]">
-                        <h1 className="text-base font-bold text-white leading-5 truncate">
-                            {review.repository.split('/').pop() || review.repository}
-                        </h1>
-                        {review.branch && (
-                            <p className="text-[11px] text-slate-400 leading-4 truncate">
-                                {review.branch}
-                            </p>
-                        )}
-                    </div>
+                {(() => {
+                    const hasSafePrUrl = isSafeExternalUrl(review.prMrUrl);
+                    const innerContent = (
+                        <>
+                            <div className="shrink-0 min-w-0 max-w-[240px]">
+                                <h1 className="text-base font-bold text-white leading-5 truncate">
+                                    {review.repository.split('/').pop() || review.repository}
+                                </h1>
+                                {review.branch && (
+                                    <p className="text-[11px] text-slate-400 leading-4 truncate">
+                                        {review.branch}
+                                    </p>
+                                )}
+                            </div>
 
-                    <div className="shrink-0">
-                        <div className="inline-flex items-center justify-center p-1.5 rounded-md border border-slate-700/80 bg-slate-900/60 text-slate-200 leading-none">
-                            <SourceIcon provider={review.provider} triggerType={review.triggerType} />
+                            <div className="shrink-0">
+                                <div className="relative inline-flex items-center justify-center p-1.5 rounded-md border border-slate-700/80 bg-slate-900/60 text-slate-200 leading-none">
+                                    <SourceIcon provider={review.provider} triggerType={review.triggerType} />
+                                    {hasSafePrUrl && (
+                                        <svg
+                                            className="pointer-events-none absolute -top-1 -right-1 h-3 w-3 rounded-full bg-slate-900 text-slate-300 ring-1 ring-slate-700 p-[1px]"
+                                            viewBox="0 0 12 12"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            strokeWidth="1.5"
+                                            aria-hidden="true"
+                                        >
+                                            <path d="M3.5 8.5L8.5 3.5M4.5 3.5h4v4" strokeLinecap="round" strokeLinejoin="round" />
+                                        </svg>
+                                    )}
+                                </div>
+                            </div>
+                        </>
+                    );
+
+                    if (hasSafePrUrl) {
+                        return (
+                            <a
+                                href={review.prMrUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="group shrink-0 flex items-center gap-2.5 px-3.5 self-stretch transition-colors cursor-pointer hover:bg-slate-700/40 no-underline"
+                                title={`Open PR/MR: ${review.prMrUrl}`}
+                            >
+                                {innerContent}
+                            </a>
+                        );
+                    }
+
+                    return (
+                        <div
+                            className="shrink-0 flex items-center gap-2.5 px-3.5 self-stretch"
+                            title={review.repository}
+                        >
+                            {innerContent}
                         </div>
-                    </div>
-                </div>
+                    );
+                })()}
 
                 {/* Details toggle */}
                 <div

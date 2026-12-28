@@ -50,6 +50,7 @@ import FileBlock from './FileBlock';
 import Sidebar, { HunkNav } from './Sidebar';
 import IssueFilterBar from './IssueFilterBar';
 import CommentNav, { NavComment } from './CommentNav';
+import { HiddenCommentsContext } from './CommentThread';
 import SummaryPanel from './SummaryPanel';
 import { buildPerformanceSnapshot, getFirstRenderTime, getPerformanceNow, recordFirstRenderTime } from './reviewPerformance';
 import { buildFilterTreeFromFiles } from './filterTreeBuilder';
@@ -144,12 +145,13 @@ function buildHunkNav(flatFiles: DiffReviewFile[], filters: IssueFilters): HunkN
   return nav;
 }
 
-function buildCopyText(files: DiffReviewFile[], filters: IssueFilters): string {
+function buildCopyText(files: DiffReviewFile[], filters: IssueFilters, hiddenIds?: Set<string>): string {
   const lines: string[] = [];
   let counter = 1;
   files.forEach((file) => {
-    (file.comments || []).forEach((comment) => {
+    (file.comments || []).forEach((comment, idx) => {
       if (!commentMatchesFilters(comment, filters)) return;
+      if (hiddenIds && hiddenIds.has(commentDomId(file.file_path, comment, idx))) return;
       lines.push(`${counter}. ${file.file_path}:${comment.line} [${(comment.severity || 'info').toUpperCase()}] ${comment.content}`);
       counter++;
     });
@@ -228,7 +230,20 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   });
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeFileId, setActiveFileId] = useState<string | null>(null);
-  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied'>('idle');
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'empty'>('idle');
+  const [hiddenCommentIds, setHiddenCommentIds] = useState<Set<string>>(() => new Set());
+  const setCommentHidden = useCallback((domId: string, hidden: boolean) => {
+    setHiddenCommentIds((prev) => {
+      const next = new Set(prev);
+      if (hidden) next.add(domId);
+      else next.delete(domId);
+      return next;
+    });
+  }, []);
+  const hiddenCommentsValue = useMemo(
+    () => ({ hiddenIds: hiddenCommentIds, setHidden: setCommentHidden }),
+    [hiddenCommentIds, setCommentHidden]
+  );
   const [installing, setInstalling] = useState(false);
   const triggeredActionRef = useRef<string | null>(null);
 
@@ -335,7 +350,9 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
         if (res.status === 'nothing_withheld') {
           notify.info('All findings have already been posted to the pull request.');
         } else {
-          notify.success(`Queued ${res.withheld_count} remaining comment(s) to post on the pull request.`);
+          notify.success(
+            `Queued ${res.withheld_count} remaining ${res.withheld_count === 1 ? 'comment' : 'comments'} to post on the pull request.`
+          );
         }
       })
       .catch((err) => {
@@ -567,15 +584,24 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
     let all = 0;
     let posted = 0;
     let withheld = 0;
+    let hasAnyWithheld = false;
+    let globalIdx = 0;
     for (const f of enrichedFiles) {
-      for (const c of f.comments || []) {
+      const fileComments = f.comments || [];
+      for (let fileIdx = 0; fileIdx < fileComments.length; fileIdx++) {
+        const c = fileComments[fileIdx];
+        const currentIdx = globalIdx++;
+        if (c.delivery_status === 'withheld') hasAnyWithheld = true;
+        if (scopedHiddenSet.has(currentIdx)) continue;
+        if (hiddenCommentIds.has(commentDomId(f.file_path, c, fileIdx))) continue;
+        if (!commentMatchesFilters(c, filters)) continue;
         all += 1;
         if (c.delivery_status === 'withheld') withheld += 1;
         else posted += 1;
       }
     }
-    return { all, posted, withheld };
-  }, [enrichedFiles]);
+    return { all, posted, withheld, hasAnyWithheld };
+  }, [enrichedFiles, filters, scopedHiddenSet, hiddenCommentIds]);
 
   const viewFilteredFiles = useMemo(() => {
     if (deliveryView === 'all' && skipCount === 0 && scopedHiddenSet.size === 0) return enrichedFiles;
@@ -603,17 +629,27 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
     return out;
   }, [enrichedFiles, deliveryView, skipCount, scopedHiddenSet]);
 
+  const countableViewFiles = useMemo(() => {
+    if (hiddenCommentIds.size === 0) return viewFilteredFiles;
+    return viewFilteredFiles.map((f) => ({
+      ...f,
+      comments: (f.comments || []).filter((c, idx) => !hiddenCommentIds.has(commentDomId(f.file_path, c, idx))),
+    }));
+  }, [viewFilteredFiles, hiddenCommentIds]);
+
   const sidebarFiles = useMemo(() => {
-    if (deliveryView === 'all' && skipCount === 0 && scopedHiddenSet.size === 0) return enrichedFiles;
+    if (deliveryView === 'all' && skipCount === 0 && scopedHiddenSet.size === 0 && hiddenCommentIds.size === 0) {
+      return enrichedFiles;
+    }
     const filteredCommentsByPath = new Map<string, DiffReviewComment[]>();
-    for (const f of viewFilteredFiles) {
+    for (const f of countableViewFiles) {
       filteredCommentsByPath.set(f.file_path, f.comments || []);
     }
     return enrichedFiles.map((f) => ({
       ...f,
       comments: filteredCommentsByPath.get(f.file_path) || [],
     }));
-  }, [enrichedFiles, viewFilteredFiles, deliveryView, skipCount, scopedHiddenSet]);
+  }, [enrichedFiles, countableViewFiles, deliveryView, skipCount, scopedHiddenSet, hiddenCommentIds]);
 
   const canSortByRisk = useMemo(() => hasBlastRadiusData(viewFilteredFiles), [viewFilteredFiles]);
   useEffect(() => {
@@ -636,8 +672,16 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
     return viewFilteredFiles;
   }, [viewFilteredFiles, sortMode, canSortByRisk]);
 
-  const facets = useMemo(() => buildFilterFacets(viewFilteredFiles, filters), [viewFilteredFiles, filters]);
-  const navComments = useMemo(() => buildVisibleCommentNav(files, filters), [files, filters]);
+  const countableFiles = useMemo(() => {
+    if (hiddenCommentIds.size === 0) return files;
+    return files.map((f) => ({
+      ...f,
+      comments: (f.comments || []).filter((c, idx) => !hiddenCommentIds.has(commentDomId(f.file_path, c, idx))),
+    }));
+  }, [files, hiddenCommentIds]);
+
+  const facets = useMemo(() => buildFilterFacets(countableViewFiles, filters), [countableViewFiles, filters]);
+  const navComments = useMemo(() => buildVisibleCommentNav(countableFiles, filters), [countableFiles, filters]);
   useEffect(() => {
     onCommentCount?.(navComments.length);
   }, [navComments, onCommentCount]);
@@ -679,17 +723,26 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   };
 
   const copyVisibleIssues = () => {
-    navigator.clipboard.writeText(buildCopyText(files, filters)).then(() => {
+    const text = buildCopyText(files, filters, hiddenCommentIds);
+    if (!text) {
+      setCopyStatus('empty');
+      window.setTimeout(() => setCopyStatus('idle'), 2000);
+      return;
+    }
+    navigator.clipboard.writeText(text).then(() => {
       setCopyStatus('copied');
       window.setTimeout(() => setCopyStatus('idle'), 2000);
     });
   };
 
   const navigateTo = (target: DiffNavTarget) => {
-    const next = new URLSearchParams();
-    next.set('to', target.to);
-    if (target.file) next.set('file', target.file);
-    setSearchParams(next);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('to', target.to);
+      if (target.file) next.set('file', target.file);
+      else next.delete('file');
+      return next;
+    });
   };
 
   // Single effect drives every scroll/expand from the URL's own state — it
@@ -893,7 +946,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
           filters={filters}
           facets={facets}
           deliveryControl={
-            deliveryCounts.withheld > 0 || deliveryView !== 'all'
+            deliveryCounts.hasAnyWithheld || deliveryView !== 'all'
               ? {
                   active: deliveryView,
                   counts: { posted: deliveryCounts.posted, withheld: deliveryCounts.withheld },
@@ -927,19 +980,21 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
           <p className="text-xs text-slate-500">{data.excluded_files.length} file(s) excluded from review.</p>
         )}
         <div className="space-y-3">
-          {files.map((file) => (
-            <FileBlock
-              key={fileNavId(file)}
-              reviewId={reviewId}
-              file={file}
-              expanded={!!expandedFiles[file.file_path]}
-              onToggle={() => toggleFile(file.file_path)}
-              filters={filters}
-              baselineMs={baselineMsRef.current}
-              commentRenderTimes={commentRenderTimes}
-              onCommentRendered={recordCommentRendered}
-            />
-          ))}
+          <HiddenCommentsContext.Provider value={hiddenCommentsValue}>
+            {files.map((file) => (
+              <FileBlock
+                key={fileNavId(file)}
+                reviewId={reviewId}
+                file={file}
+                expanded={!!expandedFiles[file.file_path]}
+                onToggle={() => toggleFile(file.file_path)}
+                filters={filters}
+                baselineMs={baselineMsRef.current}
+                commentRenderTimes={commentRenderTimes}
+                onCommentRendered={recordCommentRendered}
+              />
+            ))}
+          </HiddenCommentsContext.Provider>
         </div>
       </div>
       <CommentNav comments={navComments} active onNavigate={jumpToComment} />

@@ -707,7 +707,7 @@ const PRCommentsTab: React.FC = () => {
                         Choose which comments LiveReview posts on PR code lines.
                     </p>
                     <p className="text-sm leading-relaxed text-slate-300">
-                        Helpful when PRs receive many comments, especially with SAST enabled. Unposted comments stay saved in LiveReview.
+                        This is helpful when PRs receive many comments, especially with SAST enabled. Unposted comments remain saved in LiveReview.
                     </p>
                 </div>
             </div>
@@ -729,8 +729,8 @@ const PRCommentsTab: React.FC = () => {
                             </h3>
                             <p className="text-sm leading-relaxed text-slate-300 mt-1">
                                 {enabled
-                                    ? 'Extra comments link from the PR summary.'
-                                    : 'Every comment posts on code lines.'}
+                                    ? 'Extra comments are linked from the PR summary.'
+                                    : 'Every comment is posted on code lines.'}
                             </p>
                         </div>
                         <div className="flex items-center md:justify-end gap-3 min-h-[2.25rem] shrink-0">
@@ -767,9 +767,9 @@ const PRCommentsTab: React.FC = () => {
                             </h3>
                             <p className="text-sm leading-relaxed text-slate-300 mt-1">
                                 {source === 'sast'
-                                    ? 'AI posts without a limit.'
+                                    ? 'AI comments post without a limit.'
                                     : source === 'ai'
-                                    ? 'SAST posts without a limit.'
+                                    ? 'SAST comments post without a limit.'
                                     : 'SAST and AI share the limit.'}
                             </p>
                         </div>
@@ -882,7 +882,7 @@ const PRCommentsTab: React.FC = () => {
                                         cap !== null ? 'text-white font-medium' : 'text-slate-400'
                                     }`}
                                 >
-                                    comments per PR
+                                    {cap === 1 ? 'comment per PR' : 'comments per PR'}
                                 </span>
                             </div>
                             <span className="text-sm text-slate-400">or</span>
@@ -936,10 +936,10 @@ const PRCommentsTab: React.FC = () => {
                                 } ${!controlsActive ? 'cursor-not-allowed' : 'cursor-pointer'}`}
                             >
                                 <span>Simple</span>
-                                <Tooltip content="Choose Category and Severity per row." position="auto">
+                                <Tooltip content="Choose category and severity per row." position="auto">
                                     <span
                                         role="img"
-                                        aria-label="Choose Category and Severity per row"
+                                        aria-label="Choose category and severity per row"
                                         className={`inline-flex h-4 w-4 items-center justify-center rounded-full border text-[10px] font-semibold ${
                                             !showAdvanced
                                                 ? 'border-white/40 text-white/90 bg-white/10'

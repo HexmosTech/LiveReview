@@ -122,7 +122,10 @@ export function getCommentToolLabel(comment: DiffReviewComment): string {
 export function toggleCategoryFilter(filters: IssueFilters, category: string, childSubcategories: string[] = []): IssueFilters {
   const next = cloneIssueFilters(filters);
   const value = category.toLowerCase();
-  if (next.disabledCategories.has(value)) {
+  const allSubsDisabled =
+    childSubcategories.length > 0 &&
+    childSubcategories.every((s) => next.disabledSubcategories.has(s.toLowerCase()));
+  if (next.disabledCategories.has(value) || allSubsDisabled) {
     next.disabledCategories.delete(value);
     childSubcategories.forEach((s) => next.disabledSubcategories.delete(s.toLowerCase()));
   } else {

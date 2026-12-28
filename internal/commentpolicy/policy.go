@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/livereview/pkg/models"
@@ -444,6 +443,13 @@ func FormatWithheldSummary(withheld []*models.ReviewComment, reviewURL string, m
 	})
 }
 
+func pluralWord(n int, singular, plural string) string {
+	if n == 1 {
+		return singular
+	}
+	return plural
+}
+
 // FormatWithheldSummaryWithOptions builds the agreed zero-AI Markdown section:
 // a single-row status/links bar plus a closed <details> arrow holding up to MaxRows withheld rows.
 func FormatWithheldSummaryWithOptions(withheld []*models.ReviewComment, opts SummaryOptions) string {
@@ -464,13 +470,21 @@ func FormatWithheldSummaryWithOptions(withheld []*models.ReviewComment, opts Sum
 		shown = maxRows
 	}
 
-	statusText := fmt.Sprintf("Posted %d of %d comments inline · %d held back", opts.PostedInline, total, len(withheld))
+	statusText := fmt.Sprintf("Posted %d of %d %s inline · %d withheld", opts.PostedInline, total, pluralWord(total, "comment", "comments"), len(withheld))
+	introText := fmt.Sprintf("These comments were withheld from code lines based on your organization's PR comment rules. Showing the top %d of %d.", shown, len(withheld))
+	if shown == len(withheld) {
+		if len(withheld) == 1 {
+			introText = "This comment was withheld from code lines based on your organization's PR comment rules."
+		} else {
+			introText = fmt.Sprintf("These comments were withheld from code lines based on your organization's PR comment rules. Showing all %d.", len(withheld))
+		}
+	}
 
 	var b strings.Builder
 	b.WriteString("\n\n---\n")
 	b.WriteString(fmt.Sprintf("%s\n\n", statusText))
-	b.WriteString(fmt.Sprintf("<details>\n<summary>View withheld comments (%d)</summary>\n\n", len(withheld)))
-	b.WriteString(fmt.Sprintf("These comments were held off the code lines based on your organization PR comment rules. Showing the top %d of %d held back.\n\n", shown, len(withheld)))
+	b.WriteString(fmt.Sprintf("<details>\n<summary>View withheld %s (%d)</summary>\n\n", pluralWord(len(withheld), "comment", "comments"), len(withheld)))
+	b.WriteString(fmt.Sprintf("%s\n\n", introText))
 
 	b.WriteString("| Source | Line | Category | Severity |\n")
 	b.WriteString("| :--- | :--- | :--- | :--- |\n")
@@ -515,19 +529,19 @@ func FormatWithheldSummaryWithOptions(withheld []*models.ReviewComment, opts Sum
 	}
 
 	if more := len(withheld) - shown; more > 0 {
-		moreText := fmt.Sprintf("+%d more withheld comments", more)
-		if url := strings.TrimSpace(opts.ReviewURL); url != "" {
-			moreURL := fmt.Sprintf("%s?hide=0.w.%s", url, strconv.FormatInt(int64(shown), 36))
-			b.WriteString(fmt.Sprintf("| … | [%s](%s) | | |\n", moreText, moreURL))
-		} else {
-			b.WriteString(fmt.Sprintf("| … | %s | | |\n", moreText))
-		}
+		b.WriteString(fmt.Sprintf("| … | +%d more withheld %s | | |\n", more, pluralWord(more, "comment", "comments")))
 	}
 
 	if url := strings.TrimSpace(opts.ReviewURL); url != "" {
 		withheldURL := fmt.Sprintf("%s?hide=0.w", url)
 		postURL := fmt.Sprintf("%s?action=post-remaining", url)
-		b.WriteString(fmt.Sprintf("\n🔍 [View all %d withheld comments](%s)  \n📤 [Post remaining %d comments](%s)\n", len(withheld), withheldURL, len(withheld), postURL))
+		viewLabel := fmt.Sprintf("View all %d withheld comments", len(withheld))
+		postLabel := fmt.Sprintf("Post remaining %d comments", len(withheld))
+		if len(withheld) == 1 {
+			viewLabel = "View 1 withheld comment"
+			postLabel = "Post remaining comment"
+		}
+		b.WriteString(fmt.Sprintf("\n🔍 [%s](%s)  \n📤 [%s](%s)\n", viewLabel, withheldURL, postLabel, postURL))
 	}
 
 	if id := strings.TrimSpace(opts.ReviewID); id != "" {

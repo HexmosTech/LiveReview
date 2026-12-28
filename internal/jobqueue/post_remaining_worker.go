@@ -123,8 +123,12 @@ func (w *PostRemainingCommentsWorker) Work(ctx context.Context, job *river.Job[P
 		if err := provider.PostComments(ctx, postingID, remainingAI); err != nil {
 			return fmt.Errorf("post remaining AI comments for review %d: %w", args.ReviewID, err)
 		}
+		findingWord := "findings"
+		if len(remainingAI) == 1 {
+			findingWord = "finding"
+		}
 		_ = eventSink.EmitLogEvent(ctx, args.ReviewID, args.OrgID, "success",
-			fmt.Sprintf("Posted %d remaining AI findings to pull request", len(remainingAI)), "")
+			fmt.Sprintf("Posted %d remaining AI %s to the pull request.", len(remainingAI), findingWord), "")
 	}
 
 	allPosted := append(remainingSAST, remainingAI...)

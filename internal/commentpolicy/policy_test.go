@@ -169,13 +169,13 @@ func TestFormatWithheldSummary(t *testing.T) {
 		PostedAI:      6,
 		PostedSAST:    4,
 	})
-	if !strings.Contains(out, "Posted 10 of 13 comments inline · 3 held back\n") {
+	if !strings.Contains(out, "Posted 10 of 13 comments inline · 3 withheld\n") {
 		t.Fatalf("missing status line: %s", out)
 	}
 	if !strings.Contains(out, "<details>\n<summary>View withheld comments (3)</summary>") {
 		t.Fatalf("missing collapsed details arrow: %s", out)
 	}
-	if !strings.Contains(out, "Showing the top 3 of 3 held back.") {
+	if !strings.Contains(out, "These comments were withheld from code lines based on your organization's PR comment rules. Showing all 3.") {
 		t.Fatalf("missing explanation text: %s", out)
 	}
 	linksIdx := strings.Index(out, "🔍 [View all 3 withheld comments](https://example.com/#/reviews/20707?hide=0.w)")
@@ -191,8 +191,36 @@ func TestFormatWithheldSummary(t *testing.T) {
 		PostedInline:  10,
 		MaxRows:       2,
 	})
-	if !strings.Contains(truncated, "| … | [+1 more withheld comments](https://example.com/#/reviews/20707?hide=0.w.2) | | |") {
-		t.Fatalf("missing linked more-withheld row: %s", truncated)
+	if !strings.Contains(truncated, "Showing the top 2 of 3.") {
+		t.Fatalf("missing truncated explanation text: %s", truncated)
+	}
+	if !strings.Contains(truncated, "| … | +1 more withheld comment | | |") {
+		t.Fatalf("missing plain more-withheld row: %s", truncated)
+	}
+	if strings.Contains(truncated, "?hide=0.w.2") {
+		t.Fatalf("unexpected skip link in truncated table row: %s", truncated)
+	}
+
+	single := FormatWithheldSummaryWithOptions(withheld[:1], SummaryOptions{
+		ReviewID:      "20707",
+		ReviewURL:     "https://example.com/#/reviews/20707",
+		TotalFindings: 1,
+		PostedInline:  0,
+	})
+	if !strings.Contains(single, "Posted 0 of 1 comment inline · 1 withheld\n") {
+		t.Fatalf("missing singular status line: %s", single)
+	}
+	if !strings.Contains(single, "<summary>View withheld comment (1)</summary>") {
+		t.Fatalf("missing singular details summary: %s", single)
+	}
+	if !strings.Contains(single, "This comment was withheld from code lines based on your organization's PR comment rules.") {
+		t.Fatalf("missing singular explanation text: %s", single)
+	}
+	if !strings.Contains(single, "[View 1 withheld comment](https://example.com/#/reviews/20707?hide=0.w)") {
+		t.Fatalf("missing singular view link: %s", single)
+	}
+	if !strings.Contains(single, "[Post remaining comment](https://example.com/#/reviews/20707?action=post-remaining)") {
+		t.Fatalf("missing singular post link: %s", single)
 	}
 
 	collapsed := FormatCollapsedReviewSummary("20706", "12 Dec 2026", 12, 3, out)

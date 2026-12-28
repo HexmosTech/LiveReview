@@ -377,4 +377,80 @@ describe('DiffViewerPanel - delivery toggles, SAST batch toggle, and diff visibi
 
     expect(await screen.findByText('1 of 3 visible')).toBeInTheDocument();
   });
+
+  it('preserves active ?hide= filters when clicking Next in CommentNav', async () => {
+    mockGetDiffReview.mockResolvedValue(sampleReview);
+    renderPanel(20756);
+
+    expect(await screen.findByText('3 issues visible')).toBeInTheDocument();
+
+    // Disable Critical -> 2 of 3 visible; Withheld count updates from 2 to 1
+    act(() => {
+      screen.getByRole('button', { name: /Critical/i }).click();
+    });
+    expect(await screen.findByText('2 of 3 visible')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Withheld/i })).toHaveTextContent('1');
+
+    // Click Next in CommentNav -> filter must stay 2 of 3 visible (not reset to 3)
+    act(() => {
+      screen.getByTitle(/Next comment/i).click();
+    });
+    expect(await screen.findByText('2 of 3 visible')).toBeInTheDocument();
+  });
+
+  it('excludes hidden comments from Copy Visible Issues', async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    mockGetDiffReview.mockResolvedValue({
+      ...sampleReview,
+      files: [
+        {
+          ...sampleReview.files![0],
+          hunks: [
+            {
+              old_start_line: 1,
+              old_line_count: 1,
+              new_start_line: 1,
+              new_line_count: 3,
+              content: '+x = 1\n+y = 2\n+z = 3',
+            },
+          ],
+        },
+      ],
+    });
+    renderPanel(20756);
+
+    expect(await screen.findByText('AI posted issue')).toBeInTheDocument();
+
+    // Hide the first comment ("AI posted issue") -> filter & comment counts drop from 3 to 2
+    const hideButtons = screen.getAllByTitle('Hide this comment');
+    act(() => {
+      hideButtons[0].click();
+    });
+    expect(await screen.findByText('Comment hidden')).toBeInTheDocument();
+    expect(screen.getByText('2 issues visible')).toBeInTheDocument();
+
+    // Copy Visible Issues must exclude the hidden comment
+    act(() => {
+      screen.getByTitle('Copy all visible issues to clipboard').click();
+    });
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copied = writeText.mock.calls[0][0] as string;
+    expect(copied).not.toContain('AI posted issue');
+    expect(copied).toContain('Bandit withheld issue');
+    expect(copied).toContain('Eslint withheld issue');
+
+    // Hide remaining 2 comments -> 0 issues visible, Copy shows "No Visible Issues"
+    screen.getAllByTitle('Hide this comment').forEach((btn) => {
+      act(() => {
+        btn.click();
+      });
+    });
+    expect(await screen.findByText('0 issues visible')).toBeInTheDocument();
+    act(() => {
+      screen.getByTitle('Copy all visible issues to clipboard').click();
+    });
+    expect(await screen.findByRole('button', { name: /No Visible Issues/i })).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledTimes(1);
+  });
 });

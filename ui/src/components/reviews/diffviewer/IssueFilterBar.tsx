@@ -84,7 +84,7 @@ const Chip: React.FC<{ option: FacetOption; onClick: () => void; severityClass?:
   </button>
 );
 
-const FILTER_ROW_GRID_CLASS = 'grid grid-cols-[108px_1fr] items-start gap-3';
+const FILTER_ROW_GRID_CLASS = 'grid grid-cols-[136px_1fr] items-start gap-3';
 const FILTER_ROW_LABEL_CLASS = 'pt-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500';
 
 const FacetSection: React.FC<{ title: string; options: FacetOption[]; onToggle: (value: string) => void }> = ({ title, options, onToggle }) => {
@@ -369,24 +369,33 @@ const CategoryTree: React.FC<{
       >
         {categoryColumns.map((col, colIdx) => (
           <div key={colIdx} className="grid gap-3">
-            {col.map((group) => (
+            {col.map((group) => {
+              const hasSubs = group.subcategories.length > 0;
+              const isAllSubsActive = !hasSubs || group.subcategories.every((s) => s.active);
+              const isAnySubActive = !hasSubs || group.subcategories.some((s) => s.active);
+              const isCatActive = group.active && isAnySubActive;
+              return (
               <div key={group.value} className="grid content-start gap-1.5">
                 <button
                   type="button"
                   onClick={() => onToggleCategory(group.value, group.subcategories.map((s) => s.value))}
-                  aria-pressed={group.active}
+                  aria-pressed={isCatActive}
                   title={`Toggle main category ${group.label}`}
                   className={classNames(
                     'inline-flex w-fit min-h-[24px] items-center gap-1.5 rounded-md border px-2 text-xs font-bold transition-colors cursor-pointer',
                     CHIP_FOCUS_CLASS,
-                    group.active ? CHIP_ACTIVE_CLASS : CHIP_INACTIVE_CLASS
+                    !isCatActive
+                      ? CHIP_INACTIVE_CLASS
+                      : isAllSubsActive
+                      ? CHIP_ACTIVE_CLASS
+                      : CHIP_PARTIAL_CLASS
                   )}
                 >
                   <span>{group.label}</span>
                   <span
                     className={classNames(
                       'inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums',
-                      group.active ? CHIP_PILL_ACTIVE_CLASS : CHIP_PILL_INACTIVE_CLASS
+                      isCatActive ? CHIP_PILL_ACTIVE_CLASS : CHIP_PILL_INACTIVE_CLASS
                     )}
                   >
                     {group.count}
@@ -421,7 +430,8 @@ const CategoryTree: React.FC<{
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         ))}
       </div>
@@ -451,7 +461,7 @@ interface IssueFilterBarProps {
   onToggleTools?: (values: string[], active: boolean) => void;
   onReset: () => void;
   onCopyVisibleIssues: () => void;
-  copyStatus: 'idle' | 'copied';
+  copyStatus: 'idle' | 'copied' | 'empty';
 }
 
 const HOVER_OPEN_DELAY_MS = 300;
@@ -721,16 +731,26 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
           <div className="flex items-center gap-1">
             <VoteButtons reviewId={reviewId} sourceType="pr_level" size="sm" />
           </div>
-          <Button variant="outline" size="sm" onClick={onCopyVisibleIssues} title="Copy all visible issues to clipboard">
-            {copyStatus === 'copied' ? 'Copied!' : 'Copy Visible Issues'}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onCopyVisibleIssues}
+            title="Copy all visible issues to clipboard"
+            className={
+              copyStatus === 'empty'
+                ? '!border-amber-500/50 !bg-amber-500/15 !text-amber-200 hover:!bg-amber-500/20 focus:!ring-amber-400/50'
+                : undefined
+            }
+          >
+            {copyStatus === 'copied' ? 'Copied!' : copyStatus === 'empty' ? 'No Visible Issues' : 'Copy Visible Issues'}
           </Button>
         </div>
       </div>
 
       {deliveryControl && (
         <div className={FILTER_ROW_GRID_CLASS}>
-          <div className="flex min-h-[30px] items-center gap-1.5">
-            <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Comments</span>
+          <div className="flex min-h-[30px] items-center gap-1.5 whitespace-nowrap">
+            <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Comment Status</span>
             <Tooltip
               content="Filter by whether comments were posted to the PR or withheld in LiveReview by your PR Comments rules."
               position="right"
@@ -738,8 +758,8 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
               <span
                 role="img"
                 tabIndex={0}
-                aria-label="Filter by PR delivery status"
-                className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-slate-600 bg-slate-800/80 text-[10px] font-semibold text-slate-400 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400"
+                aria-label="Filter by comment status"
+                className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-slate-600 bg-slate-800/80 text-[10px] font-semibold text-slate-400 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400"
               >
                 i
               </span>
@@ -750,7 +770,7 @@ const IssueFilterBar: React.FC<IssueFilterBarProps> = ({
               <Chip
                 option={{
                   value: 'posted',
-                  label: 'Posted',
+                  label: 'Posted to PR',
                   count: deliveryControl.counts.posted,
                   active: deliveryControl.active === 'all' || deliveryControl.active === 'posted',
                 }}

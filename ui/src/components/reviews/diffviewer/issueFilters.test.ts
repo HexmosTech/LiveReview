@@ -1,6 +1,8 @@
 import {
   buildFilterFacets,
   createDefaultIssueFilters,
+  toggleCategoryFilter,
+  toggleSubcategoryFilter,
   toggleToolFilter,
 } from './issueFilters';
 import { DiffReviewFile } from '../../../types/reviews';
@@ -95,5 +97,17 @@ describe('issueFilters - static tools facets', () => {
     // Other tools with findings remain active
     const gitleaksOption = facets.tools.find((t) => t.value === 'gitleaks');
     expect(gitleaksOption?.active).toBe(true);
+  });
+
+  it('re-enables category and its subcategories in a single click when all subcategories were disabled', () => {
+    let filters = createDefaultIssueFilters();
+    filters = toggleSubcategoryFilter(filters, 'secrets management');
+    expect(filters.disabledCategories.has('security')).toBe(false);
+    expect(filters.disabledSubcategories.has('secrets management')).toBe(true);
+
+    // One click on parent category Security must re-enable Secrets Management
+    filters = toggleCategoryFilter(filters, 'security', ['secrets management']);
+    expect(filters.disabledCategories.has('security')).toBe(false);
+    expect(filters.disabledSubcategories.has('secrets management')).toBe(false);
   });
 });

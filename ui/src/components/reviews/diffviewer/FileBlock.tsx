@@ -3,12 +3,13 @@
 // written. Expand/collapse state is lifted to DiffViewerPanel (controlled), unlike
 // git-lrc's per-component state, so a top-level "Expand All"/"Collapse All" toggle
 // can drive every file block at once.
-import React from 'react';
+import React, { useContext } from 'react';
 import { Icons } from '../../UIPrimitives';
 import { DiffReviewFile } from '../../../types/reviews';
-import { fileNavId } from './diffUtils';
-import { countFileVisibleComments, IssueFilters } from './issueFilters';
+import { commentDomId, fileNavId } from './diffUtils';
+import { commentMatchesFilters, IssueFilters } from './issueFilters';
 import HunkBlock from './HunkBlock';
+import { HiddenCommentsContext } from './CommentThread';
 
 interface FileBlockProps {
   reviewId: number;
@@ -24,7 +25,11 @@ interface FileBlockProps {
 }
 
 const FileBlock: React.FC<FileBlockProps> = ({ reviewId, file, expanded, onToggle, filters, baselineMs, commentRenderTimes, onCommentRendered }) => {
-  const visibleCount = countFileVisibleComments(file, filters);
+  const hiddenCtx = useContext(HiddenCommentsContext);
+  const visibleCount = (file.comments || []).filter((c, idx) => {
+    if (hiddenCtx?.hiddenIds.has(commentDomId(file.file_path, c, idx))) return false;
+    return commentMatchesFilters(c, filters);
+  }).length;
   const indexedComments = (file.comments || []).map((comment, idx) => ({ comment, idx }));
   const navId = fileNavId(file);
 
