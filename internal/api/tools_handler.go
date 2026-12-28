@@ -191,7 +191,7 @@ func (s *Server) UpdateRepositoryTools(c echo.Context) error {
 }
 
 // PreviewRepositoryTools handles POST /api/v1/repositories/:repoId/tools/preview
-// Validates unsaved `.lrc/policy/tools.toml` content with the server's TOML parser
+// Validates unsaved `.lrc/policy/sast.toml` content with the server's TOML parser
 // and returns unknown tool names against the repository's catalog. Read-only.
 func (s *Server) PreviewRepositoryTools(c echo.Context) error {
 	if !s.deploymentConfig.IsCloud {

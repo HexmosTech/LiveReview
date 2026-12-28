@@ -85,7 +85,7 @@ func TestManualReviewWorker_ExtractChangesAndLRC_Nil(t *testing.T) {
 func TestExtractLRCFromDiffs(t *testing.T) {
 	diffs := []*models.CodeDiff{
 		{
-			FilePath: ".lrc/policy/tools.toml",
+			FilePath: ".lrc/policy/sast.toml",
 			Hunks: []models.DiffHunk{
 				{
 					Content: "@@ -1,2 +1,3 @@\n [trufflehog]\n+enabled = true\n include = [\"*.py\"]\n\\ No newline at end of file\n",
@@ -115,9 +115,9 @@ func TestExtractLRCFromDiffs(t *testing.T) {
 		t.Fatalf("expected 2 .lrc files extracted, got %d: %+v", len(files), files)
 	}
 
-	policyBytes, ok := files["policy/tools.toml"]
+	policyBytes, ok := files["policy/sast.toml"]
 	if !ok {
-		t.Fatalf("expected policy/tools.toml to be extracted")
+		t.Fatalf("expected policy/sast.toml to be extracted")
 	}
 	policyStr := string(policyBytes)
 	expectedPolicy := "[trufflehog]\nenabled = true\ninclude = [\"*.py\"]\n"

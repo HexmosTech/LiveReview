@@ -43,7 +43,7 @@ func TestPackageModelDiffsToZipBase64_Roundtrip(t *testing.T) {
 	}
 
 	extras := map[string][]byte{
-		".lrc/policy/tools.toml": []byte("[ruff]\nenabled = true\n"),
+		".lrc/policy/sast.toml": []byte("[ruff]\nenabled = true\n"),
 	}
 
 	encoded, err := PackageModelDiffsToZipBase64WithExtras(diffs, extras)
@@ -71,8 +71,8 @@ func TestPackageModelDiffsToZipBase64_Roundtrip(t *testing.T) {
 		t.Errorf("expected second diff to be new_file.py, got %s", localDiffs[1].NewPath)
 	}
 
-	if toolsToml, ok := bundle.Files["policy/tools.toml"]; !ok || !strings.Contains(string(toolsToml), "ruff") {
-		t.Errorf("expected .lrc bundle to contain policy/tools.toml with ruff, got %v", bundle.Files)
+	if sastToml, ok := bundle.Files["policy/sast.toml"]; !ok || !strings.Contains(string(sastToml), "ruff") {
+		t.Errorf("expected .lrc bundle to contain policy/sast.toml with ruff, got %v", bundle.Files)
 	}
 }
 
@@ -88,7 +88,7 @@ func TestParseDiffZipBase64_PreservesPolicyModTime(t *testing.T) {
 	}
 	_, _ = diffW.Write([]byte("diff --git a/app.py b/app.py\n--- a/app.py\n+++ b/app.py\n@@ -1,1 +1,1 @@\n-x = 1\n+x = 2\n"))
 
-	policyHdr := &zip.FileHeader{Name: ".lrc/policy/tools.toml", Method: zip.Deflate, Modified: wantTime}
+	policyHdr := &zip.FileHeader{Name: ".lrc/policy/sast.toml", Method: zip.Deflate, Modified: wantTime}
 	policyW, err := zw.CreateHeader(policyHdr)
 	if err != nil {
 		t.Fatalf("CreateHeader policy: %v", err)
@@ -121,7 +121,7 @@ func TestParseDiffZipBase64_ZeroZipModTimeLeavesPolicyUpdatedAtZero(t *testing.T
 	}
 	_, _ = diffW.Write([]byte("diff --git a/app.py b/app.py\n--- a/app.py\n+++ b/app.py\n@@ -1,1 +1,1 @@\n-x = 1\n+x = 2\n"))
 
-	policyW, err := zw.Create(".lrc/policy/tools.toml")
+	policyW, err := zw.Create(".lrc/policy/sast.toml")
 	if err != nil {
 		t.Fatalf("Create policy: %v", err)
 	}

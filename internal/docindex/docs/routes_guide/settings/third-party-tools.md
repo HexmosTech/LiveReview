@@ -46,7 +46,7 @@ Tool execution follows a layered configuration hierarchy:
 
 - **Organization Default (`orgs.settings->'tools'`)**: Organization Owners (and Super Admins) configure default enabled tools in this tab. The organization list stays intact as the base configuration across reviews.
 - **Repository UI Override (`repositories.settings->'tools'`)**: From [Explore → Repository Settings](../explore/repository-settings.md), owners can set a repository to either **Inherit organization default** (`mode: "inherit"`) or **Custom for this repository** (`mode: "custom"`), persisted with an `updated_at` timestamp (managed via `GET/PUT /api/v1/repositories/:repoId/tools`) and applied on PR/MR reviews and connected `lrc` CLI reviews.
-- **In-Repo Policy File (`.lrc/policy/tools.toml`) & Timestamp Merge**: Repositories can also include `.lrc/policy/tools.toml` to enable/disable tools or scope them with `include`/`exclude` path globs. Repo UI (`custom`) and `.lrc/policy/tools.toml` both merge over the Organization Default base; when both define the same tool, whichever configuration changed most recently (`repositories.settings->'tools'->'updated_at'` vs `.lrc/policy/tools.toml` commit/file time) wins.
+- **In-Repo Policy File (`.lrc/policy/sast.toml`) & Timestamp Merge**: Repositories can also include `.lrc/policy/sast.toml` to enable/disable tools or scope them with `include`/`exclude` path globs. Repo UI (`custom`) and `.lrc/policy/sast.toml` both merge over the Organization Default base; when both define the same tool, whichever configuration changed most recently (`repositories.settings->'tools'->'updated_at'` vs `.lrc/policy/sast.toml` commit/file time) wins.
 
 ## Credit Pool & Multiplier Model
 

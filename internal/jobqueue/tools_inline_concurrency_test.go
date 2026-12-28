@@ -610,7 +610,7 @@ func TestStartToolsAsync_RealDB_Concurrent15ToolsAndRetryHydration(t *testing.T)
 	for _, name := range seededToolNames {
 		fmt.Fprintf(&policyBuf, "[%s]\nenabled = true\n", name)
 	}
-	// Disable any existing real catalog tools not in our test set by leaving orgSettings empty and enabling via .lrc/policy/tools.toml.
+	// Disable any existing real catalog tools not in our test set by leaving orgSettings empty and enabling via .lrc/policy/sast.toml.
 	if _, err := db.ExecContext(ctx, `UPDATE orgs SET settings = '{}'::jsonb WHERE id = $1`, orgID); err != nil {
 		t.Fatalf("clear orgs settings: %v", err)
 	}
@@ -652,7 +652,7 @@ func TestStartToolsAsync_RealDB_Concurrent15ToolsAndRetryHydration(t *testing.T)
 		EventSink:     reviewprocessor.NewDatabaseEventSink(db),
 	}
 	params.LRCBundle.Files = map[string][]byte{
-		"policy/tools.toml": []byte(policyBuf.String()),
+		"policy/sast.toml": []byte(policyBuf.String()),
 	}
 
 	// Attempt 1: 14 succeed, racetool_15 records synthetic failure (exit_code=-1).
@@ -899,7 +899,7 @@ func TestLoad_10ConcurrentReviews15Tools_DBPoolAndLatency(t *testing.T) {
 				EventSink:     reviewprocessor.NewDatabaseEventSink(db),
 			}
 			params.LRCBundle.Files = map[string][]byte{
-				"policy/tools.toml": policyBytes,
+				"policy/sast.toml": policyBytes,
 			}
 			h, err := jq.StartToolsAsync(ctx, params)
 			if err != nil {

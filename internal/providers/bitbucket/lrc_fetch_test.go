@@ -140,7 +140,7 @@ func TestGetRepoFileLastModified(t *testing.T) {
 	wantTS := time.Date(2026, 11, 29, 10, 15, 30, 0, time.UTC)
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/2.0/repositories/ws/repo/commits/main" && r.URL.Query().Get("path") == ".lrc/policy/tools.toml" {
+		if r.URL.Path == "/2.0/repositories/ws/repo/commits/main" && r.URL.Query().Get("path") == ".lrc/policy/sast.toml" {
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"values": []map[string]interface{}{
 					{"date": wantTS.Format(time.RFC3339)},
@@ -164,7 +164,7 @@ func TestGetRepoFileLastModified(t *testing.T) {
 		},
 	}
 
-	got, ok, err := p.GetRepoFileLastModified(ctx, "ws/repo", "main", ".lrc/policy/tools.toml")
+	got, ok, err := p.GetRepoFileLastModified(ctx, "ws/repo", "main", ".lrc/policy/sast.toml")
 	if err != nil {
 		t.Fatalf("GetRepoFileLastModified error: %v", err)
 	}

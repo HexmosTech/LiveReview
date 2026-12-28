@@ -39,15 +39,14 @@ type PolicyTimestampProvider interface {
 	GetRepoFileLastModified(ctx context.Context, repoFullName, ref, filePath string) (modifiedAt time.Time, ok bool, err error)
 }
 
-// IsToolsPolicyFileName reports whether name is a supported .lrc SAST policy filename.
+// IsToolsPolicyFileName reports whether name is the supported .lrc/policy SAST policy filename.
 func IsToolsPolicyFileName(name string) bool {
-	return name == "sast.toml" || name == "tools.toml"
+	return name == "sast.toml"
 }
 
-// IsToolsPolicyRelPath reports whether relPath (relative to .lrc/) is a supported SAST policy file.
+// IsToolsPolicyRelPath reports whether relPath (relative to .lrc/) is the supported SAST policy file.
 func IsToolsPolicyRelPath(relPath string) bool {
-	return relPath == "policy/sast.toml" || relPath == "sast.toml" ||
-		relPath == "policy/tools.toml" || relPath == "tools.toml"
+	return relPath == "policy/sast.toml"
 }
 
 // ParseCommitTimestamp parses an RFC3339/RFC3339Nano commit timestamp into UTC.

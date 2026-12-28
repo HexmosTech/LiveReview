@@ -283,9 +283,9 @@ func (w *ManualReviewWorker) extractChangesAndLRC(ctx context.Context, req *revi
 				policyTS = ts
 			}
 		}
-		// If the PR modifies .lrc/policy/sast.toml (or legacy tools.toml) directly and
+		// If the PR modifies .lrc/policy/sast.toml directly and
 		// no commit timestamp was resolved, treat the in-PR edit as current.
-		if policyTS.IsZero() && (len(inPRFiles["policy/sast.toml"]) > 0 || len(inPRFiles["sast.toml"]) > 0 || len(inPRFiles["policy/tools.toml"]) > 0 || len(inPRFiles["tools.toml"]) > 0) {
+		if policyTS.IsZero() && len(inPRFiles["policy/sast.toml"]) > 0 {
 			policyTS = time.Now().UTC()
 		}
 		bundle.PolicyUpdatedAt = policyTS

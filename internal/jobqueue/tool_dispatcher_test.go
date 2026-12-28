@@ -657,7 +657,7 @@ func TestDispatchTools_D2_CloudDispatched(t *testing.T) {
 	}
 }
 
-// D3: When .lrc/policy/tools.toml is provided, it acts as an overlay on org settings:
+// D3: When .lrc/policy/sast.toml is provided, it acts as an overlay on org settings:
 // tools enabled in .lrc run even if disabled in org settings, and unlisted tools inherit org defaults.
 func TestDispatchTools_D3_RepoPolicyOverridesOrgSettings(t *testing.T) {
 	t.Setenv("LIVEREVIEW_IS_CLOUD", "true")
@@ -669,7 +669,7 @@ func TestDispatchTools_D3_RepoPolicyOverridesOrgSettings(t *testing.T) {
 
 	jq := createTestJobQueue(t, mockDB)
 
-	// Repo explicitly enables trivy via .lrc/policy/tools.toml, but does not list gitleaks
+	// Repo explicitly enables trivy via .lrc/policy/sast.toml, but does not list gitleaks
 	policyTOML := []byte(`
 [trivy]
 enabled = true
@@ -684,7 +684,7 @@ enabled = true
 		},
 		LRCBundle: lrcconfig.Bundle{
 			Files: map[string][]byte{
-				"policy/tools.toml": policyTOML,
+				"policy/sast.toml": policyTOML,
 			},
 		},
 	}
@@ -741,7 +741,7 @@ enabled = true
 		},
 		LRCBundle: lrcconfig.Bundle{
 			Files: map[string][]byte{
-				"policy/tools.toml": policyTOML,
+				"policy/sast.toml": policyTOML,
 			},
 		},
 	}
@@ -824,7 +824,7 @@ include = ["*.py"]
 			},
 			LRCBundle: lrcconfig.Bundle{
 				Files: map[string][]byte{
-					"policy/tools.toml": policyTOML,
+					"policy/sast.toml": policyTOML,
 				},
 			},
 		})
@@ -980,7 +980,7 @@ enabled = true
 		},
 		LRCBundle: lrcconfig.Bundle{
 			Files: map[string][]byte{
-				"policy/tools.toml": policyTOML,
+				"policy/sast.toml": policyTOML,
 			},
 		},
 	}
@@ -1022,7 +1022,7 @@ enabled = true
 	}
 }
 
-// D9: Empty or comments-only policy/tools.toml specifies no tool overrides, so it inherits organization defaults.
+// D9: Empty or comments-only policy/sast.toml specifies no tool overrides, so it inherits organization defaults.
 func TestDispatchTools_D9_EmptyPolicyInheritsOrgDefaults(t *testing.T) {
 	t.Setenv("LIVEREVIEW_IS_CLOUD", "true")
 	ctx := context.Background()
@@ -1036,7 +1036,7 @@ func TestDispatchTools_D9_EmptyPolicyInheritsOrgDefaults(t *testing.T) {
 
 	jq := createTestJobQueue(t, mockDB)
 
-	// Repo provides policy/tools.toml with only comments
+	// Repo provides policy/sast.toml with only comments
 	emptyPolicyTOML := []byte(`# Repository config file with comments only
 # No overrides configured
 `)
@@ -1050,7 +1050,7 @@ func TestDispatchTools_D9_EmptyPolicyInheritsOrgDefaults(t *testing.T) {
 		},
 		LRCBundle: lrcconfig.Bundle{
 			Files: map[string][]byte{
-				"policy/tools.toml": emptyPolicyTOML,
+				"policy/sast.toml": emptyPolicyTOML,
 			},
 		},
 	}
@@ -1070,7 +1070,7 @@ func TestDispatchTools_D9_EmptyPolicyInheritsOrgDefaults(t *testing.T) {
 	}
 }
 
-// D10: Syntax error in policy/tools.toml triggers safe fallback to organization defaults.
+// D10: Syntax error in policy/sast.toml triggers safe fallback to organization defaults.
 func TestDispatchTools_D10_SyntaxErrorFallsBackToOrgSettings(t *testing.T) {
 	t.Setenv("LIVEREVIEW_IS_CLOUD", "true")
 	ctx := context.Background()
@@ -1093,7 +1093,7 @@ func TestDispatchTools_D10_SyntaxErrorFallsBackToOrgSettings(t *testing.T) {
 		},
 		LRCBundle: lrcconfig.Bundle{
 			Files: map[string][]byte{
-				"policy/tools.toml": malformedTOML,
+				"policy/sast.toml": malformedTOML,
 			},
 		},
 	}
@@ -1197,7 +1197,7 @@ func TestDispatchTools_D13_ZeroRepositoryIDIgnoresRepoSettings(t *testing.T) {
 	}
 }
 
-// D14: Org enabled list stays intact as base; Repo custom and .lrc/policy/tools.toml
+// D14: Org enabled list stays intact as base; Repo custom and .lrc/policy/sast.toml
 // merge on top (when repo updated_at is unset, .lrc wins overlapping tools).
 func TestDispatchTools_D14_RepoCustomWithLRCOverlay(t *testing.T) {
 	t.Setenv("LIVEREVIEW_IS_CLOUD", "true")
@@ -1226,7 +1226,7 @@ enabled = true
 		LocalDiffs:   []lib.LocalCodeDiff{{NewPath: "app.py"}},
 		LRCBundle: lrcconfig.Bundle{
 			Files: map[string][]byte{
-				"policy/tools.toml": policyTOML,
+				"policy/sast.toml": policyTOML,
 			},
 		},
 	})
@@ -1248,7 +1248,7 @@ enabled = true
 	}
 }
 
-// D15: When Repo UI settings are newer than .lrc/policy/tools.toml, Repo UI wins on
+// D15: When Repo UI settings are newer than .lrc/policy/sast.toml, Repo UI wins on
 // conflicting tools/globs while non-conflicting .lrc tools and Org base still merge in.
 func TestDispatchTools_D15_RepoCustomNewerThanLRCWinsConflictsAndMerges(t *testing.T) {
 	t.Setenv("LIVEREVIEW_IS_CLOUD", "true")
@@ -1289,7 +1289,7 @@ enabled = true
 		LocalDiffs:   []lib.LocalCodeDiff{{NewPath: "app.py"}},
 		LRCBundle: lrcconfig.Bundle{
 			Files: map[string][]byte{
-				"policy/tools.toml": policyTOML,
+				"policy/sast.toml": policyTOML,
 			},
 			PolicyUpdatedAt: lrcTime,
 		},
@@ -1312,7 +1312,7 @@ enabled = true
 	}
 }
 
-// D16: When .lrc/policy/tools.toml is newer than Repo UI settings, .lrc wins on
+// D16: When .lrc/policy/sast.toml is newer than Repo UI settings, .lrc wins on
 // conflicting tools while non-conflicting Repo UI tools and Org base still apply.
 func TestDispatchTools_D16_LRCNewerThanRepoCustomWinsConflictsAndMerges(t *testing.T) {
 	t.Setenv("LIVEREVIEW_IS_CLOUD", "true")
@@ -1350,7 +1350,7 @@ enabled = true
 		LocalDiffs:   []lib.LocalCodeDiff{{NewPath: "app.py"}},
 		LRCBundle: lrcconfig.Bundle{
 			Files: map[string][]byte{
-				"policy/tools.toml": policyTOML,
+				"policy/sast.toml": policyTOML,
 			},
 			PolicyUpdatedAt: lrcTime,
 		},
@@ -1405,7 +1405,7 @@ include = ["**/*.py"]
 		LocalDiffs:   []lib.LocalCodeDiff{{NewPath: "app.py"}},
 		LRCBundle: lrcconfig.Bundle{
 			Files: map[string][]byte{
-				"policy/tools.toml": policyTOML,
+				"policy/sast.toml": policyTOML,
 			},
 			PolicyUpdatedAt: lrcTime,
 		},
@@ -1426,7 +1426,7 @@ include = ["**/*.py"]
 		LocalDiffs:   []lib.LocalCodeDiff{{NewPath: "README.md"}},
 		LRCBundle: lrcconfig.Bundle{
 			Files: map[string][]byte{
-				"policy/tools.toml": policyTOML,
+				"policy/sast.toml": policyTOML,
 			},
 			PolicyUpdatedAt: lrcTime,
 		},

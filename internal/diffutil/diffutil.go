@@ -143,11 +143,8 @@ func collectLRCBundle(tempDir string, zipModTimes map[string]time.Time) (lrcconf
 		return lrcconfig.Bundle{}, walkErr
 	}
 
-	for _, policyZipPath := range []string{".lrc/policy/sast.toml", ".lrc/sast.toml", ".lrc/policy/tools.toml", ".lrc/tools.toml"} {
-		if ts, ok := zipModTimes[policyZipPath]; ok && !ts.IsZero() {
-			bundle.PolicyUpdatedAt = ts.UTC()
-			break
-		}
+	if ts, ok := zipModTimes[".lrc/policy/sast.toml"]; ok && !ts.IsZero() {
+		bundle.PolicyUpdatedAt = ts.UTC()
 	}
 
 	return bundle, nil

@@ -58,7 +58,7 @@ configuring repository SAST Tools) needs an org owner or super admin.
     popup (`Ctrl+Space`), `Ask LLM`, `TOML quick help`, quick presets, a live
     effective table, and interactive path-glob testing.
   Organization defaults stay intact as the base list, and Repository UI
-  (`custom`) + `.lrc/policy/tools.toml` merge on top — resolving overlapping
+  (`custom`) + `.lrc/policy/sast.toml` merge on top — resolving overlapping
   tools in favor of whichever configuration was modified most recently. See
   [Settings → SAST Tools](../settings/third-party-tools.md).
 

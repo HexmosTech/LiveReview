@@ -77,13 +77,6 @@ func (p *BitbucketV2Provider) GetRepoConfigFiles(ctx context.Context, repoFullNa
 				return nil, false, err
 			}
 			files["ignore"] = content
-		case entry.Type == "commit_file" && lrcfetch.IsToolsPolicyRelPath(strings.TrimPrefix(entry.Path, ".lrc/")):
-			relPath := strings.TrimPrefix(entry.Path, ".lrc/")
-			content, err := bitbucketFetchFile(ctx, client, "https://api.bitbucket.org/2.0/repositories/"+repoFullName+"/src/"+resolvedRef+"/"+entry.Path, email, token.PatToken)
-			if err != nil {
-				return nil, false, err
-			}
-			files[relPath] = content
 		case entry.Type == "commit_directory" && entry.Path == ".lrc/policy":
 			hasPolicyDir = true
 		case entry.Type == "commit_directory" && entry.Path == ".lrc/rules":

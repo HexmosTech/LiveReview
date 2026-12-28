@@ -196,7 +196,7 @@ function parseSectionHeader(rawHeader: string): { isToolsRoot?: boolean; toolNam
   return null;
 }
 
-/** Parse `.lrc/policy/tools.toml` following internal/lrcconfig/lrcconfig.go rules. */
+/** Parse `.lrc/policy/sast.toml` following internal/lrcconfig/lrcconfig.go rules. */
 export function parseToolsTomlDetailed(text: string): ToolsTomlParseResult {
   const lines = text.split(/\r?\n/);
   const rules: Record<string, ParsedToolRule> = {};

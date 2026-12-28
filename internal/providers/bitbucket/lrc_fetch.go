@@ -58,12 +58,6 @@ func (p *BitbucketProvider) GetRepoConfigFiles(ctx context.Context, repoFullName
 				return nil, false, err
 			}
 			files["ignore"] = data
-		case entry.Type == "commit_file" && lrcfetch.IsToolsPolicyFileName(name):
-			data, err := bbLRCFetchRaw(ctx, p.httpClient, workspace, repoSlug, resolvedRef, ".lrc/"+name, p.token, p.email)
-			if err != nil {
-				return nil, false, err
-			}
-			files[name] = data
 		case entry.Type == "commit_directory" && name == "policy":
 			hasPolicyDir = true
 		case entry.Type == "commit_directory" && name == "rules":

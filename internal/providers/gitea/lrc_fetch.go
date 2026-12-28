@@ -54,12 +54,6 @@ func (p *Provider) GetRepoConfigFiles(ctx context.Context, repoFullName, ref str
 				return nil, false, err
 			}
 			files["ignore"] = data
-		case entry.Type == "file" && lrcfetch.IsToolsPolicyFileName(entry.Name):
-			data, err := gtLRCFetchFile(ctx, p.httpClient, p.baseURL, owner, repo, ".lrc/"+entry.Name, ref, p.token)
-			if err != nil {
-				return nil, false, err
-			}
-			files[entry.Name] = data
 		case entry.Type == "dir" && entry.Name == "policy":
 			hasPolicyDir = true
 		case entry.Type == "dir" && entry.Name == "rules":

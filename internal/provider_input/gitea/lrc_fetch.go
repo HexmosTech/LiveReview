@@ -60,12 +60,6 @@ func (p *GiteaV2Provider) GetRepoConfigFiles(ctx context.Context, repoFullName, 
 				return nil, false, err
 			}
 			files["ignore"] = content
-		case entry.Type == "file" && lrcfetch.IsToolsPolicyFileName(entry.Name):
-			content, err := giteaFetchFileContent(ctx, client, baseURL, repoFullName, entry.Path, ref, pat)
-			if err != nil {
-				return nil, false, err
-			}
-			files[entry.Name] = content
 		case entry.Type == "dir" && entry.Name == "policy":
 			hasPolicyDir = true
 		case entry.Type == "dir" && entry.Name == "rules":

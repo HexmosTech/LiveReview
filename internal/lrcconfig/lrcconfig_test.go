@@ -267,7 +267,7 @@ gitleaks = false
 	})
 }
 
-func TestResolveToolsPolicyPath_PrefersSastToml(t *testing.T) {
+func TestResolveToolsPolicyPath_OnlyPolicySastToml(t *testing.T) {
 	b := Bundle{
 		Files: map[string][]byte{
 			"tools.toml":        []byte("[ruff]\nenabled = false\n"),
@@ -288,14 +288,15 @@ func TestResolveToolsPolicyPath_PrefersSastToml(t *testing.T) {
 		t.Fatalf("expected gitleaks config from policy/sast.toml, got %+v", cfgs)
 	}
 
-	bFallback := Bundle{
-		Files: map[string][]byte{
-			"policy/tools.toml": []byte("[ruff]\nenabled = true\n"),
-		},
-	}
-	gotFallback, ok := ResolveToolsPolicyPath(bFallback)
-	if !ok || gotFallback != "policy/tools.toml" {
-		t.Fatalf("expected legacy fallback policy/tools.toml, got %q ok=%v", gotFallback, ok)
+	for _, ignoredPath := range []string{"sast.toml", "policy/tools.toml", "tools.toml"} {
+		bIgnored := Bundle{
+			Files: map[string][]byte{
+				ignoredPath: []byte("[ruff]\nenabled = true\n"),
+			},
+		}
+		if got, ok := ResolveToolsPolicyPath(bIgnored); ok {
+			t.Fatalf("expected %q to be ignored, got path=%q", ignoredPath, got)
+		}
 	}
 }
 

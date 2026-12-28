@@ -51,7 +51,7 @@ func (p *GitHubV2Provider) GetRepoConfigFiles(ctx context.Context, repoFullName,
 
 	files := make(map[string][]byte)
 
-	// Collect .lrc/ignore, tools.toml, and discover whether rules/ or policy/ dir exists.
+	// Collect .lrc/ignore and discover whether rules/ or policy/ dir exists.
 	hasRulesDir := false
 	hasPolicyDir := false
 	for _, entry := range rootEntries {
@@ -62,12 +62,6 @@ func (p *GitHubV2Provider) GetRepoConfigFiles(ctx context.Context, repoFullName,
 				return nil, false, err
 			}
 			files["ignore"] = content
-		case entry.Type == "file" && lrcfetch.IsToolsPolicyFileName(entry.Name):
-			content, err := githubFetchFileRaw(ctx, client, apiBase, repoFullName, entry.Path, ref, pat)
-			if err != nil {
-				return nil, false, err
-			}
-			files[entry.Name] = content
 		case entry.Type == "dir" && entry.Name == "policy":
 			hasPolicyDir = true
 		case entry.Type == "dir" && entry.Name == "rules":
@@ -75,7 +69,7 @@ func (p *GitHubV2Provider) GetRepoConfigFiles(ctx context.Context, repoFullName,
 		}
 	}
 
-	// List .lrc/policy/ and fetch tools.toml if present.
+	// List .lrc/policy/ and fetch sast.toml if present.
 	if hasPolicyDir {
 		policyEntries, found, err := githubListDir(ctx, client, apiBase, repoFullName, ".lrc/policy", ref, pat)
 		if err != nil {

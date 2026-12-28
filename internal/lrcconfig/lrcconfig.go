@@ -36,9 +36,6 @@ const rulesReadmePath = rulesPrefix + "README.md"
 const rulesInstructionsPath = rulesPrefix + "INSTRUCTIONS.md"
 const ignorePath = "ignore"
 const policySastTomlPath = "policy/sast.toml"
-const sastTomlPath = "sast.toml"
-const policyToolsTomlPath = "policy/tools.toml"
-const toolsTomlPath = "tools.toml"
 
 // Issue describes a problem found while processing a Bundle.
 type Issue struct {
@@ -50,22 +47,20 @@ type Issue struct {
 // Bundle holds the raw contents of a repository's .lrc/ directory, keyed by
 // path relative to .lrc/ (e.g. "rules/design.md", "ignore").
 // PolicyUpdatedAt carries the last-modified UTC timestamp of policy/sast.toml
-// (or sast.toml / legacy tools.toml) when known, used to resolve conflicts with Repo UI settings.
+// when known, used to resolve conflicts with Repo UI settings.
 type Bundle struct {
 	Files           map[string][]byte
 	PolicyUpdatedAt time.Time
 }
 
 // ResolveToolsPolicyPath returns the relative path within .lrc/ for the active
-// SAST policy file ("policy/sast.toml" -> "sast.toml" -> "policy/tools.toml" -> "tools.toml").
+// SAST policy file ("policy/sast.toml").
 func ResolveToolsPolicyPath(b Bundle) (string, bool) {
 	if b.Files == nil {
 		return "", false
 	}
-	for _, candidate := range []string{policySastTomlPath, sastTomlPath, policyToolsTomlPath, toolsTomlPath} {
-		if _, ok := b.Files[candidate]; ok {
-			return candidate, true
-		}
+	if _, ok := b.Files[policySastTomlPath]; ok {
+		return policySastTomlPath, true
 	}
 	return "", false
 }
@@ -231,7 +226,7 @@ func TruncateAtLineBoundary(text string, limit int) string {
 	return text[:cut]
 }
 
-// ToolRuleConfig represents per-tool configuration within policy/tools.toml or tools.toml
+// ToolRuleConfig represents per-tool configuration within .lrc/policy/sast.toml
 type ToolRuleConfig struct {
 	Enabled  *bool    `toml:"enabled"`
 	Category string   `toml:"category"`
@@ -257,7 +252,7 @@ type ToolsTomlValidationResult struct {
 	RuleConfigs map[string]ToolsTomlRuleConfig `json:"rule_configs"`
 }
 
-// ValidateToolsToml parses and strictly validates `.lrc/policy/tools.toml` using go-toml/v2
+// ValidateToolsToml parses and strictly validates `.lrc/policy/sast.toml` using go-toml/v2
 // and the supported tool rule schema (`enabled`, `include`, `exclude`, `category`, `[tools]`).
 func ValidateToolsToml(tomlText string) ToolsTomlValidationResult {
 	fail := func(line, col int, msg string) ToolsTomlValidationResult {
@@ -416,8 +411,7 @@ func ValidateToolsToml(tomlText string) ToolsTomlValidationResult {
 	}
 }
 
-// ParseToolRuleConfigs reads .lrc/policy/sast.toml (falling back to .lrc/sast.toml,
-// .lrc/policy/tools.toml, or .lrc/tools.toml) from a Bundle.
+// ParseToolRuleConfigs reads .lrc/policy/sast.toml from a Bundle.
 // Returns a map of tool_name -> *ToolRuleConfig.
 func ParseToolRuleConfigs(b Bundle) (map[string]*ToolRuleConfig, error) {
 	policyPath, ok := ResolveToolsPolicyPath(b)

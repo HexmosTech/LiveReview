@@ -373,7 +373,7 @@ const RepoToolsSection: React.FC<{ repo: Repository }> = ({ repo }) => {
       )}
 
       <p className="text-xs text-slate-500">
-        If the repository also contains .lrc/policy/tools.toml in git, its entries and file filters overlay on top of these settings.
+        If the repository also contains .lrc/policy/sast.toml in git, its entries and file filters overlay on top of these settings.
       </p>
     </div>
   );

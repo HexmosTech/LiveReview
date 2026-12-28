@@ -315,15 +315,15 @@ func TestPackageDiffFiles_UnreadableFilesGraceful(t *testing.T) {
 	}
 }
 
-func TestPackageDiffFiles_IncludeToolsToml(t *testing.T) {
+func TestPackageDiffFiles_IncludeSastToml(t *testing.T) {
 	tempDir := t.TempDir()
 
 	policyDir := filepath.Join(tempDir, ".lrc", "policy")
 	if err := os.MkdirAll(policyDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	toolsToml := filepath.Join(policyDir, "tools.toml")
-	if err := os.WriteFile(toolsToml, []byte("[gitleaks]\nenabled = true\n"), 0644); err != nil {
+	sastToml := filepath.Join(policyDir, "sast.toml")
+	if err := os.WriteFile(sastToml, []byte("[gitleaks]\nenabled = true\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -342,23 +342,25 @@ func TestPackageDiffFiles_IncludeToolsToml(t *testing.T) {
 
 	files := unpackZipBase64(t, b64Zip)
 	if len(files) != 2 {
-		t.Fatalf("expected 2 files (main.go and .lrc/policy/tools.toml), got %d: %v", len(files), files)
+		t.Fatalf("expected 2 files (main.go and .lrc/policy/sast.toml), got %d: %v", len(files), files)
 	}
-	if files[".lrc/policy/tools.toml"] != "[gitleaks]\nenabled = true\n" {
-		t.Errorf("unexpected .lrc/policy/tools.toml content: %q", files[".lrc/policy/tools.toml"])
+	if files[".lrc/policy/sast.toml"] != "[gitleaks]\nenabled = true\n" {
+		t.Errorf("unexpected .lrc/policy/sast.toml content: %q", files[".lrc/policy/sast.toml"])
 	}
 }
 
-func TestPackageDiffFiles_OnlyPolicyToolsTomlIncluded(t *testing.T) {
+func TestPackageDiffFiles_OnlyPolicySastTomlIncluded(t *testing.T) {
 	tempDir := t.TempDir()
 
-	lrcDir := filepath.Join(tempDir, ".lrc")
-	if err := os.MkdirAll(lrcDir, 0755); err != nil {
+	policyDir := filepath.Join(tempDir, ".lrc", "policy")
+	if err := os.MkdirAll(policyDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	toolsToml := filepath.Join(lrcDir, "tools.toml")
-	if err := os.WriteFile(toolsToml, []byte("[semgrep]\nenabled = true\n"), 0644); err != nil {
-		t.Fatal(err)
+	for _, ignored := range []string{".lrc/sast.toml", ".lrc/policy/tools.toml", ".lrc/tools.toml"} {
+		full := filepath.Join(tempDir, filepath.FromSlash(ignored))
+		if err := os.WriteFile(full, []byte("[semgrep]\nenabled = true\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	b64Zip, truncated, err := PackageDiffFiles(tempDir, nil)
@@ -370,7 +372,9 @@ func TestPackageDiffFiles_OnlyPolicyToolsTomlIncluded(t *testing.T) {
 	}
 
 	files := unpackZipBase64(t, b64Zip)
-	if _, exists := files[".lrc/tools.toml"]; exists {
-		t.Errorf("expected .lrc/tools.toml to NOT be included (strictly .lrc/policy/tools.toml only), but got: %v", files)
+	for _, ignored := range []string{".lrc/sast.toml", ".lrc/policy/tools.toml", ".lrc/tools.toml"} {
+		if _, exists := files[ignored]; exists {
+			t.Errorf("expected %s to NOT be included (strictly .lrc/policy/sast.toml only), but got: %v", ignored, files)
+		}
 	}
 }

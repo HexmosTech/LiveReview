@@ -48,12 +48,6 @@ func (p *GitHubProvider) GetRepoConfigFiles(ctx context.Context, repoFullName, r
 				return nil, false, err
 			}
 			files["ignore"] = data
-		case entry.Type == "file" && lrcfetch.IsToolsPolicyFileName(entry.Name):
-			data, err := ghLRCFetchRaw(ctx, client, apiBase, repoFullName, entry.Path, ref, p.PAT)
-			if err != nil {
-				return nil, false, err
-			}
-			files[entry.Name] = data
 		case entry.Type == "dir" && entry.Name == "policy":
 			hasPolicyDir = true
 		case entry.Type == "dir" && entry.Name == "rules":

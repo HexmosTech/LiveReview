@@ -857,7 +857,7 @@ const ToolsTomlEditor: React.FC<ToolsTomlEditorProps> = ({
                 variant="ghost"
                 icon={<Icons.Copy />}
                 onClick={copyToml}
-                title="Copy as .lrc/policy/tools.toml"
+                title="Copy as .lrc/policy/sast.toml"
               >
                 {copiedToml ? 'Copied!' : 'Copy tools.toml'}
               </Button>
