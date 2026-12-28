@@ -194,17 +194,6 @@ export const ReviewDetailHeader: React.FC<ReviewDetailHeaderProps> = ({
                         ← Back
                     </Link>
                 )}
-                {!readOnly && onShare && (
-                    <button
-                        type="button"
-                        onClick={onShare}
-                        className="shrink-0 self-stretch flex items-center gap-1.5 px-3 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-700/40 transition-colors border-l border-slate-700/50"
-                        title="Share review"
-                    >
-                        <Icons.Share />
-                        <span>Share</span>
-                    </button>
-                )}
 
                 {/* Title, Branch & Provider Logo */}
                 {(() => {
@@ -393,6 +382,19 @@ export const ReviewDetailHeader: React.FC<ReviewDetailHeaderProps> = ({
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
                             </svg>
                         </div>
+                    )}
+
+                    {/* Share button */}
+                    {!readOnly && onShare && (
+                        <button
+                            type="button"
+                            onClick={onShare}
+                            className="shrink-0 flex items-center gap-1.5 px-3.5 self-stretch text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-700/35 transition-colors border-l border-slate-700/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-slate-500/60"
+                            title="Share review"
+                        >
+                            <Icons.Share />
+                            <span>Share</span>
+                        </button>
                     )}
 
                     {/* Status badge */}

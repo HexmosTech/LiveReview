@@ -25,7 +25,8 @@ tabs. Which tabs are visible depends on the user's role
 | Auto Approve | `auto-approve` | org owner (or super_admin) |
 | Sharing | `sharing` | org owner (or super_admin) |
 | Security Standards | `security-standards` | org owner (or super_admin) |
-| PR Comments | `pr-comments` | org owner (or super_admin), UI preview |
+| PR Comments | `pr-comments` | org owner (or super_admin) |
+| SAST Tools | `sast-tools` | org owner (or super_admin), paid plan, cloud only |
 | Learnings | `learnings` | any org member |
 | Review Performance | `review-performance` | any org member |
 | API Keys | `api-keys` | any org member |
@@ -43,7 +44,7 @@ the `subscriptions` tab.
 
 Each tab has its own file in this folder: [Account](account.md), [Notifications](notifications.md), [Instance](instance.md),
 [SMTP](smtp.md), [Storage](storage.md), [Deployment](deployment.md),
-[License](license.md), [SSO](sso.md), [Managed AI](managed-ai.md), [Prompts](prompts.md), [Auto Approve](auto-approve.md), [Security Standards](security-standards.md), [Sharing](sharing.md), [PR Comments](pr-comments.md),
+[License](license.md), [SSO](sso.md), [Managed AI](managed-ai.md), [Prompts](prompts.md), [Auto Approve](auto-approve.md), [Security Standards](security-standards.md), [Sharing](sharing.md), [PR Comments](pr-comments.md), [SAST Tools](third-party-tools.md),
 [Learnings](learnings.md), [Review Performance](review-performance.md),
 [API Keys](api-keys.md), [MCP Integration](mcp-integration.md),
 [User Management](user-management.md), [Integrations](integrations.md),

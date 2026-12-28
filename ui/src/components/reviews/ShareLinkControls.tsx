@@ -28,7 +28,7 @@ export const CopyField: React.FC<{ url: string; label: string; openable?: boolea
         value={url}
         aria-label={label}
         onFocus={(e) => e.target.select()}
-        className="h-9 w-full min-w-0 rounded-lg sm:w-auto sm:flex-1 border border-slate-600 bg-slate-900 px-3 font-mono text-xs text-slate-200 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+        className="h-9 w-full min-w-0 rounded-lg sm:w-auto sm:flex-1 border border-slate-600 bg-slate-900 px-3 font-sans text-xs text-slate-200 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
       />
       <Button
         type="button"
