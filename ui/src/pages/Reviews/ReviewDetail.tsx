@@ -44,7 +44,6 @@ import {
     ACCOUNTING_REFRESH_INTERVAL_MS,
     ACTIVE_POLL_INTERVAL_MS,
 } from './reviewDetailHelpers';
-import { getMockReviewData } from './reviewDetailMocks';
 import { ReviewDetailHeader } from '../../components/reviews/ReviewDetailHeader';
 import {
     SentrySignalsArtifact,
@@ -377,16 +376,6 @@ const ReviewDetail: React.FC<{ sharedReviewId?: string }> = ({ sharedReviewId })
             setError(null);
             setAccountingError(null);
             setAccountingRouteUnavailable(false);
-
-            const mock = getMockReviewData(id);
-            if (mock) {
-                setReview(mock.review);
-                setSummary(mock.summary);
-                setToolAccounting(mock.toolAccounting);
-                setEvents(mock.events);
-                setLoading(false);
-                return;
-            }
 
             const currentReviewId = parseInt(id, 10);
             if (isNaN(currentReviewId)) {

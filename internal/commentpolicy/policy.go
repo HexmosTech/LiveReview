@@ -435,14 +435,6 @@ type SummaryOptions struct {
 	MaxRows         int
 }
 
-// FormatWithheldSummary builds a compact zero-AI Markdown summary block for withheld findings.
-func FormatWithheldSummary(withheld []*models.ReviewComment, reviewURL string, maxRows int) string {
-	return FormatWithheldSummaryWithOptions(withheld, SummaryOptions{
-		ReviewURL: reviewURL,
-		MaxRows:   maxRows,
-	})
-}
-
 func pluralWord(n int, singular, plural string) string {
 	if n == 1 {
 		return singular
@@ -550,11 +542,4 @@ func FormatWithheldSummaryWithOptions(withheld []*models.ReviewComment, opts Sum
 	b.WriteString("\n</details>\n")
 
 	return b.String()
-}
-
-// FormatCollapsedReviewSummary wraps a previous review summary in a closed
-// Markdown <details> block matching the agreed multi-iteration layout.
-func FormatCollapsedReviewSummary(reviewID, dateLabel string, inlineCount, extraCount int, innerMarkdown string) string {
-	header := fmt.Sprintf("Review #%s (%s · %d inline · %d extra)", strings.TrimSpace(reviewID), strings.TrimSpace(dateLabel), inlineCount, extraCount)
-	return fmt.Sprintf("<details>\n<summary>%s</summary>\n\n%s\n\n</details>\n", header, strings.TrimSpace(innerMarkdown))
 }

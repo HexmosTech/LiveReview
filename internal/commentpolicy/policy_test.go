@@ -222,11 +222,6 @@ func TestFormatWithheldSummary(t *testing.T) {
 	if !strings.Contains(single, "[Post remaining comment](https://example.com/#/reviews/20707?action=post-remaining)") {
 		t.Fatalf("missing singular post link: %s", single)
 	}
-
-	collapsed := FormatCollapsedReviewSummary("20706", "12 Dec 2026", 12, 3, out)
-	if !strings.Contains(collapsed, "<summary>Review #20706 (12 Dec 2026 · 12 inline · 3 extra)</summary>") {
-		t.Fatalf("missing collapsed header: %s", collapsed)
-	}
 }
 
 func TestDictionaryPrioritySort_SeverityAndConfidenceWithinSameRule(t *testing.T) {
