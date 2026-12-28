@@ -342,6 +342,8 @@ func (wo *WebhookOrchestratorV2) ProcessWebhookEvent(c echo.Context) error {
 			})
 		}
 		log.Printf("[DEBUG] Webhook signature validated for connector_id=%d", connectorID)
+	} else {
+		wo.server.logWebhookSignature(connectorID, providerName, c.Request().Header, bodyBytes)
 	}
 
 	log.Printf("[DEBUG] Processing webhook for connector_id=%d, org_id=%d", connectorID, orgID)

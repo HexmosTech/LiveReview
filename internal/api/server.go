@@ -1270,11 +1270,11 @@ func (s *Server) setupRoutes() {
 	public := v1.Group("")
 
 	// Authentication endpoints (public)
-	public.POST("/auth/login", s.authHandlers.Login)
+	public.POST("/auth/login", s.authHandlers.Login, cloudRateLimit(0.5, 10))
 	public.POST("/auth/refresh", s.authHandlers.RefreshToken)
 	public.GET("/auth/setup-status", s.authHandlers.CheckSetupStatus)
 	public.POST("/auth/setup", s.authHandlers.SetupAdmin)
-	public.POST("/auth/onboard", s.Onboard)
+	public.POST("/auth/onboard", s.Onboard, cloudRateLimit(0.5, 10))
 
 	// Enterprise SSO (OIDC/SAML) login + discovery - see docs/sso.md.
 	// Public by necessity (this IS the login mechanism); org-scoping is
@@ -1380,7 +1380,7 @@ func (s *Server) setupRoutes() {
 	public.GET("/mcp-api-integration-guide", s.APIIntegrationHelper)
 
 	// Cloud user ensure endpoint (now public; handler performs CLOUD_JWT_SECRET validation)
-	public.POST("/auth/ensure-cloud-user", s.authHandlers.EnsureCloudUser)
+	public.POST("/auth/ensure-cloud-user", s.authHandlers.EnsureCloudUser, cloudRateLimit(1, 20))
 
 	// GitHub App sign-in/install ("Continue with GitHub"); only registered when the App is configured.
 	if s.githubApp != nil {
@@ -1930,17 +1930,17 @@ func (s *Server) setupRoutes() {
 	v1.GET("/pull-requests/:id/org", s.getPullRequestOrg, authMiddleware.RequireAuth())
 
 	// GitLab profile validation endpoint
-	v1.POST("/gitlab/validate-profile", s.ValidateGitLabProfile)
+	v1.POST("/gitlab/validate-profile", s.ValidateGitLabProfile, authMiddleware.RequireAuth())
 
 	// GitHub profile validation endpoint
-	v1.POST("/github/validate-profile", s.ValidateGitHubProfile)
+	v1.POST("/github/validate-profile", s.ValidateGitHubProfile, authMiddleware.RequireAuth())
 
 	// Bitbucket profile validation endpoint
-	v1.POST("/bitbucket/validate-profile", s.ValidateBitbucketProfile)
+	v1.POST("/bitbucket/validate-profile", s.ValidateBitbucketProfile, authMiddleware.RequireAuth())
 
 	// Gitea profile validation endpoint
-	v1.POST("/gitea/validate-profile", s.ValidateGiteaProfile)
-	v1.POST("/azuredevops/validate-profile", s.ValidateAzureDevOpsProfile)
+	v1.POST("/gitea/validate-profile", s.ValidateGiteaProfile, authMiddleware.RequireAuth())
+	v1.POST("/azuredevops/validate-profile", s.ValidateAzureDevOpsProfile, authMiddleware.RequireAuth())
 
 	// Organization-scoped PAT creation (uses X-Org-Context header for organization context)
 	patGroup := v1.Group("/integration_tokens")
@@ -2028,7 +2028,7 @@ func (s *Server) setupRoutes() {
 	chatGroup.Use(authMiddleware.BuildOrgContextFromHeader())
 	chatGroup.Use(authMiddleware.ValidateOrgAccess())
 	chatGroup.Use(authMiddleware.BuildPermissionContext())
-	chatGroup.POST("/send", s.HandleWebChat)
+	chatGroup.POST("/send", s.HandleWebChat, cloudRateLimit(1, 20))
 	// CSV exports are bulk org data, so unlike the chart PNGs below they are
 	// served from the authenticated group and checked against the caller's org.
 	chatGroup.GET("/files/:id", s.ServeChatCSV)
@@ -2336,6 +2336,9 @@ func (s *Server) ValidateGitLabProfile(c echo.Context) error {
 	if body.BaseURL == "" || body.PAT == "" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "base_url and pat are required"})
 	}
+	if err := checkOutboundURL(body.BaseURL); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+	}
 	profile, err := gitlabprovider.FetchGitLabProfile(body.BaseURL, body.PAT)
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -2386,6 +2389,9 @@ func (s *Server) ValidateGiteaProfile(c echo.Context) error {
 	if body.BaseURL == "" || body.PAT == "" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "base_url and pat are required"})
 	}
+	if err := checkOutboundURL(body.BaseURL); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+	}
 	profile, err := giteaprovider.FetchGiteaProfile(body.BaseURL, body.PAT)
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -2401,6 +2407,9 @@ func (s *Server) ValidateAzureDevOpsProfile(c echo.Context) error {
 	}
 	if body.OrgURL == "" || body.PAT == "" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "org_url and pat are required"})
+	}
+	if err := checkOutboundURL(body.OrgURL); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 	}
 	profile, err := azuredevops.FetchAzureDevOpsProfile(body.OrgURL, body.PAT)
 	if err != nil {

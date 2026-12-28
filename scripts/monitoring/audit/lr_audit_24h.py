@@ -26,7 +26,6 @@ def get_audit_data(cache=True, cache_path=None):
 
     headers = {
         "X-Parse-Application-Id": "impressionserver",
-        "X-Parse-Master-Key": "impressionserver",
         "X-Parse-Client-Version": "js3.5.1",
         "X-Parse-Installation-Id": "e61bb099-43c7-478d-86bb-dc8ca6a09582",
         "Content-Type": "application/json",
