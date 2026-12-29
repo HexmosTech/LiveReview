@@ -54,11 +54,15 @@ export const UsageShareDonut: React.FC = () => {
 
         return {
             ...ECHARTS_ANIMATION_DEFAULTS,
-            tooltip: { trigger: 'item', formatter: '{b}: {d}%' },
+            tooltip: {
+                trigger: 'item',
+                formatter: (p: { name?: string; value?: number; percent?: number }) =>
+                    `${p.name ?? ''}: ${Number(p.value ?? 0).toLocaleString()} LOC (${p.percent ?? 0}%)`,
+            },
             legend: { bottom: 0, textStyle: { color: '#CBD5E1', fontSize: 11 } },
             title: {
                 text: top[0]?.name.split(' ')[0] ?? '',
-                subtext: `${topShare}% of usage`,
+                subtext: `${topShare}% of LOC`,
                 left: 'center',
                 top: '38%',
                 textStyle: { color: '#F1F5F9', fontSize: 16, fontWeight: 700 },
@@ -90,8 +94,8 @@ export const UsageShareDonut: React.FC = () => {
         return (
             <EmptyState
                 icon={<Icons.EmptyState />}
-                title="No usage data yet"
-                description="Usage share by contributor will appear here once reviews start running."
+                title="No LOC reviewed yet"
+                description="Lines of code reviewed by contributor will appear here once reviews start running."
             />
         );
     }
@@ -109,7 +113,7 @@ export const UsageShareDonut: React.FC = () => {
                     notMerge
                 />
             </div>
-            <p className="text-center text-[11px] text-slate-500 shrink-0 -mt-1">
+            <p className="text-center text-[11px] text-slate-500 shrink-0 -mt-1 tabular-nums">
                 Top {TOP_N} of {byUsage.length} contributors shown
             </p>
         </div>

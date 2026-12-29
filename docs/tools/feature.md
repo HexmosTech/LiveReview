@@ -13,6 +13,7 @@ Plain-English walkthrough of every feature added or updated from SAST/third-part
 **How settings and `.lrc/` configs work together**
 - **Org defaults (Settings → Third-Party Tools):** An org owner or super admin enables or disables tools for the organization.
 - **Per-repo overrides (Explore → Repository Settings):** For PR reviews (and connected CLI reviews), an owner can leave a repo inheriting org defaults or switch it to custom mode to turn specific tools on/off and customize file/rule globs.
+- **Repo lookup reuse:** Extracted `master`'s existing `crossrepolink` repository matcher into `ResolveReviewRepository` so connected CLI reviews can also pick up per-repo SAST overrides from `public.repositories`.
 - **Repo config file (`.lrc/policy/sast.toml`):** LiveReview checks the repository for `.lrc/policy/sast.toml` across GitHub, GitLab, Bitbucket, Gitea, and Azure DevOps.
 - **Merge and conflict resolution:** Org enabled tools act as the base. Custom repo UI settings and the repo's `.lrc/` policy file merge on top. When both exist and disagree on a tool, whichever was updated more recently (by timestamp) wins, and the winning source is recorded in review metadata.
 - **TOML editor with live validation:** Repository Settings includes a TOML editor with quick help and a server-side preview/validation endpoint that reports syntax errors (with line and column) and flags unknown tool names before saving.
@@ -38,7 +39,7 @@ Plain-English walkthrough of every feature added or updated from SAST/third-part
 
 - **Monthly tool credits:** Paid plans have a monthly tool credit allowance with an atomic usage ledger and non-negative constraints. Usage resets automatically when the billing period rolls over.
 - **Tool run estimates:** Replaced vague "unlimited reviews" wording with realistic tool run estimates based on credit usage.
-- **Billing & dashboard visibility:** Tool credit usage is returned by the billing API and shown in **Settings → Subscription** and in a dedicated Dashboard widget.
+- **Billing & dashboard visibility:** Tool credit usage is returned by the billing API and shown in **Settings → Subscription**. On the Dashboard, SAST tool status and daily accumulated runs, findings, and credits (`Day / Week / Month / All`) are stored in `dashboard_cache` alongside the other dashboard metrics (refreshed every 2 minutes, on manual Refresh, and when org tool settings change).
 - **Free trials & upgrades:** Extended the 7-day free trial to all paid plans, added trial upgrade detection and checkout flow, and reset tool credits automatically when an org changes plans.
 
 ---
@@ -91,8 +92,3 @@ Plain-English walkthrough of every feature added or updated from SAST/third-part
 - **Sign-in required:** Displays the regular org review URL (in sans-serif text instead of monospace) with a **Copy link** button.
 - **Sharing settings (Settings → Sharing):** Top-right **Save** button tracks unsaved changes using the same pattern as **Settings → PR Comments**. Default link expiry remains empty (`never`) unless an owner sets a number of days.
 
----
-
-## 7. Cross-Repo Blast Radius Linking
-
-- Unified the org-scoped related-repository lookup and multi-hop HTTP-call-to-route chain walking (with cycle protection, depth/step/chain caps, and short-lived caching) into one shared layer used by both the server worker and the CLI endpoint so the two paths stay consistent.

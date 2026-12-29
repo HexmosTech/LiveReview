@@ -349,6 +349,7 @@ func appContext(port int, versionInfo *VersionInfo) (*Server, error) {
 	schedulerLockStore := core.NewSchedulerLockStore(db)
 	dashboardCacheStore := dashboard.NewCacheStore(db)
 	dashboardManager := NewDashboardManager(db, schedulerLockStore, dashboardCacheStore)
+	dashboardManager.SetCloudMode(deploymentConfig.IsCloud)
 
 	// Initialize event compaction manager — one goroutine compacting review_events logs daily.
 	eventCompactionManager := NewEventCompactionManager(db)

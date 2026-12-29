@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useOrgContext } from '../../hooks/useOrgContext';
 import apiClient from '../../api/apiClient';
+import { queryClient } from '../../api/queryClient';
+import { DASHBOARD_QUERY_KEY } from '../../api/dashboard';
 import { Alert, Button } from '../../components/UIPrimitives';
 import ToolsConfigTable from '../../components/tools/ToolsConfigTable';
 
@@ -108,6 +110,7 @@ const ThirdPartyToolsTab: React.FC = () => {
 				...t,
 				enabled: localEnabled[t.id]
 			})));
+			queryClient.invalidateQueries({ queryKey: DASHBOARD_QUERY_KEY });
 
 			setSuccess('Successfully saved tool configurations');
 			setTimeout(() => setSuccess(null), 3000);

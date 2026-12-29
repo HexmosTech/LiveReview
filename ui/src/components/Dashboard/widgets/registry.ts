@@ -4,7 +4,6 @@ import { SystemKpiRow } from './SystemKpiRow';
 import { ConnectedProviders } from './ConnectedProviders';
 import { AverageReviewsStat } from './AverageReviewsStat';
 import { TopReviewersLeaderboard } from './TopReviewersLeaderboard';
-import { ToolsUsageWidget } from './ToolsUsageWidget';
 import { isCloudMode } from '../../../utils/deploymentMode';
 
 // The 7 echarts-based widgets are lazy-loaded (not statically imported like the ones above):
@@ -23,8 +22,11 @@ const CoverageGauge = React.lazy(() => import('./CoverageGauge').then((m) => ({ 
 const UsageShareDonut = React.lazy(() => import('./UsageShareDonut').then((m) => ({ default: m.UsageShareDonut })));
 const ContributionCalendarHeatmap = React.lazy(() => import('./ContributionCalendarHeatmap').then((m) => ({ default: m.ContributionCalendarHeatmap })));
 const ProductionSignalsWidget = React.lazy(() => import('./ProductionSignalsWidget').then((m) => ({ default: m.ProductionSignalsWidget })));
+const ToolsUsageWidget = React.lazy(() => import('./ToolsUsageWidget').then((m) => ({ default: m.ToolsUsageWidget })));
+const SastCreditsWidget = React.lazy(() => import('./SastCreditsWidget').then((m) => ({ default: m.SastCreditsWidget })));
+const LocQuotaWidget = React.lazy(() => import('./LocQuotaWidget').then((m) => ({ default: m.LocQuotaWidget })));
 
-export type WidgetCategory = 'layers' | 'system' | 'people';
+export type WidgetCategory = 'layers' | 'system' | 'people' | 'billing';
 
 export interface GridPosition {
     x: number;
@@ -48,12 +50,14 @@ export const CATEGORY_LABELS: Record<WidgetCategory, string> = {
     layers: 'Review Layers',
     system: 'System Overview',
     people: 'People',
+    billing: 'Quota & Credits',
 };
 
 export const CATEGORY_BADGE_CLASSES: Record<WidgetCategory, string> = {
     layers: 'bg-blue-500/15 text-blue-300 border border-blue-500/30',
     system: 'bg-purple-500/15 text-purple-300 border border-purple-500/30',
     people: 'bg-green-500/15 text-green-300 border border-green-500/30',
+    billing: 'bg-slate-500/15 text-slate-300 border border-slate-500/30',
 };
 
 export const WIDGET_REGISTRY: WidgetDefinition[] = [
@@ -132,19 +136,6 @@ export const WIDGET_REGISTRY: WidgetDefinition[] = [
         minW: 4, minH: 6,
         component: ConnectedProviders,
     },
-    ...(isCloudMode()
-        ? [
-            {
-                id: 'tools-usage-widget',
-                title: 'SAST Tools',
-                category: 'system' as const,
-                description: 'Enabled SAST security and linting tools.',
-                defaultLayout: { x: 0, y: 91, w: 12, h: 6 },
-                minW: 4, minH: 5,
-                component: ToolsUsageWidget,
-            },
-        ]
-        : []),
     {
         id: 'coverage-gauge',
         title: 'Review Coverage',
@@ -185,9 +176,9 @@ export const WIDGET_REGISTRY: WidgetDefinition[] = [
     },
     {
         id: 'usage-share-donut',
-        title: 'Usage Share',
+        title: 'LOC Reviewed Share',
         category: 'people',
-        description: 'Share of review volume by contributor (top 5 + others).',
+        description: 'Share of lines of code reviewed by contributor (top 5 + others).',
         defaultLayout: { x: 6, y: 76, w: 6, h: 9 },
         minW: 4, minH: 6,
         component: UsageShareDonut,
@@ -201,4 +192,35 @@ export const WIDGET_REGISTRY: WidgetDefinition[] = [
         minW: 8, minH: 4,
         component: ContributionCalendarHeatmap,
     },
+    ...(isCloudMode()
+        ? [
+            {
+                id: 'tools-usage-widget',
+                title: 'SAST Findings',
+                category: 'system' as const,
+                description: 'Findings produced by each SAST tool in the selected period.',
+                defaultLayout: { x: 0, y: 91, w: 12, h: 10 },
+                minW: 6, minH: 7,
+                component: ToolsUsageWidget,
+            },
+            {
+                id: 'loc-quota-widget',
+                title: 'Monthly LOC Quota',
+                category: 'billing' as const,
+                description: 'Current billing month LOC consumed against your plan limit.',
+                defaultLayout: { x: 0, y: 101, w: 4, h: 9 },
+                minW: 4, minH: 6,
+                component: LocQuotaWidget,
+            },
+            {
+                id: 'sast-credits-widget',
+                title: 'SAST Credits',
+                category: 'billing' as const,
+                description: 'SAST credit consumption by tool and monthly credit balance.',
+                defaultLayout: { x: 4, y: 101, w: 8, h: 12 },
+                minW: 5, minH: 10,
+                component: SastCreditsWidget,
+            },
+        ]
+        : []),
 ];

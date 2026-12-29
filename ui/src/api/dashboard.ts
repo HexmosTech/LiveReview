@@ -151,6 +151,40 @@ export interface SentrySignalsSummary {
     category_multiplier: number;
 }
 
+export interface SastToolSummaryRow {
+    id: number;
+    name: string;
+    category?: string;
+    use_case?: string;
+    multiplier: number;
+    enabled: boolean;
+}
+
+export interface SastToolUsageRow {
+    tool: string;
+    category?: string;
+    runs: number;
+    findings: number;
+    credits: number;
+}
+
+export interface SastToolsPeriodSummary {
+    total_runs: number;
+    total_findings: number;
+    total_credits: number;
+    tools: SastToolUsageRow[];
+}
+
+export interface SastToolsDashboardData {
+    total_tools: number;
+    enabled_count: number;
+    total_multiplier: number;
+    credits_used_month: number;
+    credits_limit_month: number;
+    tools: SastToolSummaryRow[];
+    periods?: Record<'day' | 'week' | 'month' | 'all', SastToolsPeriodSummary>;
+}
+
 export interface DashboardData {
     total_reviews: number;
     total_comments: number;
@@ -169,6 +203,7 @@ export interface DashboardData {
     people?: People;
     issue_treemap?: IssueTreemapData;
     sentry_signals_summary?: SentrySignalsSummary;
+    sast_tools?: SastToolsDashboardData;
     last_updated: string;
 }
 
@@ -235,10 +270,13 @@ export const DASHBOARD_QUERY_KEY = ['dashboard'] as const;
 // background job - it was adding 1-2+ seconds to every dashboard load for no freshness benefit.
 // refreshDashboardData() is still exported below for an explicit user-triggered "Refresh now"
 // action (see DashboardGrid.tsx's RefreshWidgetsButton).
+// Wait — `dashboard_cache` is kept fresh by DashboardManager every 2 minutes
+// (and updated immediately on manual Refresh or tool setting changes).
 export function useDashboardQuery() {
     return useQuery<DashboardData>({
         queryKey: DASHBOARD_QUERY_KEY,
         queryFn: getDashboardData,
-        refetchInterval: 5 * 60_000,
+        refetchInterval: 2 * 60_000,
+        refetchOnWindowFocus: true,
     });
 }

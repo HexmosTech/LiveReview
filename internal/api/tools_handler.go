@@ -89,6 +89,12 @@ func (s *Server) UpdateOrgTool(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
 
+	if s.dashboardManager != nil {
+		if _, refreshErr := s.dashboardManager.RefreshOrgSastTools(c.Request().Context(), orgID); refreshErr != nil {
+			log.Printf("[WARN] UpdateOrgTool: failed to refresh dashboard sast_tools for org=%d: %v", orgID, refreshErr)
+		}
+	}
+
 	return c.JSON(http.StatusOK, row)
 }
 

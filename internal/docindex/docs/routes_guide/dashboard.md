@@ -13,7 +13,7 @@ usage. Three things stack here:
 
 1. **Onboarding + quota banners** — the setup checklist and any billing/quota
    warnings.
-2. **A customizable widget grid** — 13 drag-and-drop charts and stat panels
+2. **A customizable widget grid** — drag-and-drop charts and stat panels
    (this is where all the graphs live).
 3. **Recent Activity** — a fixed, API-backed activity feed at the bottom.
 
@@ -45,8 +45,9 @@ it doesn't follow you to another browser.
 
 ## Reading the graphs
 
-Widgets are grouped into three categories, shown as coloured badges: **Review
-Layers** (blue), **System Overview** (purple), **People** (green).
+Widgets are grouped into four categories, shown as coloured badges: **Review
+Layers** (blue), **System Overview** (purple), **People** (green), and on
+cloud installs, **Quota & Credits** (neutral slate).
 
 Two vocabularies recur across the charts:
 
@@ -81,17 +82,29 @@ view, so a chart is also a navigation shortcut.
 | **Connected Providers** | List | Every git host and AI provider currently connected. | The relevant provider page |
 | **Review Coverage** | Gauge | Percentage of PRs/MRs in the period that received **at least one** AI review. This is the "are we actually reviewing everything?" number — a low gauge with high review counts means reviews are concentrated on a few PRs. | Reports overview |
 | **Review Averages** | Stat pair | Average reviews per PR/MR (1 decimal) and per commit (2 decimals). Depth rather than breadth: how many times a typical change gets looked at. | Findings explorer |
+| **SAST Findings** *(cloud, paid plans)* | Horizontal bar | Findings produced per SAST tool in the selected period (tools that ran with 0 findings are summarized in the header instead of cluttering the chart). Credits are kept separate under **Quota & Credits**. | `/settings#sast-tools` |
 
 ### People
 
 | Widget | Chart type | How to read it | Clicking through |
 |---|---|---|---|
 | **Top Reviewers** | Leaderboard | Contributors ranked by reviews given in the period. | User management |
-| **Usage Share** | Donut | Share of total review volume per contributor — top 5 plus an "others" slice. A single dominant slice means adoption is concentrated in one person rather than spread across the team. | User management |
+| **LOC Reviewed Share** | Donut | Share of lines of code reviewed per contributor — top 5 plus an "others" slice (activity for the selected period, separate from billing quota). A single dominant slice means adoption is concentrated in one person rather than spread across the team. | User management |
 | **Contribution Activity** | Calendar heatmap | GitHub-style grid over the last ~7 months; each cell is a day, darker = more reviews. Good for spotting streaks, gaps, and whether usage is sustained or bursty. | A day → findings for exactly that date |
 
-Each contributor keeps the same colour across Top Reviewers and Usage Share
-(it's hashed from their email), so the same person is recognisable in both.
+Each contributor keeps the same colour across Top Reviewers and LOC Reviewed
+Share (it's hashed from their email), so the same person is recognisable in
+both.
+
+### Quota & Credits *(cloud)*
+
+Billing/quota consumption is separated from activity charts so units and time
+windows never mix:
+
+| Widget | Chart type | How to read it | Clicking through |
+|---|---|---|---|
+| **Monthly LOC Quota** *(cloud)* | Quota bar | Current billing month `loc_used_month` against your plan's `monthly_loc_limit`, with remaining LOC and status when nearing/hitting the limit. | Subscription management |
+| **SAST Credits** *(cloud, paid plans)* | Quota bar + horizontal bar | Monthly SAST credit balance plus per-tool credit consumption for the selected period. | `/settings#sast-tools` |
 
 ### When a widget is empty
 
@@ -125,9 +138,9 @@ normal size as soon as it has data.
 ## Key actions
 
 - Switch the dashboard period (Today / This Week / This Month / All Time).
-- Jump to a section with the Review Layers / System Overview / People pills
-  next to the period selector; the pill for the section you are looking at
-  stays highlighted as you scroll.
+- Jump to a section with the Review Layers / System Overview / People / Quota &
+  Credits pills next to the period selector; the pill for the section you are
+  looking at stays highlighted as you scroll.
 - Add, remove, drag, resize, or reset widgets.
 - Click any chart to drill into the matching filtered view.
 - Work through the onboarding checklist.

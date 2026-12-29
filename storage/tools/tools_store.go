@@ -199,22 +199,28 @@ func (s *ToolsStore) GetAvailableToolsForOrg(ctx context.Context, orgID int64) (
 }
 
 func (s *ToolsStore) getOrgToolSettings(ctx context.Context, orgID int64) map[string]OrgToolConfig {
-	settingsMap := make(map[string]OrgToolConfig)
 	if s.db == nil {
-		return settingsMap
+		return make(map[string]OrgToolConfig)
 	}
 
 	var settingsJSON []byte
 	err := s.db.QueryRowContext(ctx, "SELECT settings->'tools' FROM public.orgs WHERE id = $1", orgID).Scan(&settingsJSON)
 	if err != nil || len(settingsJSON) == 0 {
-		return settingsMap
+		return make(map[string]OrgToolConfig)
 	}
+	return ParseToolConfigJSON(settingsJSON)
+}
 
+// ParseToolConfigJSON parses orgs.settings->'tools' JSONB into normalized tool configs.
+func ParseToolConfigJSON(settingsJSON []byte) map[string]OrgToolConfig {
+	if len(settingsJSON) == 0 {
+		return make(map[string]OrgToolConfig)
+	}
 	var rawMap map[string]interface{}
 	if err := json.Unmarshal(settingsJSON, &rawMap); err == nil {
 		return parseToolConfigMap(rawMap)
 	}
-	return settingsMap
+	return make(map[string]OrgToolConfig)
 }
 
 func parseRepoToolSettingsJSON(settingsJSON []byte) (RepoToolSettings, error) {
