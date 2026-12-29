@@ -54,6 +54,21 @@ run_migrations() {
     fi
 }
 
+# Fail before touching the database, with the fix, if the one-time key setup is missing.
+check_encryption_key() {
+    [ -n "$ENCRYPTION_KEY" ] && return 0
+    grep -q '^ENCRYPTION_KEY=.' /app/.env 2>/dev/null && return 0
+    cat <<'MSG'
+❌ ENCRYPTION_KEY is not set. LiveReview encrypts stored git tokens with it.
+   This is a one-time setup; everything else is automatic.
+   On the host, in your LiveReview folder:
+     lrops.sh installs:  lrops.sh self-update && lrops.sh start
+     docker compose:     echo "ENCRYPTION_KEY=$(openssl rand -hex 32)" >> .env && docker compose up -d
+   Back the key up. If this install had a key before, restore that one instead.
+MSG
+    exit 1
+}
+
 # Function to start all services (UI, API, and optionally River UI)
 start_servers() {
     echo "🚀 Starting LiveReview servers..."
@@ -163,6 +178,8 @@ main() {
     echo "📋 LiveReview Startup Sequence"
     echo "=============================="
     
+    check_encryption_key
+
     # Step 1: Wait for PostgreSQL
     wait_for_postgres
     

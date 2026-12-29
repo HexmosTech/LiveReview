@@ -13,6 +13,7 @@ import (
 	"github.com/livereview/internal/database"
 	"github.com/livereview/internal/providers/bitbucket"
 	gl "github.com/livereview/internal/providers/gitlab"
+	"github.com/livereview/internal/secretbox"
 	"github.com/livereview/pkg/shared"
 )
 
@@ -183,6 +184,9 @@ func findBitbucketCredentialsFromDB() (*shared.VCSCredentials, error) {
 	// Use pat_token column which stores the Personal Access Token
 	// For Bitbucket, we'll need to extract email from metadata if needed
 	err = db.QueryRow("SELECT pat_token FROM integration_tokens WHERE provider = 'bitbucket' LIMIT 1").Scan(&creds.Token)
+	if err == nil {
+		err = secretbox.DecryptFields(&creds.Token)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to query bitbucket credentials: %w", err)
 	}

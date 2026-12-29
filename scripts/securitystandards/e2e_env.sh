@@ -25,7 +25,7 @@ up)
   river migrate-up --database-url "$SCRATCH_URL" >/dev/null
   (cd "$REPO" && GOMAXPROCS=3 nice -n 10 go build -o "$WORK/livereview-e2e" .)
   ln -sfn "$REPO/config" "$WORK/run/config"
-  (cd "$WORK/run" && DATABASE_URL="$SCRATCH_URL" JWT_SECRET=scratch-only-jwt-secret LIVEREVIEW_MOCK_AI=true \
+  (cd "$WORK/run" && DATABASE_URL="$SCRATCH_URL" JWT_SECRET=scratch-only-jwt-secret ENCRYPTION_KEY=$(printf '0%.0s' $(seq 64)) LIVEREVIEW_MOCK_AI=true \
      LIVEREVIEW_BACKEND_PORT="$PORT" LIVEREVIEW_IS_CLOUD=false nohup "$WORK/livereview-e2e" api > "$WORK/server.log" 2>&1 &)
   for i in $(seq 1 60); do curl -sf "localhost:$PORT/api/v1/auth/setup-status" >/dev/null && break; sleep 1; done
   curl -sf "localhost:$PORT/api/v1/auth/setup-status" >/dev/null || { echo "server did not start; see $WORK/server.log"; exit 1; }

@@ -21,12 +21,12 @@ type (
 // for every subscribed event. The shape of Resource depends on EventType.
 // Reference: https://learn.microsoft.com/azure/devops/service-hooks/events
 type AzureWebhookPayload struct {
-	ID                 string                    `json:"id"`
-	EventType          string                    `json:"eventType"`
-	PublisherID        string                    `json:"publisherId"`
-	Resource           json.RawMessage           `json:"resource"`
-	ResourceContainers *AzureResourceContainers  `json:"resourceContainers,omitempty"`
-	CreatedDate        string                    `json:"createdDate"`
+	ID                 string                   `json:"id"`
+	EventType          string                   `json:"eventType"`
+	PublisherID        string                   `json:"publisherId"`
+	Resource           json.RawMessage          `json:"resource"`
+	ResourceContainers *AzureResourceContainers `json:"resourceContainers,omitempty"`
+	CreatedDate        string                   `json:"createdDate"`
 }
 
 // AzureResourceContainers identifies the collection/account/project scope of the event.

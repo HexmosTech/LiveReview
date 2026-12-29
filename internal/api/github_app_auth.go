@@ -1058,6 +1058,7 @@ func (s *Server) gitHubAppWebhookHandler(authMiddleware *auth.AuthMiddleware) ec
 			return err
 		}
 		c.Request().Body = io.NopCloser(bytes.NewReader(body)) // the orchestrator reads the body again
+		c.Set(webhookVerifiedKey, true)                        // the App signature was checked above
 		return s.WebhookOrchestratorV2Handler(c)
 	}
 }

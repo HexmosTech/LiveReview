@@ -18,6 +18,7 @@ import (
 	"github.com/livereview/internal/blastradius/serverscore"
 	"github.com/livereview/internal/blobstore"
 	"github.com/livereview/internal/githubapp"
+	"github.com/livereview/internal/secretbox"
 	storageblastradius "github.com/livereview/storage/blastradius"
 	storagegithub "github.com/livereview/storage/providers/github"
 	"github.com/riverqueue/river"
@@ -213,6 +214,9 @@ func loadReviewRepo(ctx context.Context, db *sql.DB, orgID, reviewID int64) (r r
 		 FROM integration_tokens WHERE id = $1 AND org_id = $2`,
 		connectorID.Int64, orgID,
 	).Scan(&provider, &providerURL, &accessToken, &tokenType, &patToken)
+	if err == nil {
+		err = secretbox.DecryptFields(&accessToken, &patToken)
+	}
 	if err != nil {
 		return r, "", fmt.Errorf("load connector %d: %w", connectorID.Int64, err)
 	}

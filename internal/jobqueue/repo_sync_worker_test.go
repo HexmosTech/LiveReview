@@ -226,8 +226,8 @@ func TestRepoPRSyncWorker_AuthError_CancelsJob(t *testing.T) {
 	if lastSyncStatus != "error" {
 		t.Errorf("expected last_sync_status to be 'error', got %q", lastSyncStatus)
 	}
-	if !lastSyncError.Valid || !strings.Contains(lastSyncError.String, "Authentication failed") {
-		t.Errorf("expected last_sync_error to contain 'Authentication failed', got %v", lastSyncError)
+	if !lastSyncError.Valid || !strings.Contains(lastSyncError.String, "Unauthorized (401") {
+		t.Errorf("expected last_sync_error to contain 'Unauthorized (401', got %v", lastSyncError)
 	}
 }
 

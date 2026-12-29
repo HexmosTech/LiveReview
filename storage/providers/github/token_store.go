@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/livereview/internal/secretbox"
 )
 
 // TokenTypeGitHubApp marks an integration_tokens row that represents a GitHub App installation.
@@ -71,6 +72,9 @@ func (s *TokenStore) GetGitHubTokenByConnectorID(connectorID int64) (*Integratio
 	if err != nil {
 		return nil, err
 	}
+	if err := secretbox.DecryptFields(&rec.PatToken); err != nil {
+		return nil, err
+	}
 	return &rec, nil
 }
 
@@ -81,6 +85,9 @@ func scanRecord(row interface{ Scan(...interface{}) error }) (*IntegrationTokenR
 	var rec IntegrationTokenRecord
 	if err := row.Scan(&rec.ID, &rec.Provider, &rec.ProviderURL, &rec.PatToken, &rec.Metadata, &rec.OrgID,
 		&rec.TokenType, &rec.ExpiresAt); err != nil {
+		return nil, err
+	}
+	if err := secretbox.DecryptFields(&rec.PatToken); err != nil {
 		return nil, err
 	}
 	return &rec, nil
@@ -197,12 +204,16 @@ func (s *TokenStore) UpsertAppInstallationConnector(in AppConnectorUpsert) (conn
 		if err != nil {
 			return 0, false, err
 		}
+		encToken, err := secretbox.Encrypt(in.Token)
+		if err != nil {
+			return 0, false, err
+		}
 		_, err = tx.Exec(`
 			UPDATE integration_tokens
 			SET pat_token = $1, expires_at = $2, connection_name = $3,
 			    metadata = (COALESCE(metadata, '{}'::jsonb) - 'allowed_repo_ids') || $4::jsonb, updated_at = NOW()
 			WHERE id = $5
-		`, in.Token, nullTime(in.ExpiresAt), "GitHub App · "+in.AccountLogin, string(meta), connectorID)
+		`, encToken, nullTime(in.ExpiresAt), "GitHub App · "+in.AccountLogin, string(meta), connectorID)
 		if err != nil {
 			return 0, false, err
 		}
@@ -222,6 +233,10 @@ func (s *TokenStore) UpsertAppInstallationConnector(in AppConnectorUpsert) (conn
 		if err != nil {
 			return 0, false, err
 		}
+		encToken, err := secretbox.Encrypt(in.Token)
+		if err != nil {
+			return 0, false, err
+		}
 		// The unique index uq_integration_tokens_github_app_installation_org turns a racing insert into an error.
 		err = tx.QueryRow(`
 			INSERT INTO integration_tokens
@@ -229,7 +244,7 @@ func (s *TokenStore) UpsertAppInstallationConnector(in AppConnectorUpsert) (conn
 				 provider_url, org_id, metadata)
 			VALUES ('github', $1, '', $2, $3, $4, $5, $6, $7, $8::jsonb)
 			RETURNING id
-		`, appID, TokenTypeGitHubApp, in.Token, nullTime(in.ExpiresAt), "GitHub App · "+in.AccountLogin, in.BaseURL, in.OrgID, string(meta)).Scan(&connectorID)
+		`, appID, TokenTypeGitHubApp, encToken, nullTime(in.ExpiresAt), "GitHub App · "+in.AccountLogin, in.BaseURL, in.OrgID, string(meta)).Scan(&connectorID)
 		if err != nil {
 			return 0, false, err
 		}
@@ -393,6 +408,9 @@ func (s *TokenStore) PreferredSiblingConnector(connectorID, orgID int64, repoPro
 
 // UpdateCachedInstallationToken stores a freshly minted installation token on its connector.
 func (s *TokenStore) UpdateCachedInstallationToken(connectorID int64, token string, expiresAt time.Time) error {
+	if err := secretbox.EncryptFields(&token); err != nil {
+		return err
+	}
 	_, err := s.db.Exec(`
 		UPDATE integration_tokens SET pat_token = $1, expires_at = $2, updated_at = NOW()
 		WHERE id = $3 AND token_type = $4
@@ -500,6 +518,9 @@ func (s *TokenStore) ListNotConnectedAppConnectorsForOrg(orgID int64) ([]Integra
 // token, keeping the repository scope recorded at the org's last GitHub sign-in. sql.ErrNoRows when the connector is
 // not in that state (already connected, uninstalled, or not a GitHub App connector).
 func (s *TokenStore) ConnectAppConnector(connectorID int64, token string, expiresAt time.Time) error {
+	if err := secretbox.EncryptFields(&token); err != nil {
+		return err
+	}
 	var id int64
 	return s.db.QueryRow(`
 		UPDATE integration_tokens

@@ -14,6 +14,7 @@ import (
 
 	githubapi "github.com/livereview/internal/provider_input/github"
 	"github.com/livereview/internal/reviewmodel"
+	"github.com/livereview/internal/secretbox"
 )
 
 func (m *MrModelImpl) mustMarshal(v interface{}) []byte {
@@ -444,7 +445,10 @@ func FindGitHubTokenFromDB() (string, error) {
 			continue
 		}
 		token, _ := row["pat_token"].(string)
-		token = strings.TrimSpace(token)
+		token, err := secretbox.Decrypt(strings.TrimSpace(token))
+		if err != nil {
+			return "", fmt.Errorf("decrypt GitHub PAT: %w", err)
+		}
 		if token == "" {
 			continue
 		}

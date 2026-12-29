@@ -15,6 +15,7 @@ import (
 	"github.com/livereview/internal/config"
 	"github.com/livereview/internal/license"
 	"github.com/livereview/internal/review"
+	"github.com/livereview/internal/secretbox"
 )
 
 // validateAndParseURL validates the input URL string, parses it, and returns the parsed URL and base URL.
@@ -72,13 +73,10 @@ type IntegrationToken struct {
 
 // maskToken safely masks a token for logging
 func maskToken(token string) string {
-	return token
-	/*
-		if len(token) <= 10 {
-			return "[HIDDEN]"
-		}
-		return token[:5] + "..." + token[len(token)-5:]
-	*/
+	if len(token) <= 12 {
+		return "[HIDDEN]"
+	}
+	return "..." + token[len(token)-4:]
 }
 
 // findIntegrationToken queries the database to find an integration token for the given base URL
@@ -110,6 +108,11 @@ func (s *Server) findIntegrationToken(baseURL string, orgID int64) (*Integration
 		if strings.Contains(err.Error(), "pat_token") || strings.Contains(err.Error(), "converting NULL") {
 			return nil, fmt.Errorf("your Git provider connection is outdated. Please delete and reconnect it from Providers → Git Providers")
 		}
+		return nil, fmt.Errorf("failed to load Git provider configuration. Please try again later")
+	}
+
+	if err := secretbox.DecryptFields(&token.AccessToken, &token.RefreshToken.String, &token.ClientSecret.String, &token.PatToken); err != nil {
+		log.Printf("[ERROR] findIntegrationToken: cannot decrypt token %d: %v", token.ID, err)
 		return nil, fmt.Errorf("failed to load Git provider configuration. Please try again later")
 	}
 
@@ -149,6 +152,11 @@ func (s *Server) loadIntegrationTokenByID(connectorID int64) (*IntegrationToken,
 		if strings.Contains(err.Error(), "pat_token") || strings.Contains(err.Error(), "converting NULL") {
 			return nil, fmt.Errorf("your Git provider connection is outdated. Please delete and reconnect it from Providers → Git Providers")
 		}
+		return nil, fmt.Errorf("failed to load Git provider configuration. Please try again later")
+	}
+
+	if err := secretbox.DecryptFields(&token.AccessToken, &token.RefreshToken.String, &token.ClientSecret.String, &token.PatToken); err != nil {
+		log.Printf("[ERROR] loadIntegrationTokenByID: cannot decrypt token %d: %v", token.ID, err)
 		return nil, fmt.Errorf("failed to load Git provider configuration. Please try again later")
 	}
 

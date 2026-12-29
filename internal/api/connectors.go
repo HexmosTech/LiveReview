@@ -17,6 +17,7 @@ import (
 	githubprovider "github.com/livereview/internal/provider_input/github"
 	gitlabprovider "github.com/livereview/internal/provider_input/gitlab"
 	azuredevopsprovider "github.com/livereview/internal/providers/azuredevops"
+	"github.com/livereview/internal/secretbox"
 	storagejobqueue "github.com/livereview/storage/jobqueue"
 	storagegithub "github.com/livereview/storage/providers/github"
 )
@@ -167,6 +168,9 @@ func (s *Server) GetCompleteConnectorByURL(providerURL string) (*CompleteConnect
 		log.Printf("Failed to find complete connector with URL %s: %v", providerURL, err)
 		return nil, err
 	}
+	if err := secretbox.DecryptFields(&connector.AccessToken, &connector.RefreshToken.String, &connector.ClientSecret.String); err != nil {
+		return nil, err
+	}
 
 	// Store the raw metadata
 	connector.Metadata = metadataRaw
@@ -203,6 +207,9 @@ func (s *Server) GetConnectorByProviderURL(providerURL string) (*CompleteConnect
 		&connector.ProviderURL,
 		&connector.ClientSecret,
 	); err != nil {
+		return nil, err
+	}
+	if err := secretbox.DecryptFields(&connector.AccessToken, &connector.RefreshToken.String, &connector.ClientSecret.String); err != nil {
 		return nil, err
 	}
 	connector.Metadata = metadataRaw
@@ -308,7 +315,7 @@ func (s *Server) GetConnectors(c echo.Context) error {
 	// Query the database for integration tokens in this organization
 	rows, err := s.db.Query(`
 	SELECT id, provider, provider_app_id, connection_name, provider_url, metadata, created_at, updated_at,
-	       RIGHT(COALESCE(NULLIF(COALESCE(pat_token, ''), ''), NULLIF(COALESCE(access_token, ''), 'NA')), 4) as token_suffix
+	       COALESCE(pat_token, ''), COALESCE(access_token, '')
 	FROM integration_tokens
 	WHERE org_id = $1
 	ORDER BY created_at DESC
@@ -326,6 +333,7 @@ func (s *Server) GetConnectors(c echo.Context) error {
 	for rows.Next() {
 		var connector ConnectorResponse
 		var metadataRaw []byte
+		var patToken, accessToken string
 
 		if err := rows.Scan(
 			&connector.ID,
@@ -336,12 +344,17 @@ func (s *Server) GetConnectors(c echo.Context) error {
 			&metadataRaw,
 			&connector.CreatedAt,
 			&connector.UpdatedAt,
-			&connector.TokenSuffix,
+			&patToken,
+			&accessToken,
 		); err != nil {
 			log.Printf("Failed to scan integration token row: %v", err)
 			return c.JSON(http.StatusInternalServerError, ErrorResponse{
 				Error: "Database error: " + err.Error(),
 			})
+		}
+		if connector.TokenSuffix, err = tokenSuffix(patToken, accessToken); err != nil {
+			// One unreadable token must not hide the whole list.
+			log.Printf("Failed to decrypt token of connector %d: %v", connector.ID, err)
 		}
 
 		// Parse the metadata JSON
@@ -441,10 +454,11 @@ func (s *Server) GetConnector(c echo.Context) error {
 	// Query the database for the specific integration token in this organization
 	var connector ConnectorResponse
 	var metadataRaw []byte
+	var storedPAT, storedAccess string
 
 	err = s.db.QueryRow(`
 		SELECT id, provider, provider_app_id, connection_name, provider_url, metadata, created_at, updated_at,
-		       RIGHT(COALESCE(NULLIF(COALESCE(pat_token, ''), ''), NULLIF(COALESCE(access_token, ''), 'NA')), 4) as token_suffix
+		       COALESCE(pat_token, ''), COALESCE(access_token, '')
 		FROM integration_tokens
 		WHERE id = $1 AND org_id = $2
 	`, connectorID, orgID).Scan(
@@ -456,7 +470,8 @@ func (s *Server) GetConnector(c echo.Context) error {
 		&metadataRaw,
 		&connector.CreatedAt,
 		&connector.UpdatedAt,
-		&connector.TokenSuffix,
+		&storedPAT,
+		&storedAccess,
 	)
 
 	if err != nil {
@@ -469,6 +484,10 @@ func (s *Server) GetConnector(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Error: "Database error: " + err.Error(),
 		})
+	}
+
+	if connector.TokenSuffix, err = tokenSuffix(storedPAT, storedAccess); err != nil {
+		log.Printf("Failed to decrypt token of connector %d: %v", connector.ID, err)
 	}
 
 	// Parse the metadata JSON
@@ -532,6 +551,12 @@ func (s *Server) DeleteConnector(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Error: "Database error: " + err.Error(),
 		})
+	}
+
+	if err := secretbox.DecryptFields(&patToken); err != nil {
+		// Deleting must still work; only webhook removal needs the token.
+		log.Printf("Failed to decrypt token of connector %d: %v", id, err)
+		patToken = ""
 	}
 
 	// Look up projects now (needs the connector row), but only queue webhook removal
@@ -630,7 +655,12 @@ func (s *Server) UpdateConnector(c echo.Context) error {
 	}
 	if req.PATToken != "" {
 		setClauses = append(setClauses, fmt.Sprintf("pat_token = $%d", argIdx))
-		args = append(args, req.PATToken)
+		encryptedPAT, err := secretbox.Encrypt(req.PATToken)
+		if err != nil {
+			log.Printf("Failed to encrypt token for connector %d: %v", id, err)
+			return c.JSON(http.StatusInternalServerError, ErrorResponse{Error: "Failed to update connector"})
+		}
+		args = append(args, encryptedPAT)
 		argIdx++
 	}
 
@@ -701,6 +731,10 @@ func (s *Server) TestConnectorConnection(c echo.Context) error {
 		if err == sql.ErrNoRows {
 			return c.JSON(http.StatusNotFound, ErrorResponse{Error: "Connector not found"})
 		}
+		return c.JSON(http.StatusInternalServerError, ErrorResponse{Error: "Failed to load connector"})
+	}
+	if err := secretbox.DecryptFields(&accessToken, &patToken); err != nil {
+		log.Printf("Failed to decrypt token of connector %d: %v", id, err)
 		return c.JSON(http.StatusInternalServerError, ErrorResponse{Error: "Failed to load connector"})
 	}
 
@@ -790,4 +824,20 @@ func (s *Server) TestConnectorConnection(c echo.Context) error {
 		"valid":   true,
 		"message": "Connection is working",
 	})
+}
+
+// tokenSuffix returns the last 4 characters of a connector's token, for display. "NA" is the
+// access_token placeholder of PAT rows.
+func tokenSuffix(storedPAT, storedAccess string) (string, error) {
+	token, err := secretbox.Decrypt(storedPAT)
+	if err != nil {
+		return "", err
+	}
+	if token == "" {
+		if token, err = secretbox.Decrypt(storedAccess); err != nil || token == "NA" {
+			return "", err
+		}
+	}
+	r := []rune(token)
+	return string(r[max(0, len(r)-4):]), nil
 }

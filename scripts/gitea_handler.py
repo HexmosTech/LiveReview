@@ -183,6 +183,8 @@ def load_connector_from_db(
 		raise RuntimeError("Connector base_url is missing")
 	if not pat:
 		raise RuntimeError("Connector PAT is missing")
+	if pat.startswith("enc:v1:"):
+		raise RuntimeError("Connector PAT is encrypted at rest; pass a PAT to this script directly")
 	return GiteaConnector(
 		connector_id=connector_id_db,
 		org_id=org_id_db,

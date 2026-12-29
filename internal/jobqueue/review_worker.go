@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/livereview/internal/secretbox"
 	"github.com/livereview/internal/securitystandards"
 	"strings"
 	"time"
@@ -89,6 +90,9 @@ func (w *ManualReviewWorker) Work(ctx context.Context, job *river.Job[ManualRevi
 	if w.jq == nil || w.jq.db == nil {
 		log.Error().Msg("[review_worker] Database connection not available on JobQueue")
 		return fmt.Errorf("database connection not available")
+	}
+	if err := secretbox.DecryptFields(&args.RequestJSON); err != nil {
+		return fmt.Errorf("decrypt manual review request: %w", err)
 	}
 	err := reviewprocessor.ProcessManualReview(ctx, w.jq.db, args.OrgID, args.PlanCode, args.ActorUserID, args.ActorEmail, args.ReviewID, args.RequestJSON,
 		func(ctx context.Context, model string, batch license.QuotaBatchInput, extraMeta map[string]interface{}) error {

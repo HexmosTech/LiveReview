@@ -170,6 +170,24 @@ func (wo *WebhookOrchestratorV2) ProcessWebhookEvent(c echo.Context) error {
 		}
 	}
 
+	// Before anything, PR state sync included, acts on the request or uses the connector's token.
+	if verified, _ := c.Get(webhookVerifiedKey).(bool); !verified {
+		connectorID, ok := auth.GetConnectorIDFromContext(c)
+		if !ok {
+			log.Printf("[ERROR] Connector ID not found in context - webhook route configuration error")
+			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		}
+		ok, err := wo.server.verifyWebhook(int64(connectorID), providerName, webhookRepository(bodyBytes), c.Request().Header, bodyBytes)
+		if err != nil {
+			log.Printf("[ERROR] Could not verify webhook for connector_id=%d: %v", connectorID, err)
+			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		}
+		if !ok {
+			log.Printf("[SECURITY] webhook rejected: connector_id=%d provider=%s bad or missing signature", connectorID, providerName)
+			return c.JSON(http.StatusUnauthorized, map[string]string{"error": "invalid_signature", "provider": providerName})
+		}
+	}
+
 	// Phase 1.5: PR/MR state-sync short-circuit. GitHub's "pull_request" and
 	// GitLab's "merge_request" webhook events are already delivered to this
 	// endpoint today (LiveReview's webhook installer subscribes to them), but
@@ -328,23 +346,6 @@ func (wo *WebhookOrchestratorV2) ProcessWebhookEvent(c echo.Context) error {
 	}
 
 	log.Printf("[INFO] Response warranted: scenario=%s", scenario.Type)
-
-	// Webhook signature validation (if provider supports it)
-	type signatureValidator interface {
-		ValidateWebhookSignature(connectorID int64, headers map[string]string, body []byte) bool
-	}
-	if validator, ok := provider.(signatureValidator); ok {
-		if !validator.ValidateWebhookSignature(connectorID, headers, bodyBytes) {
-			log.Printf("[ERROR] Webhook signature validation failed for connector_id=%d, provider=%s", connectorID, providerName)
-			return c.JSON(http.StatusUnauthorized, map[string]string{
-				"error":    "invalid_signature",
-				"provider": providerName,
-			})
-		}
-		log.Printf("[DEBUG] Webhook signature validated for connector_id=%d", connectorID)
-	} else {
-		wo.server.logWebhookSignature(connectorID, providerName, c.Request().Header, bodyBytes)
-	}
 
 	log.Printf("[DEBUG] Processing webhook for connector_id=%d, org_id=%d", connectorID, orgID)
 	if event.MergeRequest != nil && strings.TrimSpace(event.Repository.ID) != "" {

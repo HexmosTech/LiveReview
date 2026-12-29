@@ -52,6 +52,9 @@ func TestResolveConnectorOptionsManaged(t *testing.T) {
 	if options.Provider == Provider(ManagedProviderName) || options.ModelConfig.Model == "" {
 		t.Fatalf("managed connector resolved to provider=%q model=%q, want the managed configuration's", options.Provider, options.ModelConfig.Model)
 	}
+	if options.APIKey == "" {
+		t.Skip("the managed configuration has no API key, as on a freshly seeded database")
+	}
 	if _, err := NewConnector(context.Background(), options); err != nil {
 		t.Fatalf("NewConnector on the resolved managed options: %v", err)
 	}

@@ -30,6 +30,7 @@ func CheckRequiredConfig(isCloud bool) *ConfigCheckResult {
 	requiredVars := []string{
 		"DATABASE_URL",
 		"JWT_SECRET",
+		"ENCRYPTION_KEY",
 	}
 
 	// Cloud mode requires additional secrets
@@ -86,6 +87,8 @@ func CheckRequiredConfig(isCloud bool) *ConfigCheckResult {
 		val := os.Getenv(v)
 		if val == "" {
 			result.Missing = append(result.Missing, v)
+		} else if v == "ENCRYPTION_KEY" {
+			result.Present[v] = "****" // no characters of the key in startup logs
 		} else {
 			result.Present[v] = maskSecret(val)
 		}

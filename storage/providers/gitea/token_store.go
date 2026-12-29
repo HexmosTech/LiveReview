@@ -1,6 +1,9 @@
 package gitea
 
-import "database/sql"
+import (
+	"database/sql"
+	"github.com/livereview/internal/secretbox"
+)
 
 type IntegrationTokenRecord struct {
 	ID           int64
@@ -39,6 +42,9 @@ func (s *TokenStore) ListRecentGiteaIntegrationTokens(limit int) ([]IntegrationT
 		if err := rows.Scan(&rec.ID, &rec.Provider, &rec.ProviderURL, &rec.PatToken, &rec.OrgID, &rec.MetadataJSON); err != nil {
 			return nil, err
 		}
+		if err := secretbox.DecryptFields(&rec.PatToken); err != nil {
+			return nil, err
+		}
 		records = append(records, rec)
 	}
 
@@ -58,20 +64,8 @@ func (s *TokenStore) GetGiteaIntegrationTokenByID(connectorID int64) (*Integrati
 	if err != nil {
 		return nil, err
 	}
-	return rec, nil
-}
-
-func (s *TokenStore) GetLatestWebhookSecret(connectorID int) (sql.NullString, error) {
-	var secret sql.NullString
-	err := s.db.QueryRow(`
-		SELECT webhook_secret
-		FROM webhook_registry
-		WHERE integration_token_id = $1 AND provider = 'gitea'
-		ORDER BY updated_at DESC
-		LIMIT 1
-	`, connectorID).Scan(&secret)
-	if err != nil {
-		return sql.NullString{}, err
+	if err := secretbox.DecryptFields(&rec.PatToken); err != nil {
+		return nil, err
 	}
-	return secret, nil
+	return rec, nil
 }

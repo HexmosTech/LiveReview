@@ -30,6 +30,7 @@ import (
 	"github.com/livereview/internal/blastradius/repocache"
 	"github.com/livereview/internal/blastradius/serverscore"
 	"github.com/livereview/internal/githubapp"
+	"github.com/livereview/internal/secretbox"
 	storagegithub "github.com/livereview/storage/providers/github"
 )
 
@@ -252,6 +253,9 @@ func LoadRepoCredentials(ctx context.Context, db *sql.DB, orgID, repoID int64) (
 		 FROM integration_tokens WHERE id = $1 AND org_id = $2`,
 		connectorID, orgID,
 	).Scan(&tokenProvider, &providerURL, &accessToken, &tokenType, &patToken)
+	if err == nil {
+		err = secretbox.DecryptFields(&accessToken, &patToken)
+	}
 	if err != nil {
 		return r, meta, fmt.Errorf("load connector %d: %w", connectorID, err)
 	}

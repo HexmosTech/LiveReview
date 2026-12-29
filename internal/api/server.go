@@ -53,6 +53,7 @@ import (
 	reviewprocessor "github.com/livereview/internal/review_processor"
 	"github.com/livereview/internal/scheduledreview"
 	"github.com/livereview/internal/scim"
+	"github.com/livereview/internal/secretbox"
 	"github.com/livereview/internal/slackbot"
 	"github.com/livereview/internal/sso"
 	"github.com/livereview/internal/teamsbot"
@@ -277,6 +278,19 @@ func appContext(port int, versionInfo *VersionInfo) (*Server, error) {
 		)
 	}
 
+	// Git provider tokens and webhook secrets are encrypted at rest with a dedicated key,
+	// separate from JWT_SECRET. Fail fast here rather than on the first request that needs it.
+	if err := secretbox.Init(context.Background(), &secretbox.EnvKeyProvider{
+		Getenv: func(k string) string {
+			if v := env[k]; v != "" {
+				return v
+			}
+			return os.Getenv(k)
+		},
+	}); err != nil {
+		return nil, err
+	}
+
 	planCatalogPath := strings.TrimSpace(os.Getenv("LIVEREVIEW_PLAN_CATALOG_PATH"))
 	if planCatalogPath == "" {
 		planCatalogPath = license.DefaultPlanCatalogPath
@@ -305,6 +319,10 @@ func appContext(port int, versionInfo *VersionInfo) (*Server, error) {
 	db.SetMaxOpenConns(25)
 	db.SetMaxIdleConns(10)
 	db.SetConnMaxLifetime(5 * time.Minute)
+
+	if err := secretbox.Prepare(context.Background(), db); err != nil {
+		return nil, err
+	}
 
 	if err := ensureRequiredBillingSchema(context.Background(), db); err != nil {
 		return nil, err
@@ -3314,6 +3332,9 @@ func (s *Server) EnableManualTriggerForAllProjects(c echo.Context) error {
 		WHERE id = $1
 	`
 	err = s.db.QueryRow(query, connectorId).Scan(&provider, &providerURL, &patToken)
+	if err == nil {
+		err = secretbox.DecryptFields(&patToken)
+	}
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{
 			"error": fmt.Sprintf("Failed to fetch connector details: %v", err),
@@ -3391,6 +3412,9 @@ func (s *Server) DisableManualTriggerForAllProjects(c echo.Context) error {
 		WHERE id = $1
 	`
 	err = s.db.QueryRow(query, connectorId).Scan(&provider, &providerURL, &patToken)
+	if err == nil {
+		err = secretbox.DecryptFields(&patToken)
+	}
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{
 			"error": fmt.Sprintf("Failed to fetch connector details: %v", err),

@@ -17,6 +17,7 @@ import (
 	coreprocessor "github.com/livereview/internal/core_processor"
 	gl "github.com/livereview/internal/providers/gitlab"
 	rm "github.com/livereview/internal/reviewmodel"
+	"github.com/livereview/internal/secretbox"
 	networkgitlabin "github.com/livereview/network/providers/gitlab"
 )
 
@@ -958,7 +959,7 @@ func (p *GitLabV2Provider) getGitLabAccessTokenV2(gitlabInstanceURL string) (str
 		}
 	}
 
-	return token, nil
+	return secretbox.Decrypt(token)
 }
 
 // extractGitLabInstanceURLV2 extracts GitLab instance URL from project web URL

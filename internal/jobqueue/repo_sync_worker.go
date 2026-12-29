@@ -20,6 +20,7 @@ import (
 	providergithub "github.com/livereview/internal/providers/github"
 	providergitlab "github.com/livereview/internal/providers/gitlab"
 	"github.com/livereview/internal/prsync"
+	"github.com/livereview/internal/secretbox"
 	storagejobqueue "github.com/livereview/storage/jobqueue"
 	storagegithub "github.com/livereview/storage/providers/github"
 	"github.com/livereview/storage/providers/pullrequests"
@@ -63,6 +64,9 @@ func loadRepositoryConnectorInfo(db *sql.DB, repositoryID int64) (*repositoryCon
 	`, repositoryID).Scan(&info.RepositoryID, &info.OrgID, &info.ConnectorID, &info.Provider, &info.ProviderRepoID,
 		&info.FullName, &info.LastSyncedAt, &info.ProviderURL, &info.PATToken, &info.AccessToken, &info.Email, &info.TokenType,
 		&info.ConnectorProvider)
+	if err == nil {
+		err = secretbox.DecryptFields(&info.PATToken, &info.AccessToken)
+	}
 	if err != nil {
 		return nil, err
 	}

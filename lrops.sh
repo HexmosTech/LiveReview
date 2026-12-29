@@ -1466,6 +1466,35 @@ generate_password() {
     fi
 }
 
+# Add ENCRYPTION_KEY (encrypts git tokens and webhook secrets in the database) to an
+# env file that lacks it. An existing key is never replaced: data encrypted with it
+# would become unreadable.
+ensure_encryption_key() {
+    local env_file="$1"
+    [[ -f "$env_file" ]] || return 0
+    grep -q '^ENCRYPTION_KEY=.' "$env_file" && return 0
+
+    local key
+    key=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+    if [[ ${#key} -ne 64 ]]; then
+        log_error "Could not generate ENCRYPTION_KEY"
+        return 1
+    fi
+    sed_inplace '/^ENCRYPTION_KEY=/d' "$env_file" || return 1
+    printf '\n# Encrypts secrets stored in the database. Back it up: without it they cannot be read.\nENCRYPTION_KEY=%s\n' "$key" >> "$env_file" || return 1
+    encryption_key_notice "$env_file"
+}
+
+encryption_key_notice() {
+    log_warning "================ BACK UP YOUR ENCRYPTION KEY ================"
+    log_warning "LiveReview created ENCRYPTION_KEY in: $1"
+    log_warning "It encrypts the git tokens stored in your database. Save a copy somewhere safe,"
+    log_warning "such as a password manager:  grep ^ENCRYPTION_KEY= $1"
+    log_warning "Without it, stored tokens cannot be read and connectors must be set up again."
+    log_warning "Nothing else to do: existing data is encrypted automatically on the next start."
+    log_warning "============================================================="
+}
+
 # Generate JWT secret (longer, alphanumeric only for better compatibility)
 generate_jwt_secret() {
     local length=64
@@ -1879,7 +1908,8 @@ generate_env_file() {
     # Respect existing .env unless --force is provided
     if [[ -f "$output_file" && "${FORCE_INSTALL:-false}" != "true" ]]; then
         log_warning ".env already exists at $output_file — keeping it. Use --force to overwrite."
-        return 0
+        ensure_encryption_key "$output_file"
+        return
     fi
 
     # Backup existing .env when forcing regeneration
@@ -1889,9 +1919,14 @@ generate_env_file() {
         log_info "Backed up existing .env to: $backup_path"
     fi
 
+    local previous_key_line=""
+    if [[ -f "$output_file" ]]; then
+        previous_key_line=$(grep '^ENCRYPTION_KEY=.' "$output_file" || true)
+    fi
+
     # Source configuration
     source "$config_file"
-    
+
     # Use new variables with fallback to legacy ones
     local reverse_proxy="${LIVEREVIEW_REVERSE_PROXY:-false}"
     local deployment_mode="demo"
@@ -1930,8 +1965,10 @@ LIVEREVIEW_PRICING_PROFILE=actual
 # Doc-index embedding model cache
 DBCTX_CACHE_DIR=/app/lrdata/.dbctx
 
+$previous_key_line
 EOF
-    
+    ensure_encryption_key "$output_file" || return 1
+
     # Set secure permissions on .env file (readable by Docker containers)
     chmod 644 "$output_file"
     # Ensure ownership by invoking user
@@ -2605,7 +2642,8 @@ start_containers_cmd() {
     fi
     
     log_info "Starting LiveReview containers..."
-    
+    ensure_encryption_key "$LIVEREVIEW_INSTALL_DIR/.env" || return 1
+
     if docker_compose up -d; then
         log_success "Containers started successfully"
         
@@ -2858,6 +2896,7 @@ update_containers_cmd() {
     # Restart container using new image (compose will pick updated env var for tag substitution already baked in file)
     # For safety, force recreate only the app container
     pushd "$LIVEREVIEW_INSTALL_DIR" >/dev/null || true
+    ensure_encryption_key "$LIVEREVIEW_INSTALL_DIR/.env" || { popd >/dev/null || true; return 1; }
     log_info "Recreating application container with new image..."
     if ! docker_compose up -d --no-deps --force-recreate livereview-app; then
         log_error "Container recreation failed"
@@ -4946,6 +4985,9 @@ display_completion_summary() {
     log_success "✅ All components deployed and running!"
     log_success "✅ Health checks passed"
     log_success "✅ Services are accessible"
+    echo
+    log_warning "🔑 Back up ENCRYPTION_KEY from $LIVEREVIEW_INSTALL_DIR/.env (a password manager is ideal)."
+    log_warning "   It encrypts your stored git tokens; without it they cannot be read."
     echo
     
     # Access URLs with emphasis - different for demo vs production

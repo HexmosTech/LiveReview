@@ -1,6 +1,9 @@
 package bitbucket
 
-import "database/sql"
+import (
+	"database/sql"
+	"github.com/livereview/internal/secretbox"
+)
 
 type IntegrationTokenRecord struct {
 	ID          int64
@@ -35,6 +38,9 @@ func (s *IntegrationTokenStore) GetTokenByRepoFullName(repoFullName string) (*In
 	if err != nil {
 		return nil, err
 	}
+	if err := secretbox.DecryptFields(&rec.PatToken); err != nil {
+		return nil, err
+	}
 	return &rec, nil
 }
 
@@ -52,6 +58,9 @@ func (s *IntegrationTokenStore) GetLatestBitbucketToken() (*IntegrationTokenReco
 		&rec.ID, &rec.Provider, &rec.ProviderURL, &rec.PatToken, &rec.OrgID, &rec.Metadata,
 	)
 	if err != nil {
+		return nil, err
+	}
+	if err := secretbox.DecryptFields(&rec.PatToken); err != nil {
 		return nil, err
 	}
 	return &rec, nil
