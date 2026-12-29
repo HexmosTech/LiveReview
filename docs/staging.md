@@ -8,7 +8,7 @@ This guide details how to work with, build, deploy, and manage the LiveReview st
 
 - **Staging URL**: [https://livereview.hexmos.site](https://livereview.hexmos.site)
 - **Deployment Path**: `/home/ubuntu/staging_lr`
-- **Process Manager**: PM2 running `ecosystem.staging.config.js`
+- **Process Manager**: systemd (`livereview-staging-api`, `-ui`, `-worker`), running as the unprivileged `livereview` user; set up by `livereview-staging.yml` in hex-ansible
 - **Configuration File**: `.env.staging`
 
 ---
@@ -36,7 +36,7 @@ make raw-deploy-staging
   1. Compiles the latest staging build.
   2. Runs database migrations (`dbmate up` and `river migrate-up`) **directly from your local machine** against the staging PostgreSQL database (defined by `DATABASE_URL` in `.env.staging`).
   3. Uploads the compiled binary, config file, `.env.staging` configuration, and mock LLM settings to the staging host `nats03-do`.
-  4. Reloads the PM2 staging daemon (`ecosystem.staging.config.js`).
+  4. Restarts the three staging services.
 
 ### C. Stop Staging
 
@@ -44,7 +44,7 @@ make raw-deploy-staging
 make stop-staging
 ```
 
-- **What it does**: Deletes the staging processes from PM2 on the staging host, stopping the services.
+- **What it does**: Stops the three staging services on the staging host.
 
 ### D. Run Staging River UI (Local Dashboard)
 
@@ -64,9 +64,9 @@ To view logs and process status on the staging host, SSH into the server:
 ssh server
 cd /home/ubuntu/staging_lr
 
-# Check active processes
-pm2 status
+# Check the services
+systemctl status 'livereview-staging-*'
 
 # Monitor live logs
-pm2 logs
+journalctl -f -u 'livereview-staging-*'
 ```
