@@ -2,7 +2,6 @@ package adaptivelimiter
 
 import (
 	"context"
-	"sync"
 	"testing"
 	"time"
 )
@@ -151,55 +150,41 @@ func TestAIMD_GenericFailureDoesNotShrinkCapacity(t *testing.T) {
 // number never could.
 func TestAIMD_ConvergesToSecretCapacity(t *testing.T) {
 	const secretCapacity = 10
-	const numReviews = 3
-	const batchesPerReview = 15 // 45 total demand vs. a true capacity of 10
-
 	limiter := New(Config{Floor: 1, Ceiling: 64, Initial: 1, IncreaseEvery: 3, PollInterval: time.Millisecond})
 
-	var liveMu sync.Mutex
-	live := 0
-
-	callProvider := func() (ok bool) {
-		liveMu.Lock()
-		live++
-		over := live > secretCapacity
-		liveMu.Unlock()
-
-		time.Sleep(time.Millisecond) // simulate call latency
-
-		liveMu.Lock()
-		live--
-		liveMu.Unlock()
-		return !over
-	}
-
-	var wg sync.WaitGroup
-	for r := 0; r < numReviews; r++ {
-		for b := 0; b < batchesPerReview; b++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				release, err := limiter.Acquire(context.Background())
-				if err != nil {
-					return
-				}
-				defer release()
-				if callProvider() {
-					limiter.ReportSuccess()
-				} else {
-					limiter.ReportRateLimited()
-				}
-			}()
+	// The provider is simulated in rounds, so the result does not depend on how
+	// fast the machine schedules goroutines: each round fills every free slot, and
+	// the provider rate-limits the round if that is more than it can take.
+	lowest, highest := 64, 0
+	for round := 0; round < 100; round++ {
+		n := limiter.Capacity()
+		releases := make([]func(), 0, n)
+		for i := 0; i < n; i++ {
+			release, err := limiter.Acquire(context.Background())
+			if err != nil {
+				t.Fatalf("Acquire: %v", err)
+			}
+			releases = append(releases, release)
+		}
+		if n > secretCapacity {
+			limiter.ReportRateLimited()
+		} else {
+			for range releases {
+				limiter.ReportSuccess()
+			}
+		}
+		for _, release := range releases {
+			release()
+		}
+		if round >= 50 { // after it has had time to settle
+			lowest, highest = min(lowest, n), max(highest, n)
 		}
 	}
-	wg.Wait()
 
-	final := limiter.Capacity()
-	// The limiter should have found its way to within a reasonable band of
-	// the secret capacity - neither stuck far below it (under-utilizing)
-	// nor wildly above it (would mean AIMD isn't backing off on signal).
-	if final < 2 || final > secretCapacity+5 {
-		t.Fatalf("final capacity = %d, want roughly near secret capacity %d (band [2, %d])", final, secretCapacity, secretCapacity+5)
+	// It should keep probing around the secret capacity: not stuck far below it,
+	// and backing off soon after going above.
+	if lowest < secretCapacity/2 || highest < secretCapacity || highest > secretCapacity+4 {
+		t.Fatalf("capacity ranged %d-%d, want it to oscillate around %d", lowest, highest, secretCapacity)
 	}
 }
 

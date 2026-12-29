@@ -117,7 +117,14 @@ func TestRelatedRepositories_AddListRemove(t *testing.T) {
 	repoB := seedRepo(t, db, orgID, "acme/backend")
 
 	e := echo.New()
+	// The relation records who added it, so the acting user has to exist.
+	var userID int64
+	if err := db.QueryRow(`INSERT INTO users (email, password_hash) VALUES ('related-repos-' || $1::text || '@example.com', 'x') RETURNING id`, orgID).Scan(&userID); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec(`DELETE FROM users WHERE id = $1`, userID) })
 	owner := permCtx(orgID, true)
+	owner.User.ID = userID
 
 	// 1. Empty list before anything is linked.
 	c, rec := newRelationsCtx(e, http.MethodGet, "", owner, repoA, 0)
