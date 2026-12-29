@@ -11,14 +11,10 @@ const (
 	// tool invocations within a single review run.
 	DefaultMaxConcurrentToolsPerReview = 15
 
-	// DefaultMaxConcurrentToolsGlobal is the default process-wide cap across all
-	// concurrently executing reviews to protect AWS Lambda and Tier-3 LLM quotas.
-	DefaultMaxConcurrentToolsGlobal = 30
-
 	// DefaultToolPhaseTimeout is the deadline covering the entire inline SAST
-	// execution phase (semaphore wait, Lambda calls, retries, and Tier-3
-	// classification) so post-Wait finalization and PR comment posting keep budget
-	// inside ReviewJobTimeout.
+	// execution phase (Lambda calls, retries, and Tier-3 classification) so
+	// post-Wait finalization and PR comment posting keep budget inside
+	// ReviewJobTimeout.
 	DefaultToolPhaseTimeout = 5 * time.Minute
 
 	// DefaultToolInvokeTimeout is the per-attempt AWS Lambda invocation timeout.
@@ -49,7 +45,6 @@ const (
 // parameters for inline SAST tool execution.
 type ToolsExecutionConfig struct {
 	MaxConcurrentPerReview int
-	MaxConcurrentGlobal    int
 	ToolPhaseTimeout       time.Duration
 	InvokeTimeout          time.Duration
 	ClassifyTimeout        time.Duration
@@ -63,7 +58,6 @@ type ToolsExecutionConfig struct {
 func DefaultToolsExecutionConfig() ToolsExecutionConfig {
 	return ToolsExecutionConfig{
 		MaxConcurrentPerReview: DefaultMaxConcurrentToolsPerReview,
-		MaxConcurrentGlobal:    DefaultMaxConcurrentToolsGlobal,
 		ToolPhaseTimeout:       DefaultToolPhaseTimeout,
 		InvokeTimeout:          DefaultToolInvokeTimeout,
 		ClassifyTimeout:        DefaultToolClassifyTimeout,
@@ -79,10 +73,6 @@ func DefaultToolsExecutionConfig() ToolsExecutionConfig {
 func (c ToolsExecutionConfig) Normalize(reviewJobTimeout time.Duration) ToolsExecutionConfig {
 	if c.MaxConcurrentPerReview <= 0 {
 		c.MaxConcurrentPerReview = DefaultMaxConcurrentToolsPerReview
-	}
-
-	if c.MaxConcurrentGlobal <= 0 {
-		c.MaxConcurrentGlobal = DefaultMaxConcurrentToolsGlobal
 	}
 
 	if c.InvokeTimeout <= 0 {
@@ -131,15 +121,6 @@ func toolsExecutionConfigFromEnv(reviewJobTimeout time.Duration) ToolsExecutionC
 				cfg.MaxConcurrentPerReview = 1
 			} else {
 				cfg.MaxConcurrentPerReview = n
-			}
-		}
-	}
-	if v := os.Getenv("LIVEREVIEW_TOOLS_MAX_CONCURRENT_GLOBAL"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			if n < 1 {
-				cfg.MaxConcurrentGlobal = 1
-			} else {
-				cfg.MaxConcurrentGlobal = n
 			}
 		}
 	}

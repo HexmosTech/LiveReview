@@ -2444,7 +2444,6 @@ type JobQueue struct {
 	config *QueueConfig
 
 	toolsRuntimeMu       sync.Mutex
-	toolsGlobalSem       chan struct{}
 	toolInvokeOverride   toolInvokeFunc
 	toolClassifyOverride toolClassifyFunc
 }
@@ -2464,17 +2463,9 @@ func buildRiverClientConfig(config *QueueConfig, workers *river.Workers, periodi
 	}
 }
 
-// ensureToolsRuntime returns the normalized inline SAST execution config and
-// lazily initializes the process-wide semaphore so both production JobQueue
-// instances and minimal test &JobQueue{db: db} values enforce global throttling.
-func (jq *JobQueue) ensureToolsRuntime() (ToolsExecutionConfig, chan struct{}) {
-	cfg := jq.config.EffectiveToolsExecution()
-	jq.toolsRuntimeMu.Lock()
-	defer jq.toolsRuntimeMu.Unlock()
-	if jq.toolsGlobalSem == nil {
-		jq.toolsGlobalSem = make(chan struct{}, max(cfg.MaxConcurrentGlobal, 1))
-	}
-	return cfg, jq.toolsGlobalSem
+// ensureToolsRuntime returns the normalized inline SAST execution config.
+func (jq *JobQueue) ensureToolsRuntime() ToolsExecutionConfig {
+	return jq.config.EffectiveToolsExecution()
 }
 
 func (jq *JobQueue) reviewJobTimeout() time.Duration {
@@ -2745,13 +2736,11 @@ func NewJobQueue(databaseURL string, db *sql.DB) (*JobQueue, error) {
 		return nil, fmt.Errorf("failed to create River client: %w", err)
 	}
 
-	toolsCfg := config.EffectiveToolsExecution()
 	jq := &JobQueue{
-		client:         client,
-		pool:           pool,
-		db:             db,
-		config:         config,
-		toolsGlobalSem: make(chan struct{}, max(toolsCfg.MaxConcurrentGlobal, 1)),
+		client: client,
+		pool:   pool,
+		db:     db,
+		config: config,
 	}
 	webhookWorker.jq = jq
 	manualWorker.jq = jq

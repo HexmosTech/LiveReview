@@ -150,7 +150,7 @@ func (w *ManualReviewWorker) Work(ctx context.Context, job *river.Job[ManualRevi
 				log.Warn().Err(dispatchErr).Int64("review_id", args.ReviewID).Msg("[review_worker] ManualReviewWorker: failed to start inline tools")
 			} else {
 				toolsHandle = startedHandle
-				toolsCfg, _ := w.jq.ensureToolsRuntime()
+				toolsCfg := w.jq.ensureToolsRuntime()
 				providerCfgCopy := req.Provider
 				toolsOpts = &reviewprocessor.ManualToolsOptions{
 					WaitForTools: func(waitCtx context.Context) []*models.ReviewComment {

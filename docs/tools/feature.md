@@ -2,7 +2,7 @@
 
 Plain-English walkthrough of every feature added or updated from SAST/third-party tools integration through Share Review Link improvements.
 
----
+
 
 ## 1. SAST / Third-Party Tools Integration
 
@@ -21,15 +21,15 @@ Plain-English walkthrough of every feature added or updated from SAST/third-part
 - Only enabled tools whose file types match the changed files in the diff are selected.
 - Changed files are zipped per tool (1 MiB per file cap and 6 MB total archive cap to fit AWS Lambda's synchronous limit). If the diff is too big, truncation is recorded.
 - Before running, tool credits are checked and deducted atomically.
-- Tools run concurrently alongside the AI review (up to 15 tools at once per review, and 30 globally across reviews), invoking AWS Lambda with timeouts and retries on transient failures.
-- Each tool starts as queued, switches to running when its Lambda call begins, and streams findings into the UI as soon as it finishes. If a tool fails, a failure event is recorded without breaking the AI review.
+- Tools run concurrently alongside the AI review (up to 15 tools at once per review, scaling naturally with how many parallel reviews are running), invoking AWS Lambda with timeouts and retries on transient failures.
+- As each tool finishes, its findings stream into the UI immediately. If a tool fails, a failure event is recorded without breaking the AI review.
 - While a review is still running, partial results appear live. If AI output is invalid, LiveReview falls back to a raw excerpt instead of failing the whole review.
 
 **How findings are classified and posted**
 - Raw tool rule IDs are mapped to LiveReview's standard Category, Subcategory, Severity, Confidence, and Type using a 3-tier pipeline:
   1. Instant in-memory rules for known common checks.
   2. A persistent database cache of previously learned mappings.
-  3. A rate-limited helper LLM for brand-new rules (whose result is saved to the DB cache so future runs reuse it at zero LLM cost).
+  3. The main Leader AI model for brand-new rules (whose result is saved to the DB cache so future runs reuse it at zero LLM cost).
 - Once both AI and all tools finish, tool findings are deduplicated against AI comments and posted to the Git provider with structured tool name and tool category attribution. Posting is paced to avoid rate limits and uses per-comment markers so retries never post duplicates.
 
 ---

@@ -93,8 +93,7 @@ func TestStartToolsAsync_ConcurrentExecution_NoLeaksAndRaceFree(t *testing.T) {
 
 	cfg := DefaultQueueConfig()
 	cfg.ToolsExecution = ToolsExecutionConfig{
-		MaxConcurrentPerReview: 3,
-		MaxConcurrentGlobal:    2, // stricter than per-review to verify two-tier throttling
+		MaxConcurrentPerReview: 2,
 		ToolPhaseTimeout:       5 * time.Second,
 		InvokeTimeout:          2 * time.Second,
 		ClassifyTimeout:        2 * time.Second,
@@ -161,7 +160,7 @@ func TestStartToolsAsync_ConcurrentExecution_NoLeaksAndRaceFree(t *testing.T) {
 		t.Fatalf("expected 4 Lambda invocations, got %d", got)
 	}
 	if got := maxActive.Load(); got > 2 {
-		t.Fatalf("expected max concurrency bounded by global cap 2, observed %d", got)
+		t.Fatalf("expected max concurrency bounded by per-review cap 2, observed %d", got)
 	}
 	if len(comments) != 2 {
 		t.Fatalf("expected 2 classified comments (ruff + gitleaks), got %d", len(comments))
@@ -181,7 +180,6 @@ func TestStartToolsAsync_PanickingToolRecoveredAndIsolated(t *testing.T) {
 	cfg := DefaultQueueConfig()
 	cfg.ToolsExecution = ToolsExecutionConfig{
 		MaxConcurrentPerReview: 4,
-		MaxConcurrentGlobal:    4,
 		ToolPhaseTimeout:       5 * time.Second,
 		InvokeTimeout:          1 * time.Second,
 		ClassifyTimeout:        1 * time.Second,
@@ -237,7 +235,6 @@ func TestStartToolsAsync_HungLambdaBoundedByInvokeTimeout(t *testing.T) {
 	cfg := DefaultQueueConfig()
 	cfg.ToolsExecution = ToolsExecutionConfig{
 		MaxConcurrentPerReview: 4,
-		MaxConcurrentGlobal:    4,
 		ToolPhaseTimeout:       3 * time.Second,
 		InvokeTimeout:          50 * time.Millisecond,
 		ClassifyTimeout:        1 * time.Second,
@@ -291,7 +288,6 @@ func TestStartToolsAsync_TransientRetryAndZeroFindingBatchEvent(t *testing.T) {
 	cfg := DefaultQueueConfig()
 	cfg.ToolsExecution = ToolsExecutionConfig{
 		MaxConcurrentPerReview: 2,
-		MaxConcurrentGlobal:    2,
 		ToolPhaseTimeout:       3 * time.Second,
 		InvokeTimeout:          1 * time.Second,
 		ClassifyTimeout:        1 * time.Second,
@@ -351,7 +347,6 @@ func TestStartToolsAsync_RetryHydrationSkipsSucceededAndRerunsFailed(t *testing.
 	cfg := DefaultQueueConfig()
 	cfg.ToolsExecution = ToolsExecutionConfig{
 		MaxConcurrentPerReview: 4,
-		MaxConcurrentGlobal:    4,
 		ToolPhaseTimeout:       3 * time.Second,
 		InvokeTimeout:          1 * time.Second,
 		ClassifyTimeout:        1 * time.Second,
@@ -411,27 +406,22 @@ func TestQueueConfig_RescuerThresholdPinnedAndBoundsClamped(t *testing.T) {
 
 	zeroCfg := ToolsExecutionConfig{
 		MaxConcurrentPerReview: 0,
-		MaxConcurrentGlobal:    -5,
 		ToolPhaseTimeout:       30 * time.Minute,
 	}.Normalize(10 * time.Minute)
 	if zeroCfg.MaxConcurrentPerReview < 1 {
 		t.Fatalf("MaxConcurrentPerReview must clamp >= 1, got %d", zeroCfg.MaxConcurrentPerReview)
-	}
-	if zeroCfg.MaxConcurrentGlobal < 1 {
-		t.Fatalf("MaxConcurrentGlobal must clamp >= 1, got %d", zeroCfg.MaxConcurrentGlobal)
 	}
 	if zeroCfg.ToolPhaseTimeout >= 10*time.Minute {
 		t.Fatalf("ToolPhaseTimeout %v must stay below ReviewJobTimeout 10m", zeroCfg.ToolPhaseTimeout)
 	}
 }
 
-func TestStartToolsAsync_PanicReleasesBothSemaphoreSlots(t *testing.T) {
+func TestStartToolsAsync_PanicReleasesSemaphoreSlot(t *testing.T) {
 	t.Setenv("LIVEREVIEW_IS_CLOUD", "true")
 
 	cfg := DefaultQueueConfig()
 	cfg.ToolsExecution = ToolsExecutionConfig{
-		MaxConcurrentPerReview: 1, // Capacity 1: a leaked per-review or global slot deadlocks the second tool.
-		MaxConcurrentGlobal:    1,
+		MaxConcurrentPerReview: 1, // Capacity 1: a leaked slot deadlocks the second tool.
 		ToolPhaseTimeout:       3 * time.Second,
 		InvokeTimeout:          1 * time.Second,
 		ClassifyTimeout:        1 * time.Second,
@@ -441,7 +431,7 @@ func TestStartToolsAsync_PanicReleasesBothSemaphoreSlots(t *testing.T) {
 	var calls atomic.Int32
 	jq, state := setupInlineToolJobQueue(t, cfg, func(ctx context.Context, awsCfg aws.Config, arn string, payload []byte, timeout time.Duration) ([]byte, error) {
 		if calls.Add(1) == 1 {
-			panic("first tool panic must still release both semaphores")
+			panic("first tool panic must still release semaphore slot")
 		}
 		return []byte(`{"exit_code":1,"findings":[{"file":"app.py","line":4,"rule":"ruff:F401","message":"unused import"}]}`), nil
 	})
@@ -475,7 +465,6 @@ func TestStartToolsAsync_HungClassifierBoundedByClassifyTimeout(t *testing.T) {
 	cfg := DefaultQueueConfig()
 	cfg.ToolsExecution = ToolsExecutionConfig{
 		MaxConcurrentPerReview: 2,
-		MaxConcurrentGlobal:    2,
 		ToolPhaseTimeout:       3 * time.Second,
 		InvokeTimeout:          1 * time.Second,
 		ClassifyTimeout:        50 * time.Millisecond,
@@ -620,7 +609,6 @@ func TestStartToolsAsync_RealDB_Concurrent15ToolsAndRetryHydration(t *testing.T)
 	cfg := DefaultQueueConfig()
 	cfg.ToolsExecution = ToolsExecutionConfig{
 		MaxConcurrentPerReview: 15,
-		MaxConcurrentGlobal:    30,
 		ToolPhaseTimeout:       15 * time.Second,
 		InvokeTimeout:          2 * time.Second,
 		ClassifyTimeout:        2 * time.Second,
@@ -707,7 +695,6 @@ func TestStartToolsAsync_FastToolEmitsUIBatchBeforeSlowToolCompletes(t *testing.
 	cfg := DefaultQueueConfig()
 	cfg.ToolsExecution = ToolsExecutionConfig{
 		MaxConcurrentPerReview: 4,
-		MaxConcurrentGlobal:    4,
 		ToolPhaseTimeout:       5 * time.Second,
 		InvokeTimeout:          2 * time.Second,
 		ClassifyTimeout:        1 * time.Second,
@@ -846,7 +833,6 @@ func TestLoad_10ConcurrentReviews15Tools_DBPoolAndLatency(t *testing.T) {
 	cfg := DefaultQueueConfig()
 	cfg.ToolsExecution = ToolsExecutionConfig{
 		MaxConcurrentPerReview: 15,
-		MaxConcurrentGlobal:    30,
 		ToolPhaseTimeout:       30 * time.Second,
 		InvokeTimeout:          5 * time.Second,
 		ClassifyTimeout:        5 * time.Second,
@@ -930,8 +916,8 @@ func TestLoad_10ConcurrentReviews15Tools_DBPoolAndLatency(t *testing.T) {
 	if totalCalls.Load() != numReviews*numTools {
 		t.Fatalf("expected %d total mock tool invocations, got %d", numReviews*numTools, totalCalls.Load())
 	}
-	if peakCalls.Load() > 30 {
-		t.Fatalf("global semaphore exceeded cap 30: peak=%d", peakCalls.Load())
+	if peakCalls.Load() > 15 {
+		t.Fatalf("per-review semaphore exceeded cap 15: peak=%d", peakCalls.Load())
 	}
 
 	var totalLat, minLat, maxLat time.Duration

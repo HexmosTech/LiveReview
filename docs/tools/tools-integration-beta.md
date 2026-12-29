@@ -21,10 +21,10 @@ The system includes the following operational components:
 - Database migration `20261228224700_create_tools_integration.sql` establishes credit counters, rule taxonomies, and audit ledgers.
 - The global tool catalog stores configurations in `system_settings` under the key `tools_catalog` with 15 launch tools.
 - Per-organization tool settings persist directly inside `orgs.settings->'tools'`, and per-repository PR-only overrides persist in `repositories.settings->'tools'`.
-- Review workers (`ManualReviewWorker`, `DiffReviewWorker`) run inline tool goroutines via `StartToolsAsync` with per-review (15) and global (30) concurrency limits. (`ToolReviewWorker` remains only for legacy `tool_review` jobs.)
+- Review workers (`ManualReviewWorker`, `DiffReviewWorker`) run inline tool goroutines via `StartToolsAsync` with a per-review concurrency limit of 15, scaling naturally with River's parallel review workers. (`ToolReviewWorker` remains only for legacy `tool_review` jobs.)
 - The shared `ToolDispatcher` (`internal/jobqueue/tool_dispatcher.go`) evaluates permissions, diff file patterns, retry hydration, and credit preflights.
 - AWS Lambda functions execute containerized linters over a shared keep-alive HTTP client and return normalized JSON payloads.
-- The `toolclassifier` module normalizes findings across a 3-tier classification engine: in-memory rules, database cache, and rate-limited helper LLM.
+- The `toolclassifier` module normalizes findings across a 3-tier classification engine: in-memory rules, database cache, and the Leader AI model.
 - The database rule cache in `tool_rule_taxonomies` permanently stores learned classifications across server restarts.
 - Diff packaging (`internal/jobqueue/diff_packager.go`) enforces a 1 MiB per-file limit and a 6 MB archive limit (matching AWS Lambda's synchronous invocation limit) with truncation detection.
 - Credit store (`storage/tools/credit_store.go`) deducts tool credits with an atomic ledger snapshot and non-negative constraints.
@@ -51,7 +51,7 @@ flowchart TD
     G -->|Yes| H["Deduct Tool Credits<br/>(Atomic Ledger Entry)"]
     
     H --> I["Insert tool_dispatch Events &<br/>Hydrate Prior tool_result Events"]
-    I --> J["Launch Inline Goroutines via StartToolsAsync<br/>(Per-Review 15, Global 30 Semaphores)"]
+    I --> J["Launch Inline Goroutines via StartToolsAsync<br/>(Up to 15 Concurrent Tools per Review)"]
     
     J --> K["executeSingleToolInvocation<br/>(Concurrent With AI Review)"]
     K --> L["Invoke AWS Lambda<br/>(Shared Keep-Alive HTTP Client)"]
@@ -137,7 +137,7 @@ flowchart TD
 1. **Tracked by canonical `tool:rule`**: Every tool finding is keyed by its normalized `tool:rule_id`.
 2. **Only unique `rule_key` entries reach the LLM.** If a diff triggers 200 occurrences of `ruff:f401`, the system makes one classification call.
 3. **Database cache survives server restarts.** The `tool_rule_taxonomies` table stores classifications permanently without requiring version locks.
-4. **Prompt enforces the official taxonomy.** The helper LLM prompt provides valid categories and subcategories dynamically from `ValidTaxonomyMap`.
+4. **Prompt enforces the official taxonomy.** The Leader AI prompt provides valid categories and subcategories dynamically from `ValidTaxonomyMap`.
 5. **Normalized lookup keys.** Tool names and rule IDs are trimmed and lowercased before lookup and insertion.
 
 ---

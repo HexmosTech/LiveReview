@@ -473,11 +473,11 @@ export const ToolAnalysisCard: React.FC<ToolAnalysisCardProps> = ({
   const totalComments = data?.totalCommentsGenerated ?? 0;
   const totalTools = breakdown.length || (data?.toolsExecuted ?? 0);
   const activeRunningTools = breakdown.filter((t) => t.status === 'running');
-  const queuedTools = breakdown.filter((t) => t.status === 'pending');
+  const startingTools = breakdown.filter((t) => t.status === 'pending');
   const completedTools = breakdown.filter((t) => t.status !== 'running' && t.status !== 'pending');
 
   const isRunning = activeRunningTools.length > 0;
-  const isQueued = queuedTools.length > 0 && activeRunningTools.length === 0;
+  const isStarting = startingTools.length > 0 && activeRunningTools.length === 0;
   const hasFindings = totalComments > 0;
   const hasFailures = breakdown.some((item) => item.status === 'failed');
   const hasPartial = breakdown.some((item) => item.status === 'partial');
@@ -563,7 +563,7 @@ export const ToolAnalysisCard: React.FC<ToolAnalysisCardProps> = ({
       );
     }
     if (item.status === 'pending') {
-      return <span className="text-xs text-slate-400">Queued</span>;
+      return <span className="text-xs text-slate-400">Starting</span>;
     }
     if (item.status === 'failed') {
       return <span className="text-xs font-medium text-red-400">Failed</span>;
@@ -648,7 +648,7 @@ export const ToolAnalysisCard: React.FC<ToolAnalysisCardProps> = ({
               className={`w-2 h-2 rounded-full ${
                 isRunning
                   ? 'bg-blue-400 animate-pulse motion-reduce:animate-none'
-                  : isQueued
+                  : isStarting
                   ? 'bg-slate-500'
                   : hasFailures
                   ? 'bg-red-400'
@@ -661,8 +661,8 @@ export const ToolAnalysisCard: React.FC<ToolAnalysisCardProps> = ({
             <span className="text-xs text-slate-400">
               {isRunning
                 ? `Running ${completedTools.length}/${totalTools}`
-                : isQueued
-                ? `Queued 0/${totalTools}`
+                : isStarting
+                ? `Starting 0/${totalTools}`
                 : hasFailures
                 ? 'Failed'
                 : hasFindings
@@ -758,7 +758,7 @@ export const ToolAnalysisCard: React.FC<ToolAnalysisCardProps> = ({
                   In Progress ({formatGroupCount(inProgressGroup.length, inProgressAll.length)})
                 </span>
                 <span className="text-[11px] text-slate-400 tabular-nums">
-                  {activeRunningTools.length} running · {queuedTools.length} queued
+                  {activeRunningTools.length} running · {startingTools.length} starting
                 </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">

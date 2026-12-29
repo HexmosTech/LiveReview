@@ -213,8 +213,8 @@ func (jq *JobQueue) DispatchTools(ctx context.Context, p ToolDispatchParams) (in
 
 // StartToolsAsync evaluates repo/org tool settings, matches diff rules, deducts
 // credits idempotently, records tool_dispatch events, and launches all active SAST
-// Lambda calls concurrently inside goroutines bounded by per-review and global
-// semaphores. It never enqueues separate River tool_review jobs.
+// Lambda calls concurrently inside goroutines bounded by the per-review
+// semaphore. It never enqueues separate River tool_review jobs.
 func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (*ToolsRunHandle, error) {
 	if !apimiddleware.IsCloudMode() {
 		return closedToolsRunHandle(0), nil
@@ -401,7 +401,7 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 		eventSink = reviewprocessor.NewDatabaseEventSink(jq.db)
 	}
 
-	toolsCfg, globalSem := jq.ensureToolsRuntime()
+	toolsCfg := jq.ensureToolsRuntime()
 	perReviewCap := max(toolsCfg.MaxConcurrentPerReview, 1)
 	perReviewSem := make(chan struct{}, perReviewCap)
 	awsCfg, region, accountID := loadAWSLambdaConfig(jq.db)
@@ -474,21 +474,11 @@ func (jq *JobQueue) StartToolsAsync(ctx context.Context, p ToolDispatchParams) (
 					}
 				}()
 
-				// Always acquire per-review capacity FIRST, then process-wide global capacity,
-				// so goroutines waiting on per-review limits do not hold global slots idle.
 				select {
 				case perReviewSem <- struct{}{}:
 					defer func() { <-perReviewSem }()
 				case <-toolPhaseCtx.Done():
 					recordSyntheticToolFailure(db, reviewID, orgID, t.ID, t.Name, eventSink, fmt.Sprintf("tool execution aborted waiting for per-review slot: %v", toolPhaseCtx.Err()))
-					return
-				}
-
-				select {
-				case globalSem <- struct{}{}:
-					defer func() { <-globalSem }()
-				case <-toolPhaseCtx.Done():
-					recordSyntheticToolFailure(db, reviewID, orgID, t.ID, t.Name, eventSink, fmt.Sprintf("tool execution aborted waiting for global concurrency slot: %v", toolPhaseCtx.Err()))
 					return
 				}
 
