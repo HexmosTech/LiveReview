@@ -1246,6 +1246,7 @@ raw-deploy: check-env-prod build-with-ui ensure-seed-demo-env
 DEPLOY_STAGING_ENV_FILE=.env.staging
 DEPLOY_STAGING_PATH=/home/ubuntu/staging_lr
 DEPLOY_STAGING_HOST=nats03-do
+STAGING_SERVICES=livereview-staging-api livereview-staging-ui livereview-staging-worker
 
 build-staging-with-ui: check-env-staging
 	@echo "🔨 Building for STAGING deployment"
@@ -1275,19 +1276,20 @@ raw-deploy-staging: check-env-staging build-staging-with-ui
 	@echo "🔄 Running database migrations from local machine..."
 	set -a && . ./$(DEPLOY_STAGING_ENV_FILE) && set +a && dbmate --url "$$DATABASE_URL" up && river migrate-up --database-url "$$DATABASE_URL"
 	ssh $(DEPLOY_STAGING_HOST) "mkdir -p $(DEPLOY_STAGING_PATH) && cd $(DEPLOY_STAGING_PATH) && mv ./livereview ./livereview.bak || true"
-	rsync -avz ./livereview scripts/deps.sh scripts/install-vl-convert.sh scripts/install-codebase-memory-mcp.sh scripts/ecosystem.staging.config.js $(DEPLOY_STAGING_HOST):$(DEPLOY_STAGING_PATH)/
+	rsync -avz ./livereview scripts/deps.sh scripts/install-vl-convert.sh scripts/install-codebase-memory-mcp.sh $(DEPLOY_STAGING_HOST):$(DEPLOY_STAGING_PATH)/
 	rsync -avz ./$(DEPLOY_STAGING_ENV_FILE) $(DEPLOY_STAGING_HOST):$(DEPLOY_STAGING_PATH)/.env
 	ssh $(DEPLOY_STAGING_HOST) "mkdir -p $(DEPLOY_STAGING_PATH)/config $(DEPLOY_STAGING_PATH)/internal/mockllm"
 	rsync -avz ./$(DEPLOY_PLAN_CATALOG_FILE) $(DEPLOY_STAGING_HOST):$(DEPLOY_STAGING_PATH)/$(DEPLOY_PLAN_CATALOG_FILE)
 	rsync -avz ./internal/mockllm/mockllm.toml $(DEPLOY_STAGING_HOST):$(DEPLOY_STAGING_PATH)/internal/mockllm/mockllm.toml
 	ssh $(DEPLOY_STAGING_HOST) "cd $(DEPLOY_STAGING_PATH) && chmod a+x install-vl-convert.sh install-codebase-memory-mcp.sh && ./install-vl-convert.sh && ./install-codebase-memory-mcp.sh"
-	ssh $(DEPLOY_STAGING_HOST) "bash -ic 'cd $(DEPLOY_STAGING_PATH) && pm2 reload ecosystem.staging.config.js --update-env || pm2 start ecosystem.staging.config.js'"
+	@# The services run as the unprivileged livereview user (hex-ansible: livereview-staging.yml).
+	ssh $(DEPLOY_STAGING_HOST) "cd $(DEPLOY_STAGING_PATH) && chown root:root livereview && chmod 755 livereview && chown root:livereview .env && chmod 640 .env && chmod -R a+rX config internal && systemctl restart $(STAGING_SERVICES) && sleep 5 && systemctl is-active $(STAGING_SERVICES)"
 	@echo "✅ Staging deployment complete!"
 
 stop-staging:
 	@echo "🛑 Stopping staging processes on server..."
-	ssh $(DEPLOY_STAGING_HOST) "bash -ic 'cd $(DEPLOY_STAGING_PATH) && pm2 delete ecosystem.staging.config.js || true'"
-	@echo "✅ Staging processes stopped and removed from PM2!"
+	ssh $(DEPLOY_STAGING_HOST) "systemctl stop $(STAGING_SERVICES)"
+	@echo "✅ Staging services stopped!"
 
 raw-deploy-low-pricing: check-env-low-pricing build-with-ui
 	@echo "🚀 Deploying to production server with LOW pricing profile..."
