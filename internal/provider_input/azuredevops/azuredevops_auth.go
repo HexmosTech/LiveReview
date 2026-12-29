@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	azuredevopsutils "github.com/livereview/internal/providers/azuredevops"
+	"github.com/livereview/internal/secretbox"
 )
 
 // FindIntegrationTokenForAzureDevOpsRepo finds the integration token for an
@@ -122,6 +123,10 @@ func scanAzureDevOpsToken(row rowScanner) (*IntegrationToken, error) {
 		return nil, err
 	}
 
+	if err := secretbox.DecryptFields(&token.PatToken); err != nil {
+		return nil, err
+	}
+
 	token.Metadata = make(map[string]any)
 	if metadataJSON != "" && metadataJSON != "{}" {
 		if err := json.Unmarshal([]byte(metadataJSON), &token.Metadata); err != nil {
@@ -131,31 +136,4 @@ func scanAzureDevOpsToken(row rowScanner) (*IntegrationToken, error) {
 
 	token.ProviderURL = azuredevopsutils.NormalizeOrgURL(token.ProviderURL)
 	return &token, nil
-}
-
-// FindWebhookSecretByConnectorID finds the webhook shared secret for a connector
-// from webhook_registry. Returns an empty string (no error) when no webhook is
-// registered yet, which is the expected state for manual-trigger-only connectors.
-func FindWebhookSecretByConnectorID(db *sql.DB, connectorID int) (string, error) {
-	if db == nil {
-		return "", fmt.Errorf("database connection is nil")
-	}
-
-	var secret sql.NullString
-	err := db.QueryRow(`
-		SELECT webhook_secret FROM webhook_registry
-		WHERE integration_token_id = $1
-		ORDER BY updated_at DESC
-		LIMIT 1
-	`, connectorID).Scan(&secret)
-	if err == sql.ErrNoRows {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("failed to query webhook secret: %w", err)
-	}
-	if !secret.Valid {
-		return "", nil
-	}
-	return secret.String, nil
 }

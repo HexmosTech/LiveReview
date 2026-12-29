@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/livereview/internal/secretbox"
 	networkgitlabin "github.com/livereview/network/providers/gitlab"
 )
 
@@ -126,7 +127,7 @@ func (p *GitLabV2Provider) getGitLabAccessTokenForLRC(instanceURL string) (strin
 	var token string
 	err := p.db.QueryRow(query, instanceURL).Scan(&token)
 	if err == nil {
-		return token, nil
+		return secretbox.Decrypt(token)
 	}
 	if err != sql.ErrNoRows {
 		return "", fmt.Errorf("token query error: %w", err)

@@ -2,10 +2,7 @@ package gitea
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -724,60 +721,6 @@ func extractRepoFullNameFromMetadata(metadata map[string]interface{}) (string, e
 		return "", fmt.Errorf("repository_full_name not found in metadata")
 	}
 	return fullName, nil
-}
-
-// validateGiteaSignature validates the X-Gitea-Signature header using HMAC-SHA256.
-// Gitea sends the signature as a hex-encoded HMAC-SHA256 hash of the payload.
-func validateGiteaSignature(signature string, secret string, payload []byte) bool {
-	if signature == "" || secret == "" {
-		return false
-	}
-
-	// Compute HMAC-SHA256
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(payload)
-	expectedSignature := hex.EncodeToString(mac.Sum(nil))
-
-	// Compare signatures (constant time comparison to prevent timing attacks)
-	return hmac.Equal([]byte(signature), []byte(expectedSignature))
-}
-
-// ValidateWebhookSignature validates the webhook signature using the secret from webhook_registry.
-// This is called by the orchestrator before processing the webhook.
-func (p *GiteaV2Provider) ValidateWebhookSignature(connectorID int64, headers map[string]string, body []byte) bool {
-	signature := headers["X-Gitea-Signature"]
-	if signature == "" {
-		// Try lowercase header
-		signature = headers["x-gitea-signature"]
-	}
-
-	if signature == "" {
-		log.Printf("[WARN] Gitea webhook missing X-Gitea-Signature header for connector_id=%d", connectorID)
-		// Allow webhooks without signature for backward compatibility and manual trigger mode
-		return true
-	}
-
-	// Lookup webhook secret from webhook_registry
-	secret, err := FindWebhookSecretByConnectorID(p.db, int(connectorID))
-	if err != nil {
-		log.Printf("[ERROR] Failed to lookup webhook secret for connector_id=%d: %v", connectorID, err)
-		return false
-	}
-
-	if secret == "" {
-		log.Printf("[WARN] No webhook secret configured for connector_id=%d, accepting webhook", connectorID)
-		// No secret configured - accept webhook (manual trigger mode)
-		return true
-	}
-
-	// Validate signature
-	if !validateGiteaSignature(signature, secret, body) {
-		log.Printf("[ERROR] Invalid Gitea webhook signature for connector_id=%d", connectorID)
-		return false
-	}
-
-	log.Printf("[DEBUG] Gitea webhook signature validated successfully for connector_id=%d", connectorID)
-	return true
 }
 
 // getExactLineFromHunk calculates the exact line number AND line type from Gitea's diff_hunk.

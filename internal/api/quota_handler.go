@@ -54,7 +54,7 @@ func (h *QuotaStatusHandler) GetQuotaStatus(c echo.Context) error {
 	// Check if user is org creator
 	var isOrgCreator bool
 	err := h.db.QueryRow(`
-		SELECT (o.created_by_user_id = $1) as is_creator
+		SELECT COALESCE(o.created_by_user_id = $1, FALSE) as is_creator
 		FROM orgs o
 		WHERE o.id = $2
 	`, user.ID, orgID).Scan(&isOrgCreator)

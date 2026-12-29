@@ -9,6 +9,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/livereview/internal/providers/gitea"
+	"github.com/livereview/internal/secretbox"
 )
 
 // CreatePATRequest represents the request to create a PAT integration token
@@ -68,18 +69,22 @@ func CreatePATIntegrationToken(db *sql.DB, c echo.Context) (int64, int64, error)
 	// Set expires_at to NULL for PAT tokens and include org_id
 	query := `INSERT INTO integration_tokens (provider, provider_app_id, token_type, pat_token, access_token, connection_name, provider_url, metadata, expires_at, org_id, created_at, updated_at)
 			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), now()) RETURNING id`
+	encryptedPAT, err := secretbox.Encrypt(body.PATToken)
+	if err != nil {
+		return 0, 0, fmt.Errorf("encrypt token: %w", err)
+	}
 	var id int64
 	err = db.QueryRow(query,
-		body.Type,     // provider
-		"",            // provider_app_id (empty for manual PAT)
-		"PAT",         // token_type
-		body.PATToken, // pat_token
-		"NA",          // access_token
-		body.Name,     // connection_name (from frontend 'name')
-		providerURL,   // provider_url (normalized)
-		metadataJSON,  // metadata
-		nil,           // expires_at
-		orgID,         // org_id
+		body.Type,    // provider
+		"",           // provider_app_id (empty for manual PAT)
+		"PAT",        // token_type
+		encryptedPAT, // pat_token
+		"NA",         // access_token
+		body.Name,    // connection_name (from frontend 'name')
+		providerURL,  // provider_url (normalized)
+		metadataJSON, // metadata
+		nil,          // expires_at
+		orgID,        // org_id
 	).Scan(&id)
 	if err != nil {
 		return 0, 0, fmt.Errorf("database error: %w", err)

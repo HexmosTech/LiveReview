@@ -17,6 +17,7 @@ import (
 	"github.com/livereview/internal/providers/gitea"
 	"github.com/livereview/internal/providers/github"
 	"github.com/livereview/internal/providers/gitlab"
+	"github.com/livereview/internal/secretbox"
 	storagejobqueue "github.com/livereview/storage/jobqueue"
 	storagegithub "github.com/livereview/storage/providers/github"
 	"github.com/livereview/storage/providers/pullrequests"
@@ -84,6 +85,9 @@ func (s *Server) fetchAndCacheRepositoryData(connectorID int, forceRefresh bool,
 			return nil, fmt.Errorf("connector not found")
 		}
 		return nil, fmt.Errorf("database error: %w", err)
+	}
+	if err := secretbox.DecryptFields(&patToken); err != nil {
+		return nil, fmt.Errorf("decrypt token of connector %d: %w", connectorID, err)
 	}
 
 	// Parse metadata JSON

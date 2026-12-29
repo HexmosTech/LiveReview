@@ -38,6 +38,7 @@ import (
 	"github.com/livereview/internal/policyengine"
 	"github.com/livereview/internal/providers"
 	"github.com/livereview/internal/providers/gitea"
+	"github.com/livereview/internal/secretbox"
 	"github.com/livereview/internal/seed_demo"
 	networkjobqueue "github.com/livereview/network/jobqueue"
 	storagejobqueue "github.com/livereview/storage/jobqueue"
@@ -142,6 +143,7 @@ type WebhookInstallJobArgs struct {
 	Provider    string `json:"provider"`
 	BaseURL     string `json:"base_url"`
 	PAT         string `json:"pat"`
+	Rotate      bool   `json:"rotate,omitempty"` // replace an existing hook's secret; never create one
 }
 
 // Kind returns the job kind for River
@@ -307,7 +309,6 @@ func (w *WebhookInstallWorker) makeGitLabRequest(ctx context.Context, method, en
 			return nil, fmt.Errorf("failed to marshal payload: %w", err)
 		}
 		body = bytes.NewBuffer(jsonData)
-		log.Printf("DEBUG: Request payload: %s", string(jsonData))
 	}
 
 	fullURL := baseURL + endpoint
@@ -424,10 +425,13 @@ func (w *WebhookInstallWorker) installGitLabWebhook(ctx context.Context, project
 	if err != nil {
 		return nil, fmt.Errorf("failed to check existing webhooks: %w", err)
 	}
+	if existingHook == nil && updateOnly(ctx) {
+		return nil, errNoHookToRotate
+	}
 
 	payload := WebhookPayload{
 		URL:                   webhookURL,
-		Token:                 w.config.WebhookConfig.Secret,
+		Token:                 webhookSecret(connectorID),
 		PushEvents:            w.config.WebhookConfig.Events.PushEvents,
 		IssuesEvents:          w.config.WebhookConfig.Events.IssuesEvents,
 		MergeRequestsEvents:   w.config.WebhookConfig.Events.MergeRequestsEvents,
@@ -483,6 +487,25 @@ func (w *WebhookInstallWorker) installGitLabWebhook(ctx context.Context, project
 
 // Work performs the webhook installation
 func (w *WebhookInstallWorker) Work(ctx context.Context, job *river.Job[WebhookInstallJobArgs]) error {
+	if !job.Args.Rotate {
+		return w.install(ctx, job)
+	}
+	err := w.install(context.WithValue(ctx, updateOnlyKey{}, true), job)
+	if errors.Is(err, errNoHookToRotate) {
+		log.Printf("No webhook to rotate for project %s (connector %d)", job.Args.ProjectPath, job.Args.ConnectorID)
+		return nil
+	}
+	return err
+}
+
+func (w *WebhookInstallWorker) install(ctx context.Context, job *river.Job[WebhookInstallJobArgs]) error {
+	if _, err := secretbox.WebhookSecret(int64(job.Args.ConnectorID)); err != nil {
+		return err
+	}
+	// Jobs queued before encryption hold a plaintext PAT, which passes through unchanged.
+	if err := secretbox.DecryptFields(&job.Args.PAT); err != nil {
+		return fmt.Errorf("decrypt job token: %w", err)
+	}
 	if w.httpClient == nil {
 		return fmt.Errorf("webhook install worker HTTP client is not configured")
 	}
@@ -617,7 +640,7 @@ func (w *WebhookInstallWorker) updateWebhookRegistryGitLab(ctx context.Context, 
 			ProjectFullName:    args.ProjectPath,
 			WebhookID:          webhookID,
 			WebhookURL:         webhookURL,
-			WebhookSecret:      w.config.WebhookConfig.Secret,
+			WebhookSecret:      webhookSecret(args.ConnectorID),
 			WebhookName:        webhookName,
 			Events:             events,
 			Status:             status,
@@ -638,7 +661,7 @@ func (w *WebhookInstallWorker) updateWebhookRegistryGitLab(ctx context.Context, 
 		err = w.store.UpdateWebhookRegistryByID(ctx, existingID, storagejobqueue.WebhookRegistryUpdate{
 			WebhookID:      webhookID,
 			WebhookURL:     webhookURL,
-			WebhookSecret:  w.config.WebhookConfig.Secret,
+			WebhookSecret:  webhookSecret(args.ConnectorID),
 			WebhookName:    webhookName,
 			Events:         events,
 			Status:         status,
@@ -705,7 +728,6 @@ func (w *WebhookInstallWorker) makeGitHubRequest(ctx context.Context, method, en
 			return nil, fmt.Errorf("failed to marshal payload: %w", err)
 		}
 		body = bytes.NewBuffer(jsonData)
-		log.Printf("DEBUG: GitHub request payload: %s", string(jsonData))
 	}
 
 	// Determine API base URL
@@ -792,6 +814,9 @@ func (w *WebhookInstallWorker) installGitHubWebhook(ctx context.Context, owner, 
 	if err != nil {
 		return nil, fmt.Errorf("failed to check existing webhooks: %w", err)
 	}
+	if existingHook == nil && updateOnly(ctx) {
+		return nil, errNoHookToRotate
+	}
 
 	// Define GitHub events we want to subscribe to
 	events := []string{
@@ -813,7 +838,7 @@ func (w *WebhookInstallWorker) installGitHubWebhook(ctx context.Context, owner, 
 		}{
 			URL:         webhookURL,
 			ContentType: "json",
-			Secret:      w.config.WebhookConfig.Secret,
+			Secret:      webhookSecret(connectorID),
 			InsecureSSL: func() string {
 				if w.config.WebhookConfig.EnableSSL {
 					return "0"
@@ -909,7 +934,7 @@ func (w *WebhookInstallWorker) updateWebhookRegistryGitHub(ctx context.Context, 
 			ProjectFullName:    args.ProjectPath,
 			WebhookID:          webhookID,
 			WebhookURL:         webhookURL,
-			WebhookSecret:      w.config.WebhookConfig.Secret,
+			WebhookSecret:      webhookSecret(args.ConnectorID),
 			WebhookName:        webhookName,
 			Events:             events,
 			Status:             status,
@@ -930,7 +955,7 @@ func (w *WebhookInstallWorker) updateWebhookRegistryGitHub(ctx context.Context, 
 		err = w.store.UpdateWebhookRegistryByID(ctx, existingID, storagejobqueue.WebhookRegistryUpdate{
 			WebhookID:      webhookID,
 			WebhookURL:     webhookURL,
-			WebhookSecret:  w.config.WebhookConfig.Secret,
+			WebhookSecret:  webhookSecret(args.ConnectorID),
 			WebhookName:    webhookName,
 			Events:         events,
 			Status:         status,
@@ -964,6 +989,7 @@ type BitbucketWebhookPayload struct {
 	Description string   `json:"description"`
 	Active      bool     `json:"active"`
 	Events      []string `json:"events"`
+	Secret      string   `json:"secret,omitempty"`
 }
 
 // handleBitbucketWebhookInstall handles Bitbucket webhook installation
@@ -1115,6 +1141,9 @@ func (w *WebhookInstallWorker) installBitbucketWebhook(ctx context.Context, work
 	if err != nil {
 		return nil, fmt.Errorf("failed to check existing webhooks: %w", err)
 	}
+	if existingHook == nil && updateOnly(ctx) {
+		return nil, errNoHookToRotate
+	}
 
 	// Define Bitbucket events we want to subscribe to
 	events := bitbucketWebhookEvents
@@ -1124,6 +1153,7 @@ func (w *WebhookInstallWorker) installBitbucketWebhook(ctx context.Context, work
 		Description: "LiveReview Webhook - Automated code review",
 		Active:      true,
 		Events:      events,
+		Secret:      webhookSecret(connectorID),
 	}
 
 	if existingHook != nil {
@@ -1203,7 +1233,7 @@ func (w *WebhookInstallWorker) updateWebhookRegistryBitbucket(ctx context.Contex
 			ProjectFullName:    args.ProjectPath,
 			WebhookID:          webhookID,
 			WebhookURL:         webhookURL,
-			WebhookSecret:      w.config.WebhookConfig.Secret,
+			WebhookSecret:      webhookSecret(args.ConnectorID),
 			WebhookName:        webhookName,
 			Events:             events,
 			Status:             status,
@@ -1224,7 +1254,7 @@ func (w *WebhookInstallWorker) updateWebhookRegistryBitbucket(ctx context.Contex
 		err = w.store.UpdateWebhookRegistryByID(ctx, existingID, storagejobqueue.WebhookRegistryUpdate{
 			WebhookID:      webhookID,
 			WebhookURL:     webhookURL,
-			WebhookSecret:  w.config.WebhookConfig.Secret,
+			WebhookSecret:  webhookSecret(args.ConnectorID),
 			WebhookName:    webhookName,
 			Events:         events,
 			Status:         status,
@@ -1357,6 +1387,9 @@ func (w *WebhookInstallWorker) installGiteaWebhook(ctx context.Context, owner, r
 	if err != nil {
 		return nil, fmt.Errorf("failed to check existing webhooks: %w", err)
 	}
+	if existingHook == nil && updateOnly(ctx) {
+		return nil, errNoHookToRotate
+	}
 
 	events := []string{"pull_request", "issue_comment"}
 	payload := map[string]interface{}{
@@ -1364,26 +1397,21 @@ func (w *WebhookInstallWorker) installGiteaWebhook(ctx context.Context, owner, r
 		"config": map[string]interface{}{
 			"url":          webhookURL,
 			"content_type": "json",
-			"secret":       w.config.WebhookConfig.Secret,
+			"secret":       webhookSecret(connectorID),
 		},
 		"events": events,
 		"active": true,
 	}
 
+	// Gitea (seen on 1.22) ignores a new secret when a hook is edited, so an existing
+	// hook is replaced. Creating first means no delivery is missed.
 	endpoint := fmt.Sprintf("/repos/%s/%s/hooks", owner, repo)
-	method := http.MethodPost
-	if existingHook != nil {
-		endpoint = fmt.Sprintf("/repos/%s/%s/hooks/%d", owner, repo, existingHook.ID)
-		method = http.MethodPatch
-	}
-
-	resp, err := w.makeGiteaRequest(ctx, method, endpoint, payload, baseURL, pat)
+	resp, err := w.makeGiteaRequest(ctx, http.MethodPost, endpoint, payload, baseURL, pat)
 	if err != nil {
 		return nil, fmt.Errorf("failed to install webhook: %w", err)
 	}
 	defer resp.Body.Close()
 
-	// Gitea returns 200 for update and 201 for create
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		return nil, fmt.Errorf("gitea API error installing webhook (status %d): %s", resp.StatusCode, string(body))
@@ -1394,7 +1422,29 @@ func (w *WebhookInstallWorker) installGiteaWebhook(ctx context.Context, owner, r
 		return nil, fmt.Errorf("failed to decode webhook response: %w", err)
 	}
 
+	if existingHook != nil {
+		if err := w.deleteGiteaHook(ctx, endpoint, existingHook.ID, baseURL, pat); err != nil {
+			// Undo, so the repository keeps exactly the hook it had.
+			if undoErr := w.deleteGiteaHook(ctx, endpoint, hook.ID, baseURL, pat); undoErr != nil {
+				log.Printf("Gitea repository %s/%s now has two LiveReview webhooks: %v", owner, repo, undoErr)
+			}
+			return nil, fmt.Errorf("failed to replace webhook: %w", err)
+		}
+	}
+
 	return &hook, nil
+}
+
+func (w *WebhookInstallWorker) deleteGiteaHook(ctx context.Context, endpoint string, id int64, baseURL, pat string) error {
+	resp, err := w.makeGiteaRequest(ctx, http.MethodDelete, fmt.Sprintf("%s/%d", endpoint, id), nil, baseURL, pat)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("gitea API error deleting webhook %d (status %d)", id, resp.StatusCode)
+	}
+	return nil
 }
 
 // updateWebhookRegistryGitea creates or updates the webhook registry entry for a Gitea repository
@@ -1426,7 +1476,7 @@ func (w *WebhookInstallWorker) updateWebhookRegistryGitea(ctx context.Context, a
 			ProjectFullName:    args.ProjectPath,
 			WebhookID:          webhookID,
 			WebhookURL:         webhookURL,
-			WebhookSecret:      w.config.WebhookConfig.Secret,
+			WebhookSecret:      webhookSecret(args.ConnectorID),
 			WebhookName:        webhookName,
 			Events:             events,
 			Status:             status,
@@ -1448,7 +1498,7 @@ func (w *WebhookInstallWorker) updateWebhookRegistryGitea(ctx context.Context, a
 	err = w.store.UpdateWebhookRegistryByID(ctx, existingID, storagejobqueue.WebhookRegistryUpdate{
 		WebhookID:      webhookID,
 		WebhookURL:     webhookURL,
-		WebhookSecret:  w.config.WebhookConfig.Secret,
+		WebhookSecret:  webhookSecret(args.ConnectorID),
 		WebhookName:    webhookName,
 		Events:         events,
 		Status:         status,
@@ -1467,6 +1517,10 @@ func (w *WebhookInstallWorker) updateWebhookRegistryGitea(ctx context.Context, a
 
 // Work processes a webhook removal job
 func (w *WebhookRemovalWorker) Work(ctx context.Context, job *river.Job[WebhookRemovalJobArgs]) error {
+	// Jobs queued before encryption hold a plaintext PAT, which passes through unchanged.
+	if err := secretbox.DecryptFields(&job.Args.PAT); err != nil {
+		return fmt.Errorf("decrypt job token: %w", err)
+	}
 	if w.httpClient == nil {
 		return fmt.Errorf("webhook removal worker HTTP client is not configured")
 	}
@@ -1642,7 +1696,7 @@ func (w *WebhookRemovalWorker) makeGitLabRequest(ctx context.Context, method, en
 			return nil, fmt.Errorf("failed to marshal request payload: %w", err)
 		}
 		body = bytes.NewBuffer(jsonData)
-		log.Printf("GitLab API %s %s with payload: %s", method, endpoint, string(jsonData))
+		log.Printf("GitLab API %s %s", method, endpoint)
 	} else {
 		log.Printf("GitLab API %s %s", method, endpoint)
 	}
@@ -1755,7 +1809,7 @@ func (w *WebhookRemovalWorker) updateWebhookRegistryForRemoval(ctx context.Conte
 			ProjectFullName:    args.ProjectPath,
 			WebhookID:          webhookID,
 			WebhookURL:         webhookURL,
-			WebhookSecret:      w.config.WebhookConfig.Secret,
+			WebhookSecret:      webhookSecret(args.ConnectorID),
 			WebhookName:        webhookName,
 			Events:             events,
 			Status:             status,
@@ -1775,7 +1829,7 @@ func (w *WebhookRemovalWorker) updateWebhookRegistryForRemoval(ctx context.Conte
 		err = w.store.UpdateWebhookRegistryByID(ctx, existingID, storagejobqueue.WebhookRegistryUpdate{
 			WebhookID:      webhookID,
 			WebhookURL:     webhookURL,
-			WebhookSecret:  w.config.WebhookConfig.Secret,
+			WebhookSecret:  webhookSecret(args.ConnectorID),
 			WebhookName:    webhookName,
 			Events:         events,
 			Status:         status,
@@ -1803,7 +1857,7 @@ func (w *WebhookRemovalWorker) makeGitHubRequestForRemoval(ctx context.Context, 
 			return nil, fmt.Errorf("failed to marshal request payload: %w", err)
 		}
 		body = bytes.NewBuffer(jsonData)
-		log.Printf("GitHub API %s %s with payload: %s", method, endpoint, string(jsonData))
+		log.Printf("GitHub API %s %s", method, endpoint)
 	} else {
 		log.Printf("GitHub API %s %s", method, endpoint)
 	}
@@ -1935,7 +1989,7 @@ func (w *WebhookRemovalWorker) updateWebhookRegistryForGitHubRemoval(ctx context
 			ProjectFullName:    args.ProjectPath,
 			WebhookID:          webhookID,
 			WebhookURL:         webhookURL,
-			WebhookSecret:      w.config.WebhookConfig.Secret,
+			WebhookSecret:      webhookSecret(args.ConnectorID),
 			WebhookName:        webhookName,
 			Events:             events,
 			Status:             status,
@@ -1955,7 +2009,7 @@ func (w *WebhookRemovalWorker) updateWebhookRegistryForGitHubRemoval(ctx context
 		err = w.store.UpdateWebhookRegistryByID(ctx, existingID, storagejobqueue.WebhookRegistryUpdate{
 			WebhookID:      webhookID,
 			WebhookURL:     webhookURL,
-			WebhookSecret:  w.config.WebhookConfig.Secret,
+			WebhookSecret:  webhookSecret(args.ConnectorID),
 			WebhookName:    webhookName,
 			Events:         events,
 			Status:         status,
@@ -2165,7 +2219,7 @@ func (w *WebhookRemovalWorker) updateWebhookRegistryForBitbucketRemoval(ctx cont
 			ProjectFullName:    args.ProjectPath,
 			WebhookID:          webhookID,
 			WebhookURL:         webhookURL,
-			WebhookSecret:      w.config.WebhookConfig.Secret,
+			WebhookSecret:      webhookSecret(args.ConnectorID),
 			WebhookName:        webhookName,
 			Events:             events,
 			Status:             status,
@@ -2185,7 +2239,7 @@ func (w *WebhookRemovalWorker) updateWebhookRegistryForBitbucketRemoval(ctx cont
 		err = w.store.UpdateWebhookRegistryByID(ctx, existingID, storagejobqueue.WebhookRegistryUpdate{
 			WebhookID:      webhookID,
 			WebhookURL:     webhookURL,
-			WebhookSecret:  w.config.WebhookConfig.Secret,
+			WebhookSecret:  webhookSecret(args.ConnectorID),
 			WebhookName:    webhookName,
 			Events:         events,
 			Status:         status,
@@ -2344,7 +2398,7 @@ func (w *WebhookRemovalWorker) updateWebhookRegistryForGiteaRemoval(ctx context.
 			ProjectFullName:    args.ProjectPath,
 			WebhookID:          webhookID,
 			WebhookURL:         webhookURL,
-			WebhookSecret:      w.config.WebhookConfig.Secret,
+			WebhookSecret:      webhookSecret(args.ConnectorID),
 			WebhookName:        webhookName,
 			Events:             events,
 			Status:             status,
@@ -2366,7 +2420,7 @@ func (w *WebhookRemovalWorker) updateWebhookRegistryForGiteaRemoval(ctx context.
 	err = w.store.UpdateWebhookRegistryByID(ctx, existingID, storagejobqueue.WebhookRegistryUpdate{
 		WebhookID:      webhookID,
 		WebhookURL:     webhookURL,
-		WebhookSecret:  w.config.WebhookConfig.Secret,
+		WebhookSecret:  webhookSecret(args.ConnectorID),
 		WebhookName:    webhookName,
 		Events:         events,
 		Status:         status,
@@ -2674,6 +2728,10 @@ func NewJobQueue(databaseURL string, db *sql.DB) (*JobQueue, error) {
 
 // Start starts the job queue workers
 func (jq *JobQueue) Start(ctx context.Context) error {
+	// Not fatal: hooks keep working with their old secret until this succeeds.
+	if err := jq.rotateWebhookSecretsOnce(ctx); err != nil {
+		log.Printf("[WARN] Could not queue the one-time webhook secret rotation, will retry at next start: %v", err)
+	}
 	return jq.client.Start(ctx)
 }
 
@@ -2684,6 +2742,11 @@ func (jq *JobQueue) Stop(ctx context.Context) error {
 
 // QueueWebhookInstallJob queues a webhook installation job
 func (jq *JobQueue) QueueWebhookInstallJob(ctx context.Context, connectorID int, projectPath, provider, baseURL, pat string) error {
+	pat, err := secretbox.Encrypt(pat)
+	if err != nil {
+		return fmt.Errorf("failed to encrypt token for webhook install job: %w", err)
+	}
+
 	args := WebhookInstallJobArgs{
 		ConnectorID: connectorID,
 		ProjectPath: projectPath,
@@ -2692,7 +2755,7 @@ func (jq *JobQueue) QueueWebhookInstallJob(ctx context.Context, connectorID int,
 		PAT:         pat,
 	}
 
-	_, err := jq.client.Insert(ctx, args, &river.InsertOpts{MaxAttempts: 5})
+	_, err = jq.client.Insert(ctx, args, &river.InsertOpts{MaxAttempts: 5})
 	if err != nil {
 		return fmt.Errorf("failed to queue webhook install job: %w", err)
 	}
@@ -2702,6 +2765,11 @@ func (jq *JobQueue) QueueWebhookInstallJob(ctx context.Context, connectorID int,
 
 // QueueWebhookRemovalJob queues a webhook removal job
 func (jq *JobQueue) QueueWebhookRemovalJob(ctx context.Context, connectorID int, projectPath, provider, baseURL, pat string, skipRegistryUpdate bool) error {
+	pat, err := secretbox.Encrypt(pat)
+	if err != nil {
+		return fmt.Errorf("failed to encrypt token for webhook removal job: %w", err)
+	}
+
 	args := WebhookRemovalJobArgs{
 		ConnectorID:        connectorID,
 		ProjectPath:        projectPath,
@@ -2711,7 +2779,7 @@ func (jq *JobQueue) QueueWebhookRemovalJob(ctx context.Context, connectorID int,
 		SkipRegistryUpdate: skipRegistryUpdate,
 	}
 
-	_, err := jq.client.Insert(ctx, args, &river.InsertOpts{MaxAttempts: 5})
+	_, err = jq.client.Insert(ctx, args, &river.InsertOpts{MaxAttempts: 5})
 	if err != nil {
 		return fmt.Errorf("failed to queue webhook removal job: %w", err)
 	}
@@ -2747,6 +2815,11 @@ func (jq *JobQueue) QueueWebhookReviewJob(ctx context.Context, orgID int64, conn
 
 // QueueManualReviewJob enqueues a new manual review job to the "review" queue.
 func (jq *JobQueue) QueueManualReviewJob(ctx context.Context, orgID int64, planCode string, actorUserID *int64, actorEmail string, reviewID int64, requestJSON string) error {
+	// The request carries the provider token and AI key, and river_job is a database table.
+	requestJSON, err := secretbox.Encrypt(requestJSON)
+	if err != nil {
+		return fmt.Errorf("failed to encrypt manual review job: %w", err)
+	}
 	args := ManualReviewJobArgs{
 		OrgID:       orgID,
 		PlanCode:    planCode,
@@ -2755,7 +2828,7 @@ func (jq *JobQueue) QueueManualReviewJob(ctx context.Context, orgID int64, planC
 		ReviewID:    reviewID,
 		RequestJSON: requestJSON,
 	}
-	_, err := jq.client.Insert(ctx, args, &river.InsertOpts{Queue: "review", MaxAttempts: 5})
+	_, err = jq.client.Insert(ctx, args, &river.InsertOpts{Queue: "review", MaxAttempts: 5})
 	if err != nil {
 		log.Printf("[ERROR] Failed to queue manual review job: %v", err)
 		return fmt.Errorf("failed to queue manual review job: %w", err)

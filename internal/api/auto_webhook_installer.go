@@ -18,6 +18,7 @@ import (
 	"github.com/livereview/internal/providers/gitea"
 	"github.com/livereview/internal/providers/github"
 	"github.com/livereview/internal/providers/gitlab"
+	"github.com/livereview/internal/secretbox"
 	storagegithub "github.com/livereview/storage/providers/github"
 	"github.com/livereview/storage/providers/pullrequests"
 )
@@ -399,6 +400,9 @@ func (awi *AutoWebhookInstaller) getConnectorDetails(connectorID int) (*Connecto
 			return nil, fmt.Errorf("connector %d not found", connectorID)
 		}
 		return nil, fmt.Errorf("database error: %w", err)
+	}
+	if err := secretbox.DecryptFields(&connector.PATToken); err != nil {
+		return nil, fmt.Errorf("decrypt token of connector %d: %w", connectorID, err)
 	}
 
 	// Parse metadata JSON

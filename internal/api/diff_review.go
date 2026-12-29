@@ -24,6 +24,7 @@ import (
 	"github.com/livereview/internal/providers"
 	githubprovider "github.com/livereview/internal/providers/github"
 	reviewpkg "github.com/livereview/internal/review"
+	"github.com/livereview/internal/secretbox"
 	"github.com/livereview/pkg/models"
 	"github.com/livereview/storage/archive"
 	storageblastradius "github.com/livereview/storage/blastradius"
@@ -580,6 +581,9 @@ func (s *Server) fetchLiveDiffFromMetadata(ctx context.Context, meta map[string]
 
 	var provider, patToken, tokenType string
 	err := s.db.QueryRowContext(ctx, `SELECT provider, pat_token, COALESCE(token_type, '') FROM integration_tokens WHERE id = $1`, connectorID).Scan(&provider, &patToken, &tokenType)
+	if err == nil {
+		err = secretbox.DecryptFields(&patToken)
+	}
 	if err != nil {
 		return nil, true, fmt.Errorf("failed to load integration token %d: %w", connectorID, err)
 	}

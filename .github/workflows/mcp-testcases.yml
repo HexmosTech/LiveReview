@@ -59,12 +59,23 @@ permissions:
   contents: read
 
 jobs:
+  # The suite is token-expensive and uses the staging database, so it only runs when
+  # triggered by hand. A push just reports success.
+  skipped-on-push:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "Skipped on push. Run this workflow manually to execute the MCP tests."
+
   mcp-test:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
 
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       JWT_SECRET: ${{ secrets.JWT_SECRET }}
+      # Must be the key of the database above. Deploy that environment first.
+      ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
       ATLAS_API_KEY: ${{ secrets.ATLAS_API_KEY }}
       LIVEREVIEW_API_KEY_TR: ${{ secrets.LIVEREVIEW_API_KEY_TR }}
       TEST_REPO_URL: ${{ secrets.TEST_REPO_URL }}

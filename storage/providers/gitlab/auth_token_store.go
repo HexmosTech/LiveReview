@@ -3,6 +3,7 @@ package gitlab
 import (
 	"database/sql"
 	"encoding/json"
+	"github.com/livereview/internal/secretbox"
 	"time"
 )
 
@@ -46,6 +47,9 @@ func NewAuthTokenStore(db *sql.DB) *AuthTokenStore {
 }
 
 func (s *AuthTokenStore) UpsertGitLabIntegrationToken(input TokenUpsertInput) (int64, error) {
+	if err := secretbox.EncryptFields(&input.AccessToken, &input.RefreshToken, &input.ClientSecret); err != nil {
+		return 0, err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
@@ -116,6 +120,9 @@ func (s *AuthTokenStore) GetGitLabTokenRecord(integrationID int64) (*TokenRecord
 	if err != nil {
 		return nil, err
 	}
+	if err := secretbox.DecryptFields(&rec.RefreshToken, &rec.StoredClientSecret); err != nil {
+		return nil, err
+	}
 	return &rec, nil
 }
 
@@ -131,6 +138,9 @@ func (s *AuthTokenStore) GetProviderAppID(integrationID int64) (string, error) {
 }
 
 func (s *AuthTokenStore) UpdateRefreshedToken(input TokenRefreshUpdateInput) error {
+	if err := secretbox.EncryptFields(&input.AccessToken, &input.RefreshToken); err != nil {
+		return err
+	}
 	_, err := s.db.Exec(`
 		UPDATE integration_tokens
 		SET access_token = $1, refresh_token = $2, token_type = $3, scope = $4,

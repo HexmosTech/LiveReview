@@ -2,7 +2,6 @@ package azuredevops
 
 import (
 	"context"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -92,8 +91,8 @@ func (p *AzureDevOpsV2Provider) ProviderName() string {
 
 // azureEnvelope is the minimal shape needed to detect and dispatch Azure DevOps webhooks.
 type azureEnvelope struct {
-	EventType          string                            `json:"eventType"`
-	PublisherID        string                            `json:"publisherId"`
+	EventType          string                             `json:"eventType"`
+	PublisherID        string                             `json:"publisherId"`
 	ResourceContainers *coreAzureResourceContainersMarker `json:"resourceContainers"`
 }
 
@@ -386,38 +385,6 @@ func (p *AzureDevOpsV2Provider) FetchMRTimeline(mr UnifiedMergeRequestV2) (*Unif
 	return &UnifiedTimelineV2{Items: []coreprocessor.UnifiedTimelineItemV2{}}, nil
 }
 
-// ValidateWebhookSignature validates the shared-secret header configured on the
-// Service Hooks subscription (Azure DevOps has no HMAC payload-signing scheme).
-//
-// The DB secret is looked up FIRST, before inspecting the request. Checking
-// the incoming header first would let an attacker bypass validation simply by
-// omitting the header - the "no secret configured" fallback below must only
-// apply when the connector genuinely has no secret on record, not whenever a
-// request happens to leave the header out.
-func (p *AzureDevOpsV2Provider) ValidateWebhookSignature(connectorID int64, headers map[string]string, body []byte) bool {
-	secret, err := FindWebhookSecretByConnectorID(p.db, int(connectorID))
-	if err != nil {
-		log.Printf("[ERROR] Failed to lookup webhook secret for connector_id=%d: %v", connectorID, err)
-		return false
-	}
-	if secret == "" {
-		log.Printf("[WARN] No webhook secret configured for connector_id=%d, accepting webhook", connectorID)
-		return true
-	}
-
-	provided := headers[SharedSecretHeader]
-	if provided == "" {
-		log.Printf("[ERROR] Azure DevOps webhook missing %s header for connector_id=%d (secret is configured)", SharedSecretHeader, connectorID)
-		return false
-	}
-
-	if subtle.ConstantTimeCompare([]byte(provided), []byte(secret)) != 1 {
-		log.Printf("[ERROR] Invalid Azure DevOps webhook secret for connector_id=%d", connectorID)
-		return false
-	}
-	return true
-}
-
 func recordAzureDevOpsWebhook(eventType string, headers map[string]string, body []byte, unified *UnifiedWebhookEventV2, err error) {
 	if eventType == "" {
 		eventType = "unknown"
@@ -426,8 +393,8 @@ func recordAzureDevOpsWebhook(eventType string, headers map[string]string, body 
 		capture.WriteBlob(fmt.Sprintf("azuredevops-webhook-%s-body", eventType), "json", body)
 	}
 	meta := map[string]any{
-		"event_type": eventType,
-		"headers":    headers,
+		"event_type":  eventType,
+		"headers":     headers,
 		"recorded_at": time.Now().Format(time.RFC3339),
 	}
 	if err != nil {

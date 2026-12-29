@@ -146,26 +146,3 @@ func ExtractGiteaBaseURLFromWebURL(webURL string) (string, error) {
 
 	return giteautils.NormalizeGiteaBaseURL(baseURL), nil
 }
-
-// FindWebhookSecretByConnectorID finds the webhook secret for a connector from webhook_registry.
-func FindWebhookSecretByConnectorID(db *sql.DB, connectorID int) (string, error) {
-	if db == nil {
-		return "", fmt.Errorf("database connection is nil")
-	}
-
-	store := storagegitea.NewTokenStore(db)
-	secret, err := store.GetLatestWebhookSecret(connectorID)
-	if err == sql.ErrNoRows {
-		// No webhook registered yet - this is okay for manual trigger mode
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("failed to query webhook secret: %w", err)
-	}
-
-	if !secret.Valid || secret.String == "" {
-		return "", nil
-	}
-
-	return secret.String, nil
-}

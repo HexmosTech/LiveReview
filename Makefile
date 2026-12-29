@@ -1240,7 +1240,7 @@ raw-deploy: check-env-prod build-with-ui ensure-seed-demo-env
 	@echo "🔐 Verifying blob storage settings in the database (read-only unless the row is missing)..."
 	@./$(BINARY_NAME) storage ensure --env-file $(DEPLOY_ACTUAL_ENV_FILE) --test
 	@# The service runs as the unprivileged livereview user: it may read, not change, the code and settings.
-	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && chown root:root livereview && chmod 755 livereview && chown root:livereview .env && chmod 640 .env && chown -R root:livereview config db && chmod -R g+rX config db && systemctl restart livereview-api livereview-ui livereview-worker livereview-worker-2 && sleep 5 && systemctl is-active livereview-api livereview-ui livereview-worker livereview-worker-2"
+	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && chown root:root livereview && chmod 755 livereview && chown root:livereview .env && chmod 640 .env && chown -R root:livereview config db && chmod -R g+rX config db && systemctl stop livereview-api livereview-ui livereview-worker livereview-worker-2 && systemctl start livereview-api livereview-ui livereview-worker livereview-worker-2 && sleep 5 && systemctl is-active livereview-api livereview-ui livereview-worker livereview-worker-2"
 	@echo "✅ Production deployment complete!"
 
 DEPLOY_STAGING_ENV_FILE=.env.staging
@@ -1339,7 +1339,7 @@ raw-deploy-low-pricing: check-env-low-pricing build-with-ui
 	@echo "🔐 Verifying blob storage settings in the database (read-only unless the row is missing)..."
 	@./$(BINARY_NAME) storage ensure --env-file $(DEPLOY_LOW_PRICING_ENV_FILE) --test
 	@# The service runs as the unprivileged livereview user: it may read, not change, the code and settings.
-	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && chown root:root livereview && chmod 755 livereview && chown root:livereview .env && chmod 640 .env && chown -R root:livereview config db && chmod -R g+rX config db && systemctl restart livereview-api livereview-ui livereview-worker livereview-worker-2 && sleep 5 && systemctl is-active livereview-api livereview-ui livereview-worker livereview-worker-2"
+	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && chown root:root livereview && chmod 755 livereview && chown root:livereview .env && chmod 640 .env && chown -R root:livereview config db && chmod -R g+rX config db && systemctl stop livereview-api livereview-ui livereview-worker livereview-worker-2 && systemctl start livereview-api livereview-ui livereview-worker livereview-worker-2 && sleep 5 && systemctl is-active livereview-api livereview-ui livereview-worker livereview-worker-2"
 	@echo "✅ Production deployment complete!"
 
 raw-deploy-backend: check-env-prod ensure-seed-demo-env
@@ -1385,7 +1385,7 @@ raw-deploy-backend: check-env-prod ensure-seed-demo-env
 	@echo "🔐 Verifying blob storage settings in the database (read-only unless the row is missing)..."
 	@./$(BINARY_NAME) storage ensure --env-file $(DEPLOY_ACTUAL_ENV_FILE) --test
 	@# The service runs as the unprivileged livereview user: it may read, not change, the code and settings.
-	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && chown root:root livereview && chmod 755 livereview && chown root:livereview .env && chmod 640 .env && chown -R root:livereview config db && chmod -R g+rX config db && systemctl restart livereview-api livereview-ui livereview-worker livereview-worker-2 && sleep 5 && systemctl is-active livereview-api livereview-ui livereview-worker livereview-worker-2"
+	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && chown root:root livereview && chmod 755 livereview && chown root:livereview .env && chmod 640 .env && chown -R root:livereview config db && chmod -R g+rX config db && systemctl stop livereview-api livereview-ui livereview-worker livereview-worker-2 && systemctl start livereview-api livereview-ui livereview-worker livereview-worker-2 && sleep 5 && systemctl is-active livereview-api livereview-ui livereview-worker livereview-worker-2"
 	@echo "✅ Production deployment complete!"
 
 raw-deploy-backend-low-pricing: check-env-low-pricing
@@ -1439,7 +1439,7 @@ raw-deploy-backend-low-pricing: check-env-low-pricing
 	@echo "🔐 Verifying blob storage settings in the database (read-only unless the row is missing)..."
 	@./$(BINARY_NAME) storage ensure --env-file $(DEPLOY_LOW_PRICING_ENV_FILE) --test
 	@# The service runs as the unprivileged livereview user: it may read, not change, the code and settings.
-	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && chown root:root livereview && chmod 755 livereview && chown root:livereview .env && chmod 640 .env && chown -R root:livereview config db && chmod -R g+rX config db && systemctl restart livereview-api livereview-ui livereview-worker livereview-worker-2 && sleep 5 && systemctl is-active livereview-api livereview-ui livereview-worker livereview-worker-2"
+	ssh $(DEPLOY_HOST) "cd $(DEPLOY_PATH) && chown root:root livereview && chmod 755 livereview && chown root:livereview .env && chmod 640 .env && chown -R root:livereview config db && chmod -R g+rX config db && systemctl stop livereview-api livereview-ui livereview-worker livereview-worker-2 && systemctl start livereview-api livereview-ui livereview-worker livereview-worker-2 && sleep 5 && systemctl is-active livereview-api livereview-ui livereview-worker livereview-worker-2"
 	@echo "✅ Production deployment complete!"
 
 # Deploy nginx config to production server
@@ -1470,6 +1470,11 @@ run-selfhosted:
 
 # Upload tracked env files (.env, .env.prod, ui/.env.prod) to GitHub repo variables.
 # Backward compatible target name; implementation moved to scripts/ghsm.py.
+# One time per repository: create ENCRYPTION_KEY for the deploy environments and store it
+# in the GitHub variables with the other secrets. Safe to re-run; never replaces a key.
+setup-encryption-key:
+	@python3 scripts/setup_encryption_key.py --repo $(GH_REPO)
+
 upload-secrets:
 	@python3 $(GHSM_SCRIPT) --repo $(GH_REPO) upload
 

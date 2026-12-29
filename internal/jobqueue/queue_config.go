@@ -159,7 +159,6 @@ type GitLabConfig struct {
 
 // WebhookConfig holds webhook-specific configuration
 type WebhookConfig struct {
-	Secret         string // Secret token for webhook verification
 	PublicEndpoint string // Public URL where GitLab can reach the webhook handler
 	EnableSSL      bool   // Whether to enable SSL verification for webhooks
 
@@ -207,9 +206,8 @@ func DefaultQueueConfig() *QueueConfig {
 
 		// Webhook configuration
 		WebhookConfig: WebhookConfig{
-			Secret:         "super-secret-string", // TODO: Make this dynamic/configurable
-			PublicEndpoint: "",                    // Queried directly from DB during webhook install
-			EnableSSL:      true,                  // Always verify SSL in production
+			PublicEndpoint: "",   // Queried directly from DB during webhook install
+			EnableSSL:      true, // Always verify SSL in production
 			// Event configuration - only subscribe to events we need
 			Events: WebhookEvents{
 				PushEvents:          false, // Not needed for code review triggers

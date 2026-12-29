@@ -32,6 +32,7 @@ import (
 	networkgithub "github.com/livereview/network/providers/github"
 	networkgitea "github.com/livereview/network/providers/gitea"
 	storageaiconnectors "github.com/livereview/storage/aiconnectors"
+	"github.com/livereview/internal/secretbox"
 )
 
 // Phase 7.1: Unified processor for provider-agnostic LLM processing
@@ -1444,6 +1445,10 @@ func (p *UnifiedProcessorV2Impl) buildGitLabArtifactFromEvent(ctx context.Contex
 		return nil, fmt.Errorf("failed to find GitLab PAT for %s (org %d): %w", gitlabBaseURL, orgID, err)
 	}
 
+	if err := secretbox.DecryptFields(&patToken); err != nil {
+		return nil, fmt.Errorf("decrypt GitLab PAT for %s (org %d): %w", gitlabBaseURL, orgID, err)
+	}
+
 	log.Printf("[DEBUG] Found GitLab PAT for %s", gitlabBaseURL)
 
 	// Create GitLab provider (following cli.go pattern)
@@ -1582,6 +1587,10 @@ func (p *UnifiedProcessorV2Impl) buildBitbucketArtifactFromEvent(ctx context.Con
 	err := p.server.DB().QueryRow(query, orgID).Scan(&patToken, &metadataJSON)
 	if err != nil {
 		return nil, fmt.Errorf("failed to find Bitbucket PAT for org %d: %w", orgID, err)
+	}
+
+	if err := secretbox.DecryptFields(&patToken); err != nil {
+		return nil, fmt.Errorf("decrypt Bitbucket PAT for org %d: %w", orgID, err)
 	}
 
 	log.Printf("[DEBUG] Found Bitbucket PAT for org %d", orgID)

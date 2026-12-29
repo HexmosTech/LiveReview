@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"fmt"
+	"github.com/livereview/internal/secretbox"
 	"os"
+	"slices"
 	"strconv"
 
 	"github.com/livereview/internal/api"
@@ -83,6 +85,9 @@ func APICommand(openapiSpec string) *cli.Command {
 			// Run configuration sanity check
 			configResult := CheckRequiredConfig(IsCloudModeEnabled())
 			PrintConfigCheck(configResult)
+			if slices.Contains(configResult.Missing, "ENCRYPTION_KEY") {
+				fmt.Printf("\n%s\n\n", secretbox.SetupHelp)
+			}
 			if len(configResult.Missing) > 0 {
 				return fmt.Errorf("missing required configuration: %v", configResult.Missing)
 			}

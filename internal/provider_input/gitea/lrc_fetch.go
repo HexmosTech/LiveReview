@@ -17,7 +17,7 @@ import (
 // For directory listings, this is one entry in the returned array.
 // For file fetches, this is the single object returned.
 type giteaContentEntry struct {
-	Type     string `json:"type"`     // "file" or "dir"
+	Type     string `json:"type"` // "file" or "dir"
 	Name     string `json:"name"`
 	Path     string `json:"path"`
 	Content  string `json:"content"`  // base64-encoded (files only)

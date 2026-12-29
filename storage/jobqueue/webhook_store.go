@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/livereview/internal/secretbox"
 )
 
 // WebhookStore centralizes jobqueue persistence operations.
@@ -82,6 +83,9 @@ type WebhookRegistryRecord struct {
 }
 
 func (s *WebhookStore) InsertWebhookRegistry(ctx context.Context, rec WebhookRegistryRecord) error {
+	if err := secretbox.EncryptFields(&rec.WebhookSecret); err != nil {
+		return err
+	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO webhook_registry (
 			provider,
@@ -120,6 +124,9 @@ type WebhookRegistryUpdate struct {
 }
 
 func (s *WebhookStore) UpdateWebhookRegistryByID(ctx context.Context, id int, upd WebhookRegistryUpdate) error {
+	if err := secretbox.EncryptFields(&upd.WebhookSecret); err != nil {
+		return err
+	}
 	res, err := s.pool.Exec(ctx, `
 		UPDATE webhook_registry
 		SET webhook_id = $1,

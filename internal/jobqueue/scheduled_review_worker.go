@@ -18,6 +18,7 @@ import (
 	githubprovider "github.com/livereview/internal/providers/github"
 	"github.com/livereview/internal/review"
 	reviewprocessor "github.com/livereview/internal/review_processor"
+	"github.com/livereview/internal/secretbox"
 	"github.com/livereview/pkg/models"
 	storagelicense "github.com/livereview/storage/license"
 	scheduledreviewstore "github.com/livereview/storage/scheduledreview"
@@ -94,6 +95,9 @@ func (w *ScheduledReviewWorker) Work(ctx context.Context, job *river.Job[Schedul
 	var provider, providerURL, patToken, tokenType string
 	err = w.db.QueryRowContext(ctx, `SELECT provider, provider_url, pat_token, COALESCE(token_type, '') FROM integration_tokens WHERE id = $1`, cfg.ConnectorID).
 		Scan(&provider, &providerURL, &patToken, &tokenType)
+	if err == nil {
+		err = secretbox.DecryptFields(&patToken)
+	}
 	if err != nil {
 		log.Printf("[ERROR] ScheduledReviewWorker: failed to load integration token %d for config %d: %v", cfg.ConnectorID, cfg.ID, err)
 		run.ErrorMessage = err.Error()

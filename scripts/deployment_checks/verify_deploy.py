@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -182,6 +183,16 @@ def verify_env(filepath_str: str, mode: str) -> int:
             "   - Ensure it is uploaded to GitHub repository variables ('make upload-secrets').\n"
             "2. If it was added by mistake or is unused, remove it from the file.\n"
             "3. Refer to docs/deployment/env-verification.md for instructions.",
+            file=sys.stderr,
+        )
+
+    key = parsed.get("ENCRYPTION_KEY", "")
+    if "ENCRYPTION_KEY" in expected_keys and not re.fullmatch(r"[0-9a-fA-F]{64}", key):
+        has_error = True
+        print(
+            f"\n❌ ERROR: {path} has no valid ENCRYPTION_KEY (64 hex characters).\n"
+            "ACTION REQUIRED (one time): run 'make setup-encryption-key'. It creates the key,\n"
+            "stores it in the GitHub variable with the other secrets, and never replaces one.\n",
             file=sys.stderr,
         )
 

@@ -183,7 +183,7 @@ func (w *WebhookInstallWorker) installAzureDevOpsSubscriptions(ctx context.Conte
 		return nil, fmt.Errorf("failed to check existing subscriptions: %w", err)
 	}
 
-	secretHeader := fmt.Sprintf("X-LiveReview-Secret: %s", w.config.WebhookConfig.Secret)
+	secretHeader := fmt.Sprintf("X-LiveReview-Secret: %s", webhookSecret(connectorID))
 
 	var subscriptionIDs []string
 	for _, eventType := range azureDevOpsSubscriptionEventTypes {
@@ -234,6 +234,9 @@ func (w *WebhookInstallWorker) installAzureDevOpsSubscriptions(ctx context.Conte
 			continue
 		}
 
+		if updateOnly(ctx) {
+			continue
+		}
 		apiURL := fmt.Sprintf("%s/_apis/hooks/subscriptions?api-version=7.1", apiBase)
 		resp, err := w.makeAzureDevOpsRequest(ctx, http.MethodPost, apiURL, payload, pat)
 		if err != nil {
@@ -255,6 +258,9 @@ func (w *WebhookInstallWorker) installAzureDevOpsSubscriptions(ctx context.Conte
 		log.Printf("Created Azure DevOps subscription %s for event %s (repo=%s)", created.ID, eventType, repositoryID)
 	}
 
+	if updateOnly(ctx) && len(subscriptionIDs) == 0 {
+		return nil, errNoHookToRotate
+	}
 	return subscriptionIDs, nil
 }
 
@@ -315,7 +321,7 @@ func (w *WebhookInstallWorker) updateWebhookRegistryAzureDevOps(ctx context.Cont
 			ProjectFullName:    args.ProjectPath,
 			WebhookID:          webhookID,
 			WebhookURL:         w.getWebhookEndpointForProvider("azuredevops"),
-			WebhookSecret:      w.config.WebhookConfig.Secret,
+			WebhookSecret:      webhookSecret(args.ConnectorID),
 			WebhookName:        webhookName,
 			Events:             events,
 			Status:             status,
@@ -337,7 +343,7 @@ func (w *WebhookInstallWorker) updateWebhookRegistryAzureDevOps(ctx context.Cont
 	err = w.store.UpdateWebhookRegistryByID(ctx, existingID, storagejobqueue.WebhookRegistryUpdate{
 		WebhookID:      webhookID,
 		WebhookURL:     w.getWebhookEndpointForProvider("azuredevops"),
-		WebhookSecret:  w.config.WebhookConfig.Secret,
+		WebhookSecret:  webhookSecret(args.ConnectorID),
 		WebhookName:    webhookName,
 		Events:         events,
 		Status:         status,
@@ -533,7 +539,7 @@ func (w *WebhookRemovalWorker) updateWebhookRegistryForAzureDevOpsRemoval(ctx co
 			ProjectFullName:    args.ProjectPath,
 			WebhookID:          webhookID,
 			WebhookURL:         webhookURL,
-			WebhookSecret:      w.config.WebhookConfig.Secret,
+			WebhookSecret:      webhookSecret(args.ConnectorID),
 			WebhookName:        webhookName,
 			Events:             events,
 			Status:             status,
@@ -555,7 +561,7 @@ func (w *WebhookRemovalWorker) updateWebhookRegistryForAzureDevOpsRemoval(ctx co
 	err = w.store.UpdateWebhookRegistryByID(ctx, existingID, storagejobqueue.WebhookRegistryUpdate{
 		WebhookID:      webhookID,
 		WebhookURL:     webhookURL,
-		WebhookSecret:  w.config.WebhookConfig.Secret,
+		WebhookSecret:  webhookSecret(args.ConnectorID),
 		WebhookName:    webhookName,
 		Events:         events,
 		Status:         status,

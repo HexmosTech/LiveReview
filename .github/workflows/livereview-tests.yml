@@ -29,6 +29,7 @@ jobs:
       DATABASE_URL: postgres://livereview:livereview_password_123@localhost:5432/livereview?sslmode=disable
       # Dummy value: tests that build the API server need one to start.
       JWT_SECRET: ci-test-only-jwt-secret
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
