@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useBillingStatusQuery, useQuotaStatusQuery } from '../../../api/billing';
+import { getPlanLabel, useBillingStatusQuery, useQuotaStatusQuery } from '../../../api/billing';
 import { Button, EmptyState, Icons } from '../../UIPrimitives';
 import { ChartSkeleton } from './ChartSkeleton';
 import { isCloudMode } from '../../../utils/deploymentMode';
@@ -82,7 +82,7 @@ export const LocQuotaWidget: React.FC = () => {
     }
 
     return (
-        <div className="h-full flex flex-col justify-between gap-4 font-sans">
+        <div className="flex flex-col gap-4 font-sans">
             <div className="space-y-1">
                 <p className="text-[11px] uppercase tracking-wide text-slate-400">
                     Current billing month
@@ -121,7 +121,7 @@ export const LocQuotaWidget: React.FC = () => {
 
             <div className="flex items-center justify-between pt-2 border-t border-slate-700/60 text-xs">
                 <span className="text-slate-400 truncate">
-                    Plan: <span className="text-slate-200">{planCode || '—'}</span>
+                    Plan: <span className="text-slate-200">{planCode ? getPlanLabel(planCode) : '—'}</span>
                 </span>
                 <Button
                     variant="ghost"

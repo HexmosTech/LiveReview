@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AppSumoPlanPanel from '../../components/AppSumo/AppSumoPlanPanel';
-import { appSumoTierLabel, isAppSumoPlanCode } from '../../api/appsumo';
+import { isAppSumoPlanCode } from '../../api/appsumo';
 import { useNavigate } from 'react-router-dom';
 import moment from 'moment-timezone';
 import { isCloudMode } from '../../utils/deploymentMode';
@@ -8,6 +8,7 @@ import { useOrgContext } from '../../hooks/useOrgContext';
 import BillingPortfolio from '../Admin/BillingPortfolio';
 import { CancelSubscriptionModal } from '../../components/Subscriptions';
 import apiClient from '../../api/apiClient';
+import { getPlanDisplayName } from '../../api/billing';
 import { getSubscriptionStatusLabel, isTerminalSubscriptionStatus } from '../../utils/subscriptionStatus';
 
 type PurchaseCurrency = 'USD' | 'INR';
@@ -1366,20 +1367,6 @@ const OverviewTab: React.FC<{ navigate: any; mode?: 'full' | 'breakdown' | 'cont
       return 0;
     }
     return Math.max(1, Math.ceil((trialEnd.valueOf() - now.valueOf()) / (24 * 60 * 60 * 1000)));
-  };
-
-  const getPlanDisplayName = (plan: string) => {
-    const normalized = plan.toLowerCase();
-    if (isAppSumoPlanCode(normalized)) return appSumoTierLabel(normalized);
-    if (normalized === 'team_32usd') return 'Team 32 USD (100k LOC)';
-    if (normalized === 'loc_200k') return 'Team 64 USD (200k LOC)';
-    if (normalized === 'loc_400k') return 'Team 128 USD (400k LOC)';
-    if (normalized === 'loc_800k') return 'Team 256 USD (800k LOC)';
-    if (normalized === 'loc_1600k') return 'Team 512 USD (1.6M LOC)';
-    if (normalized === 'loc_3200k') return 'Team 1024 USD (3.2M LOC)';
-    if (normalized === 'team' || normalized.includes('team')) return 'Team Plan';
-    if (normalized === 'free_30k' || normalized === 'free') return 'Free 30k BYOK';
-    return plan;
   };
 
   const selectedFreeCheckoutPlan = billingStatus?.available_plans?.find((p) => p.plan_code === selectedUpgradePlan) || null;

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { appSumoTierLabel, isAppSumoPlanCode, useAppSumoOrgLicenseQuery } from '../../api/appsumo';
+import { isAppSumoPlanCode, useAppSumoOrgLicenseQuery } from '../../api/appsumo';
 import { Link, useNavigate } from 'react-router-dom';
 import classNames from 'classnames';
 import { Button, Icons } from '../UIPrimitives';
@@ -9,6 +9,7 @@ import { useSystemInfo } from '../../hooks/useSystemInfo';
 import { useOrgContext } from '../../hooks/useOrgContext';
 import { isCloudMode } from '../../utils/deploymentMode';
 import {
+    getPlanLabel,
     useBillingStatusQuery,
     useQuotaStatusQuery,
     useBillingUpgradeStatusQuery,
@@ -88,19 +89,6 @@ type NavbarUsageMembersResponse = {
         total_billable_loc?: number;
         usage_share_percent?: number;
     }>;
-};
-
-const planLabel = (planCode: string): string => {
-    const normalized = String(planCode || '').trim().toLowerCase();
-    if (normalized === 'free_30k' || normalized === 'free') return 'Free 30k';
-    if (normalized === 'team_32usd' || normalized === 'team') return 'Team 100k';
-    if (normalized === 'loc_200k') return 'Team 200k';
-    if (normalized === 'loc_400k') return 'Team 400k';
-    if (normalized === 'loc_800k') return 'Team 800k';
-    if (normalized === 'loc_1600k') return 'Team 1.6M';
-    if (normalized === 'loc_3200k') return 'Team 3.2M';
-    if (isAppSumoPlanCode(normalized)) return appSumoTierLabel(normalized);
-    return planCode || 'Plan';
 };
 
 const normalizePlanCode = (planCode?: string | null): string => {
@@ -439,7 +427,7 @@ const BillingChip: React.FC = () => {
                 onFocus={openPopup}
                 onBlur={closePopupSoon}
             >
-                {loading ? 'Billing...' : chip ? (chip.trialActive ? `Trial ${chip.trialDaysLeft ?? '?'}d left` : `${planLabel(chip.planCode)} ${chip.usagePct}%${appSumoAllowanceUsedUp ? ' · own AI key' : ''}`) : 'Billing'}
+                {loading ? 'Billing...' : chip ? (chip.trialActive ? `Trial ${chip.trialDaysLeft ?? '?'}d left` : `${getPlanLabel(chip.planCode, { compact: true })} ${chip.usagePct}%${appSumoAllowanceUsedUp ? ' · own AI key' : ''}`) : 'Billing'}
             </button>
             {chip && isOpen && (
                 <div className="pointer-events-auto absolute left-1/2 top-full z-[110] mt-1 w-80 -translate-x-1/2 rounded-lg border border-slate-600 bg-slate-900/95 p-3 opacity-100 transition-all duration-150">
@@ -552,7 +540,7 @@ const BillingChip: React.FC = () => {
                     <div className="mt-2 grid grid-cols-2 gap-2 text-[11px]">
                         <div className="rounded bg-slate-800/70 border border-slate-700 p-2">
                             <p className="text-slate-400">Plan</p>
-                            <p className="text-slate-100 font-medium">{planLabel(chip.planCode)}</p>
+                            <p className="text-slate-100 font-medium">{getPlanLabel(chip.planCode)}</p>
                         </div>
                         <div className="rounded bg-slate-800/70 border border-slate-700 p-2">
                             <p className="text-slate-400">Org Usage</p>

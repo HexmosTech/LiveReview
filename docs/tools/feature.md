@@ -1,17 +1,17 @@
 # Features Implemented in This PR
 
-Plain-English walkthrough of every feature added or updated from SAST/third-party tools integration through Share Review Link improvements.
+Plain-English walkthrough of every feature added or updated from SAST tools integration through Share Review Link improvements.
 
 
 
-## 1. SAST / Third-Party Tools Integration
+## 1. SAST Tools Integration
 
 **Where it is available**
 - Cloud mode only, and only for paid plans. Free plans and self-hosted deployments do not see the tools settings tab, tool UI, or tool APIs.
 - The catalog of 15 launch tools is managed externally (not editable via the LiveReview API). If no tools are registered, the UI explains that tools are currently unavailable.
 
 **How settings and `.lrc/` configs work together**
-- **Org defaults (Settings → Third-Party Tools):** An org owner or super admin enables or disables tools for the organization.
+- **Org defaults (Settings → SAST Tools):** An org owner or super admin enables or disables tools for the organization.
 - **Per-repo overrides (Explore → Repository Settings):** For PR reviews (and connected CLI reviews), an owner can leave a repo inheriting org defaults or switch it to custom mode to turn specific tools on/off and customize file/rule globs.
 - **Repo lookup reuse:** Extracted `master`'s existing `crossrepolink` repository matcher into `ResolveReviewRepository` so connected CLI reviews can also pick up per-repo SAST overrides from `public.repositories`.
 - **Repo config file (`.lrc/policy/sast.toml`):** LiveReview checks the repository for `.lrc/policy/sast.toml` across GitHub, GitLab, Bitbucket, Gitea, and Azure DevOps.
@@ -19,7 +19,7 @@ Plain-English walkthrough of every feature added or updated from SAST/third-part
 - **TOML editor with live validation:** Repository Settings includes a TOML editor with quick help and a server-side preview/validation endpoint that reports syntax errors (with line and column) and flags unknown tool names before saving.
 
 **How tools execute during a review**
-- Only enabled tools whose file types match the changed files in the diff are selected.
+- Enabled tools run on each review (filtered to matching files when `include`/`exclude` path rules are configured).
 - Changed files are zipped per tool (1 MiB per file cap and 6 MB total archive cap to fit AWS Lambda's synchronous limit). If the diff is too big, truncation is recorded.
 - Before running, tool credits are checked and deducted atomically.
 - Tools run concurrently alongside the AI review (up to 15 tools at once per review, scaling naturally with how many parallel reviews are running), invoking AWS Lambda with timeouts and retries on transient failures.

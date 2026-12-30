@@ -44,7 +44,7 @@ the `subscriptions` tab.
 
 Each tab has its own file in this folder: [Account](account.md), [Notifications](notifications.md), [Instance](instance.md),
 [SMTP](smtp.md), [Storage](storage.md), [Deployment](deployment.md),
-[License](license.md), [SSO](sso.md), [Managed AI](managed-ai.md), [Prompts](prompts.md), [Auto Approve](auto-approve.md), [Security Standards](security-standards.md), [Sharing](sharing.md), [PR Comments](pr-comments.md), [SAST Tools](third-party-tools.md),
+[License](license.md), [SSO](sso.md), [Managed AI](managed-ai.md), [Prompts](prompts.md), [Auto Approve](auto-approve.md), [Security Standards](security-standards.md), [Sharing](sharing.md), [PR Comments](pr-comments.md), [SAST Tools](sast-tools.md),
 [Learnings](learnings.md), [Review Performance](review-performance.md),
 [API Keys](api-keys.md), [MCP Integration](mcp-integration.md),
 [User Management](user-management.md), [Integrations](integrations.md),

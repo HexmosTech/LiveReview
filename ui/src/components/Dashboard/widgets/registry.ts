@@ -208,7 +208,7 @@ export const WIDGET_REGISTRY: WidgetDefinition[] = [
                 title: 'Monthly LOC Quota',
                 category: 'billing' as const,
                 description: 'Current billing month LOC consumed against your plan limit.',
-                defaultLayout: { x: 0, y: 101, w: 4, h: 9 },
+                defaultLayout: { x: 0, y: 101, w: 4, h: 6 },
                 minW: 4, minH: 6,
                 component: LocQuotaWidget,
             },

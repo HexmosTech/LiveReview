@@ -53,17 +53,14 @@ configuring repository SAST Tools) needs an org owner or super admin.
   - **Simple** — a sortable, filterable, paginated table (matching Reviews
     column filters for Tool search, Category multi-select, and Status
     multi-select) where each tool can be toggled individually on or off.
-  - **Advanced** — a CI/CD-style `tools.toml` editor supporting `enabled`,
-    `include`, and `exclude` path globs, a `Configure tool` category-search
-    popup (`Ctrl+Space`), `Ask LLM`, `TOML quick help`, quick presets, a live
-    effective table, and interactive path-glob testing.
+  - **Advanced** — a CI/CD-style TOML editor (`Copy tools.toml` exports directly as `.lrc/policy/sast.toml`) supporting `enabled`, `include`, and `exclude` path globs, a `Configure tool` category-search popup (`Ctrl+Space`), `Ask LLM`, `TOML quick help`, quick presets, a live effective table, and interactive path-glob testing.
   Organization defaults stay intact as the base list, and Repository UI
   (`custom`) + `.lrc/policy/sast.toml` merge on top — resolving overlapping
   tools in favor of whichever configuration was modified most recently. See
-  [Settings → SAST Tools](../settings/third-party-tools.md).
+  [Settings → SAST Tools](../settings/sast-tools.md).
 
 ## Related pages
 
 - [Explore → Repositories](repositories.md)
 - [Settings → Storage](../settings/storage.md)
-- [Settings → SAST Tools](../settings/third-party-tools.md)
+- [Settings → SAST Tools](../settings/sast-tools.md)

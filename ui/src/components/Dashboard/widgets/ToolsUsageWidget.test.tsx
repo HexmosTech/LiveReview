@@ -93,8 +93,8 @@ describe('Separated Dashboard Activity vs Quota/Credits widgets', () => {
       isError: false,
       refetch: jest.fn(),
       data: {
-        billing: { current_plan_code: 'team_500k', loc_used_month: 460000 },
-        available_plans: [{ plan_code: 'team_500k', monthly_loc_limit: 500000 }],
+        billing: { current_plan_code: 'team_32usd', loc_used_month: 460000 },
+        available_plans: [{ plan_code: 'team_32usd', monthly_loc_limit: 500000 }],
       },
     });
     mockUseQuotaStatusQuery.mockReturnValue({
@@ -287,6 +287,8 @@ describe('Separated Dashboard Activity vs Quota/Credits widgets', () => {
 
     expect(screen.getByText('460,000')).toBeInTheDocument();
     expect(screen.getByText(/500,000 LOC/)).toBeInTheDocument();
+    expect(screen.getByText('Team (100k LOC)')).toBeInTheDocument();
+    expect(screen.queryByText(/team_32usd|32 USD/)).not.toBeInTheDocument();
     expect(screen.getByText(/92% used/)).toBeInTheDocument();
     expect(screen.getByText(/Near limit/)).toBeInTheDocument();
     expect(screen.getByText('40,000 remaining')).toBeInTheDocument();
