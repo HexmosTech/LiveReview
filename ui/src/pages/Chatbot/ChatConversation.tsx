@@ -1617,15 +1617,7 @@ export const ChatConversation: React.FC<{ surface: ChatSurface }> = ({ surface }
       </div>
 
       <div className="flex-none pl-4 pr-6 pb-4">
-        <div className="max-w-4xl mx-auto space-y-2">
-          {messages.length > 0 && (
-            <MCPConnectCard
-              variant="compact"
-              orgId={currentOrgId ?? null}
-              sessionKeys={sessionMcpKeys}
-              onKeyReady={handleMcpKeyReady}
-            />
-          )}
+        <div className="max-w-4xl mx-auto">
           <div className="relative flex items-center">
             <input
               ref={inputRef}
