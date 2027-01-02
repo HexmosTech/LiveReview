@@ -316,22 +316,5 @@ func formatGitLabComment(comment *models.ReviewComment) string {
 		safeSuggestions = append(safeSuggestions, safeSuggestion)
 	}
 
-	// Start with the content
-	formattedComment := safeContent
-
-	// Add severity information at the beginning
-	if comment.Severity != "" {
-		formattedComment = fmt.Sprintf("**Severity: %s**\n**Confidence: %s**\n**Type: %s**\n**Category: %s**\n**Subcategory: %s**\n\n%s",
-			comment.Severity, comment.Confidence, comment.Type, comment.Category, comment.Subcategory, formattedComment)
-	}
-
-	// Add suggestions section if we have any
-	if len(safeSuggestions) > 0 {
-		formattedComment += "\n\n**Suggestions:**\n"
-		for i, suggestion := range safeSuggestions {
-			formattedComment += fmt.Sprintf("%d. %s\n", i+1, suggestion)
-		}
-	}
-
-	return formattedComment
+	return providers.FormatCommentWithHeader(comment, safeContent, safeSuggestions, true)
 }

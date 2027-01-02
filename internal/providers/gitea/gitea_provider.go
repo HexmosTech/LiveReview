@@ -294,19 +294,7 @@ func formatGiteaComment(ctx context.Context, comment *models.ReviewComment) stri
 		safeSuggestions = append(safeSuggestions, safeSuggestion)
 	}
 
-	formattedComment := safeContent
-	if comment.Severity != "" {
-		formattedComment = fmt.Sprintf("**Severity: %s**\n\n%s", comment.Severity, formattedComment)
-	}
-
-	if len(safeSuggestions) > 0 {
-		formattedComment += "\n\n**Suggestions:**\n"
-		for i, suggestion := range safeSuggestions {
-			formattedComment += fmt.Sprintf("%d. %s\n", i+1, suggestion)
-		}
-	}
-
-	return formattedComment
+	return providers.FormatCommentWithHeader(comment, safeContent, safeSuggestions, false)
 }
 
 // PostComment posts a comment on a PR. Supports inline (file/line) comments and general comments.

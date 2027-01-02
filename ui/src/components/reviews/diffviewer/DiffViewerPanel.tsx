@@ -14,7 +14,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import classNames from 'classnames';
 import { useSearchParams } from 'react-router-dom';
 import { Alert, Button, EmptyState, Icons, Spinner } from '../../UIPrimitives';
-import { getDiffReview, getReviewEvents } from '../../../api/reviews';
+import { getDiffReview, getReviewEvents, postRemainingReviewComments } from '../../../api/reviews';
 import { getGitHubAppInstallCheck, startGitHubAppConnect } from '../../../api/githubApp';
 import { showRedirectOverlay } from '../../../utils/redirectOverlay';
 import { notify } from '../../../utils/notify';
@@ -43,16 +43,32 @@ import {
   toggleSeverityFilter,
   toggleSubcategoryFilter,
   toggleTypeFilter,
+  toggleToolFilter,
+  setToolsFilter,
 } from './issueFilters';
 import FileBlock from './FileBlock';
 import Sidebar, { HunkNav } from './Sidebar';
 import IssueFilterBar from './IssueFilterBar';
 import CommentNav, { NavComment } from './CommentNav';
+import { HiddenCommentsContext } from './CommentThread';
 import SummaryPanel from './SummaryPanel';
 import { buildPerformanceSnapshot, getFirstRenderTime, getPerformanceNow, recordFirstRenderTime } from './reviewPerformance';
+import { buildFilterTreeFromFiles } from './filterTreeBuilder';
+import {
+  computeScopedHiddenIndexes,
+  encodeFiltersToTreeHide,
+  encodeHideToken,
+  isFilterViewEmpty,
+  resolveFilterViewFromParams,
+  ResolvedFilterView,
+  saveFilterViewToStorage,
+  SortMode,
+} from './filterUrlState';
 
 interface DiffViewerPanelProps {
   reviewId: number;
+  // Optional static fixture data (e.g. /reviews/test UI sandbox); skips all API calls when provided.
+  initialData?: DiffReviewStatusResponse;
   // Fetched by the review page, which also shows the "skipped" alert at the top.
   blastReport?: BlastRadiusReport;
   // Receives each scored change's badge score (blended with its findings) for the page header.
@@ -69,6 +85,8 @@ interface DiffViewerPanelProps {
   providerIssue?: ProviderIssue;
   // Opens the Events tab on the failure (the "Click here to view detail." link of a failed review).
   onViewFailureDetail?: () => void;
+  // Terminal status from parent review record so event polling stops even if completion event was missed.
+  reviewStatus?: string;
 }
 
 // Translates a wall-clock timestamp into the same domain as getPerformanceNow()
@@ -86,7 +104,6 @@ function baselineFromStartedAt(reviewStartedAt: string | undefined): number {
 
 // Mirrors git-lrc's SORT_MODE_RISK_FLAT / SORT_MODE_RISK_FILE / SORT_MODE_DIFF
 // exactly (Toolbar.js's SORT_MODE_OPTIONS), including labels/titles.
-type SortMode = 'risk-flat' | 'risk-file' | 'diff';
 const SORT_MODE_OPTIONS: { mode: SortMode; label: string; title: string }[] = [
   { mode: 'risk-flat', label: 'Score: Whole', title: 'One ranked stream: every hunk across the whole diff ordered by risk score, highest first' },
   { mode: 'risk-file', label: 'Score: Per file', title: 'Keep files together; order hunks inside each file by risk score' },
@@ -128,12 +145,13 @@ function buildHunkNav(flatFiles: DiffReviewFile[], filters: IssueFilters): HunkN
   return nav;
 }
 
-function buildCopyText(files: DiffReviewFile[], filters: IssueFilters): string {
+function buildCopyText(files: DiffReviewFile[], filters: IssueFilters, hiddenIds?: Set<string>): string {
   const lines: string[] = [];
   let counter = 1;
   files.forEach((file) => {
-    (file.comments || []).forEach((comment) => {
+    (file.comments || []).forEach((comment, idx) => {
       if (!commentMatchesFilters(comment, filters)) return;
+      if (hiddenIds && hiddenIds.has(commentDomId(file.file_path, comment, idx))) return;
       lines.push(`${counter}. ${file.file_path}:${comment.line} [${(comment.severity || 'info').toUpperCase()}] ${comment.content}`);
       counter++;
     });
@@ -163,15 +181,17 @@ const ViewDetailLink: React.FC<{ onViewFailureDetail?: () => void }> = ({ onView
 
 const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   reviewId,
+  initialData,
   blastReport,
   onRiskScores,
   onCommentCount,
   reviewStartedAt,
   providerIssue,
   onViewFailureDetail,
+  reviewStatus,
 }) => {
-  const [data, setData] = useState<DiffReviewStatusResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<DiffReviewStatusResponse | null>(initialData ?? null);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
   // Comments streamed in live via batch events while the review is still
   // running (see reviewStreamState.ts). Cleared once the final, authoritative
@@ -201,13 +221,202 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
     return () => clearInterval(tick);
   }, [hasFirstComment, data?.status]);
   const blastLookup = useMemo(() => (blastReport ? buildBlastLookup(blastReport) : undefined), [blastReport]);
-  const [sortMode, setSortMode] = useState<SortMode>('risk-flat');
-  const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>({});
-  const [activeFileId, setActiveFileId] = useState<string | null>(null);
-  const [filters, setFilters] = useState<IssueFilters>(createDefaultIssueFilters());
-  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied'>('idle');
+  const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    (initialData?.files || []).forEach((f) => {
+      initial[f.file_path] = true;
+    });
+    return initial;
+  });
   const [searchParams, setSearchParams] = useSearchParams();
+  const [activeFileId, setActiveFileId] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'empty'>('idle');
+  const [hiddenCommentIds, setHiddenCommentIds] = useState<Set<string>>(() => new Set());
+  const setCommentHidden = useCallback((domId: string, hidden: boolean) => {
+    setHiddenCommentIds((prev) => {
+      const next = new Set(prev);
+      if (hidden) next.add(domId);
+      else next.delete(domId);
+      return next;
+    });
+  }, []);
+  const hiddenCommentsValue = useMemo(
+    () => ({ hiddenIds: hiddenCommentIds, setHidden: setCommentHidden }),
+    [hiddenCommentIds, setCommentHidden]
+  );
   const [installing, setInstalling] = useState(false);
+  const triggeredActionRef = useRef<string | null>(null);
+
+  const filterTree = useMemo(
+    () => (data?.filter_tree && data.filter_tree.length > 0 ? data.filter_tree : buildFilterTreeFromFiles(data?.files)),
+    [data?.filter_tree, data?.files]
+  );
+  const resolvedView = useMemo(
+    () => resolveFilterViewFromParams(reviewId, searchParams, filterTree),
+    [reviewId, searchParams, filterTree]
+  );
+  const { deliveryView, viewWithheld, skipCount, sortMode, filters, scopedPairs } = resolvedView;
+  const actionParam = searchParams.get('action');
+
+  const updateFilterViewInUrl = useCallback(
+    (updater: (curr: ResolvedFilterView) => ResolvedFilterView) => {
+      React.startTransition(() => {
+        setSearchParams((prev) => {
+          const curr = resolveFilterViewFromParams(reviewId, prev, filterTree);
+          const updated = updater(curr);
+          const next = new URLSearchParams(prev);
+          for (const k of [
+            'id',
+            'fid',
+            'f',
+            'hide',
+            'view',
+            'skip',
+            'sort',
+            'hide_severity',
+            'hide_confidence',
+            'hide_type',
+            'hide_category',
+            'hide_subcategory',
+            'hide_tool',
+          ]) {
+            next.delete(k);
+          }
+          if (filterTree && filterTree.length > 0) {
+            const hideTokens = encodeFiltersToTreeHide(filterTree, updated.filters);
+            const numericIds: number[] = [];
+            const nonNumericTokens: string[] = [];
+            for (const tok of hideTokens) {
+              const parsed = parseInt(tok, 10);
+              if (/^\d+$/.test(tok) && Number.isFinite(parsed)) {
+                numericIds.push(parsed);
+              } else {
+                nonNumericTokens.push(tok);
+              }
+            }
+            if (updated.scopedPairs && updated.scopedPairs.length > 0) {
+              nonNumericTokens.push(...updated.scopedPairs);
+            }
+            if (nonNumericTokens.length > 0) {
+              next.set('hide', [...numericIds.map(String), ...nonNumericTokens].join(','));
+              if (updated.deliveryView !== 'all') {
+                next.set('view', updated.deliveryView);
+              }
+              if (updated.deliveryView === 'withheld' && updated.skipCount > 0) {
+                next.set('skip', String(updated.skipCount));
+              }
+            } else {
+              const token = encodeHideToken(numericIds, updated.deliveryView, updated.skipCount);
+              if (token) next.set('hide', token);
+            }
+            if (updated.sortMode !== 'risk-flat') {
+              next.set('sort', updated.sortMode);
+            }
+          } else if (!isFilterViewEmpty(updated)) {
+            const id = saveFilterViewToStorage(reviewId, updated);
+            next.set('id', id);
+          }
+          return next;
+        });
+      });
+    },
+    [reviewId, setSearchParams, filterTree]
+  );
+
+  const setSortMode = useCallback(
+    (mode: SortMode) => {
+      updateFilterViewInUrl((curr) => ({ ...curr, sortMode: mode }));
+    },
+    [updateFilterViewInUrl]
+  );
+
+  const updateFiltersInUrl = useCallback(
+    (updater: (curr: IssueFilters) => IssueFilters) => {
+      updateFilterViewInUrl((curr) => ({ ...curr, filters: updater(curr.filters) }));
+    },
+    [updateFilterViewInUrl]
+  );
+
+  useEffect(() => {
+    if (actionParam !== 'post-remaining' || !reviewId) return;
+    const key = `${reviewId}:${actionParam}`;
+    if (triggeredActionRef.current === key) return;
+    triggeredActionRef.current = key;
+
+    let cancelled = false;
+    postRemainingReviewComments(reviewId)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.status === 'nothing_withheld') {
+          notify.info('All findings have already been posted to the pull request.');
+        } else {
+          notify.success(
+            `Queued ${res.withheld_count} remaining ${res.withheld_count === 1 ? 'comment' : 'comments'} to post on the pull request.`
+          );
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        notify.error(err instanceof Error ? err.message : 'Failed to queue remaining comments.');
+      })
+      .finally(() => {
+        if (cancelled) return;
+        setSearchParams((prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('action');
+          return next;
+        }, { replace: true });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [actionParam, reviewId, setSearchParams]);
+
+  const setDeliveryView = useCallback(
+    (nextView: 'all' | 'posted' | 'withheld') => {
+      updateFilterViewInUrl((curr) => ({
+        ...curr,
+        deliveryView: nextView,
+        viewWithheld: nextView === 'withheld',
+        skipCount: nextView === 'withheld' && curr.deliveryView === 'withheld' ? curr.skipCount : 0,
+      }));
+    },
+    [updateFilterViewInUrl]
+  );
+
+  const toggleDeliveryBucket = useCallback(
+    (bucket: 'posted' | 'withheld') => {
+      updateFilterViewInUrl((curr) => {
+        const hasPosted = curr.deliveryView === 'all' || curr.deliveryView === 'posted';
+        const hasWithheld = curr.deliveryView === 'all' || curr.deliveryView === 'withheld';
+        const nextPosted = bucket === 'posted' ? !hasPosted : hasPosted;
+        const nextWithheld = bucket === 'withheld' ? !hasWithheld : hasWithheld;
+        const nextView: 'all' | 'posted' | 'withheld' | 'none' =
+          nextPosted && nextWithheld
+            ? 'all'
+            : nextPosted
+            ? 'posted'
+            : nextWithheld
+            ? 'withheld'
+            : 'none';
+        return {
+          ...curr,
+          deliveryView: nextView,
+          viewWithheld: nextView === 'withheld',
+          skipCount: nextView === 'withheld' && curr.deliveryView === 'withheld' ? curr.skipCount : 0,
+        };
+      });
+    },
+    [updateFilterViewInUrl]
+  );
+
+  const clearWithheldView = useCallback(() => {
+    setDeliveryView('all');
+  }, [setDeliveryView]);
+
+  const clearSkipOnly = useCallback(() => {
+    updateFilterViewInUrl((curr) => ({ ...curr, skipCount: 0 }));
+  }, [updateFilterViewInUrl]);
 
   // "Install now": leave for GitHub and come back to this review, still signed in as the same user (the round trip
   // is bound to this session and org on the server).
@@ -236,6 +445,15 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   };
 
   useEffect(() => {
+    if (initialData) {
+      setData(initialData);
+      setLoading(false);
+      setError(null);
+      const expanded: Record<string, boolean> = {};
+      (initialData.files || []).forEach((f) => { expanded[f.file_path] = true; });
+      setExpandedFiles(expanded);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -269,7 +487,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [reviewId]);
+  }, [reviewId, initialData]);
 
   // While the review is still running, poll the same events endpoint
   // git-lrc's local review UI polls, merge each batch's streamed comments
@@ -283,6 +501,20 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
       return;
     }
     let cancelled = false;
+    if (reviewStatus === 'completed' || reviewStatus === 'failed') {
+      getDiffReview(reviewId)
+        .then((finalRes) => {
+          if (cancelled) return;
+          setData(finalRes);
+          if (shouldClearStreamedComments(finalRes.status === 'completed' ? 'completed' : 'failed')) {
+            setStreamedComments([]);
+          }
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
 
     const poll = () => {
       getReviewEvents(reviewId, sinceWithOverlap(lastEventTimeRef.current), EVENTS_POLL_LIMIT)
@@ -303,12 +535,9 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
               .then((finalRes) => {
                 if (cancelled) return;
                 setData(finalRes);
-                // See shouldClearStreamedComments's doc comment: a 'failed'
-                // review's final fetch can legitimately have fewer comments
-                // than what already streamed (one bad batch wipes the whole
-                // result) - keep the stream in that case instead of wiping
-                // already-shown, real findings.
-                if (shouldClearStreamedComments(inferredStatus)) {
+                // Only clear streamed comments once the backend row itself is terminal
+                // 'completed' (never while finalRes.status is still 'in_progress' or 'failed').
+                if (shouldClearStreamedComments(finalRes.status === 'completed' ? 'completed' : 'failed')) {
                   setStreamedComments([]);
                 }
               })
@@ -325,7 +554,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
       clearInterval(interval);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reviewId, data?.status]);
+  }, [reviewId, data?.status, reviewStatus]);
 
   // Merges in-flight streamedComments on top of whatever getDiffReview last
   // returned. Once the review completes, streamedComments is cleared (see
@@ -338,7 +567,91 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   // sortFilesByBlastRadius/flattenFilesByRisk/hasBlastRadiusData all see
   // hunk.BlastRadius already in place — see attachBlastData's doc comment.
   const enrichedFiles = useMemo(() => attachBlastData(rawFiles, blastLookup || new Map()), [rawFiles, blastLookup]);
-  const canSortByRisk = useMemo(() => hasBlastRadiusData(enrichedFiles), [enrichedFiles]);
+  const totalFindingsCount = useMemo(() => {
+    let count = 0;
+    for (const f of enrichedFiles) {
+      count += (f.comments || []).length;
+    }
+    return count;
+  }, [enrichedFiles]);
+
+  const scopedHiddenSet = useMemo(
+    () => computeScopedHiddenIndexes(filterTree, scopedPairs),
+    [filterTree, scopedPairs]
+  );
+
+  const deliveryCounts = useMemo(() => {
+    let all = 0;
+    let posted = 0;
+    let withheld = 0;
+    let hasAnyWithheld = false;
+    let globalIdx = 0;
+    for (const f of enrichedFiles) {
+      const fileComments = f.comments || [];
+      for (let fileIdx = 0; fileIdx < fileComments.length; fileIdx++) {
+        const c = fileComments[fileIdx];
+        const currentIdx = globalIdx++;
+        if (c.delivery_status === 'withheld') hasAnyWithheld = true;
+        if (scopedHiddenSet.has(currentIdx)) continue;
+        if (hiddenCommentIds.has(commentDomId(f.file_path, c, fileIdx))) continue;
+        if (!commentMatchesFilters(c, filters)) continue;
+        all += 1;
+        if (c.delivery_status === 'withheld') withheld += 1;
+        else posted += 1;
+      }
+    }
+    return { all, posted, withheld, hasAnyWithheld };
+  }, [enrichedFiles, filters, scopedHiddenSet, hiddenCommentIds]);
+
+  const viewFilteredFiles = useMemo(() => {
+    if (deliveryView === 'all' && skipCount === 0 && scopedHiddenSet.size === 0) return enrichedFiles;
+    if (deliveryView === 'none') {
+      return enrichedFiles.map((f) => ({ ...f, comments: [] as DiffReviewComment[] }));
+    }
+    let remainingSkip = deliveryView === 'withheld' ? skipCount : 0;
+    let globalIdx = 0;
+    const out: DiffReviewFile[] = [];
+    for (const f of enrichedFiles) {
+      const keptInFile: DiffReviewComment[] = [];
+      for (const c of f.comments || []) {
+        const currentIdx = globalIdx++;
+        if (scopedHiddenSet.has(currentIdx)) continue;
+        if (deliveryView === 'withheld' && c.delivery_status !== 'withheld') continue;
+        if (deliveryView === 'posted' && c.delivery_status === 'withheld') continue;
+        if (remainingSkip > 0) {
+          remainingSkip -= 1;
+          continue;
+        }
+        keptInFile.push(c);
+      }
+      out.push({ ...f, comments: keptInFile });
+    }
+    return out;
+  }, [enrichedFiles, deliveryView, skipCount, scopedHiddenSet]);
+
+  const countableViewFiles = useMemo(() => {
+    if (hiddenCommentIds.size === 0) return viewFilteredFiles;
+    return viewFilteredFiles.map((f) => ({
+      ...f,
+      comments: (f.comments || []).filter((c, idx) => !hiddenCommentIds.has(commentDomId(f.file_path, c, idx))),
+    }));
+  }, [viewFilteredFiles, hiddenCommentIds]);
+
+  const sidebarFiles = useMemo(() => {
+    if (deliveryView === 'all' && skipCount === 0 && scopedHiddenSet.size === 0 && hiddenCommentIds.size === 0) {
+      return enrichedFiles;
+    }
+    const filteredCommentsByPath = new Map<string, DiffReviewComment[]>();
+    for (const f of countableViewFiles) {
+      filteredCommentsByPath.set(f.file_path, f.comments || []);
+    }
+    return enrichedFiles.map((f) => ({
+      ...f,
+      comments: filteredCommentsByPath.get(f.file_path) || [],
+    }));
+  }, [enrichedFiles, countableViewFiles, deliveryView, skipCount, scopedHiddenSet, hiddenCommentIds]);
+
+  const canSortByRisk = useMemo(() => hasBlastRadiusData(viewFilteredFiles), [viewFilteredFiles]);
   useEffect(() => {
     // Also gated on `data` (not just blastReport): before the diff itself has
     // loaded, enrichedFiles is `[]` purely because rawFiles is still empty,
@@ -353,18 +666,43 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
       .map((h) => ({ path: f.file_path, score: h.BlastRadius as number }))));
   }, [enrichedFiles, blastReport, onRiskScores, data]);
   const files = useMemo(() => {
-    if (!canSortByRisk) return enrichedFiles;
-    if (sortMode === 'risk-flat') return flattenFilesByRisk(enrichedFiles);
-    if (sortMode === 'risk-file') return sortFilesByBlastRadius(enrichedFiles);
-    return enrichedFiles;
-  }, [enrichedFiles, sortMode, canSortByRisk]);
+    if (!canSortByRisk) return viewFilteredFiles;
+    if (sortMode === 'risk-flat') return flattenFilesByRisk(viewFilteredFiles);
+    if (sortMode === 'risk-file') return sortFilesByBlastRadius(viewFilteredFiles);
+    return viewFilteredFiles;
+  }, [viewFilteredFiles, sortMode, canSortByRisk]);
 
-  const facets = useMemo(() => buildFilterFacets(enrichedFiles, filters), [enrichedFiles, filters]);
-  const navComments = useMemo(() => buildVisibleCommentNav(files, filters), [files, filters]);
+  const countableFiles = useMemo(() => {
+    if (hiddenCommentIds.size === 0) return files;
+    return files.map((f) => ({
+      ...f,
+      comments: (f.comments || []).filter((c, idx) => !hiddenCommentIds.has(commentDomId(f.file_path, c, idx))),
+    }));
+  }, [files, hiddenCommentIds]);
+
+  const facets = useMemo(() => buildFilterFacets(countableViewFiles, filters), [countableViewFiles, filters]);
+  const navComments = useMemo(() => buildVisibleCommentNav(countableFiles, filters), [countableFiles, filters]);
   useEffect(() => {
     onCommentCount?.(navComments.length);
   }, [navComments, onCommentCount]);
-  const allExpanded = files.length > 0 && files.every((f) => expandedFiles[f.file_path]);
+
+  // Ensure files default to expanded so diff hunks are immediately visible on page load
+  useEffect(() => {
+    if (!files || files.length === 0) return;
+    setExpandedFiles((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      files.forEach((f) => {
+        if (next[f.file_path] === undefined) {
+          next[f.file_path] = true;
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [files]);
+
+  const allExpanded = files.length > 0 && files.every((f) => !!expandedFiles[f.file_path]);
   // Sidebar always shows the real, unflattened file list (git-lrc's
   // Sidebar.js receives `filesInDiffOrder`, never the sort-mode-dependent
   // `files`) — only the main content area's ordering changes with sortMode.
@@ -379,22 +717,32 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
 
   const toggleAll = () => {
     const next: Record<string, boolean> = {};
-    files.forEach((f) => { next[f.file_path] = !allExpanded; });
+    const willExpand = !allExpanded;
+    files.forEach((f) => { next[f.file_path] = willExpand; });
     setExpandedFiles(next);
   };
 
   const copyVisibleIssues = () => {
-    navigator.clipboard.writeText(buildCopyText(files, filters)).then(() => {
+    const text = buildCopyText(files, filters, hiddenCommentIds);
+    if (!text) {
+      setCopyStatus('empty');
+      window.setTimeout(() => setCopyStatus('idle'), 2000);
+      return;
+    }
+    navigator.clipboard.writeText(text).then(() => {
       setCopyStatus('copied');
       window.setTimeout(() => setCopyStatus('idle'), 2000);
     });
   };
 
   const navigateTo = (target: DiffNavTarget) => {
-    const next = new URLSearchParams();
-    next.set('to', target.to);
-    if (target.file) next.set('file', target.file);
-    setSearchParams(next);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('to', target.to);
+      if (target.file) next.set('file', target.file);
+      else next.delete('file');
+      return next;
+    });
   };
 
   // Single effect drives every scroll/expand from the URL's own state — it
@@ -483,7 +831,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
     ? `The AI provider returned an error for ${modelLabel}, so this review couldn't finish.`
     : data.message || 'The review did not complete.';
 
-  if (data.status === 'failed' && files.length === 0) {
+  if (data.status === 'failed' && enrichedFiles.length === 0) {
     return (
       <EmptyState
         icon={<Icons.Error />}
@@ -501,7 +849,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   const quiz = data.quiz || [];
   const isRunning = data.status === 'created' || data.status === 'in_progress';
 
-  if (files.length === 0) {
+  if (enrichedFiles.length === 0) {
     if (isRunning) {
       return (
         <EmptyState
@@ -517,7 +865,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
   return (
     <div className="flex items-start gap-4">
       <Sidebar
-        files={enrichedFiles}
+        files={sidebarFiles}
         hunkNav={hunkNav}
         activeFileId={activeFileId}
         filters={filters}
@@ -568,7 +916,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
         {/* Toolbar row (sort mode + Expand All) — NOT sticky, matching
             git-lrc: only IssueFilterBar itself is sticky (styles.css:4969),
             the Toolbar above it just scrolls away normally. */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-end gap-3">
           {canSortByRisk && (
             <div className="flex items-center gap-0.5 rounded-full border border-slate-700 bg-slate-900/80 p-0.5 text-xs">
               <span className="px-2 text-slate-500">Order By</span>
@@ -585,7 +933,7 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
               ))}
             </div>
           )}
-          <Button variant="outline" size="sm" onClick={toggleAll} className="ml-auto">
+          <Button variant="outline" size="sm" onClick={toggleAll}>
             {allExpanded ? 'Collapse All' : 'Expand All'}
           </Button>
         </div>
@@ -597,12 +945,34 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
           reviewId={reviewId}
           filters={filters}
           facets={facets}
-          onToggleSeverity={(v) => setFilters((f) => toggleSeverityFilter(f, v))}
-          onToggleConfidence={(v) => setFilters((f) => toggleConfidenceFilter(f, v))}
-          onToggleType={(v) => setFilters((f) => toggleTypeFilter(f, v))}
-          onToggleCategory={(v, children) => setFilters((f) => toggleCategoryFilter(f, v, children))}
-          onToggleSubcategory={(v) => setFilters((f) => toggleSubcategoryFilter(f, v))}
-          onReset={() => setFilters(createDefaultIssueFilters())}
+          deliveryControl={
+            deliveryCounts.hasAnyWithheld || deliveryView !== 'all'
+              ? {
+                  active: deliveryView,
+                  counts: { posted: deliveryCounts.posted, withheld: deliveryCounts.withheld },
+                  skipCount,
+                  onToggle: toggleDeliveryBucket,
+                  onClearSkip: clearSkipOnly,
+                }
+              : undefined
+          }
+          onToggleSeverity={(v) => updateFiltersInUrl((f) => toggleSeverityFilter(f, v))}
+          onToggleConfidence={(v) => updateFiltersInUrl((f) => toggleConfidenceFilter(f, v))}
+          onToggleType={(v) => updateFiltersInUrl((f) => toggleTypeFilter(f, v))}
+          onToggleCategory={(v, children) => updateFiltersInUrl((f) => toggleCategoryFilter(f, v, children))}
+          onToggleSubcategory={(v) => updateFiltersInUrl((f) => toggleSubcategoryFilter(f, v))}
+          onToggleTool={(v) => updateFiltersInUrl((f) => toggleToolFilter(f, v))}
+          onToggleTools={(values, active) => updateFiltersInUrl((f) => setToolsFilter(f, values, active))}
+          onReset={() =>
+            updateFilterViewInUrl((curr) => ({
+              ...curr,
+              deliveryView: 'all',
+              viewWithheld: false,
+              skipCount: 0,
+              filters: createDefaultIssueFilters(),
+              scopedPairs: [],
+            }))
+          }
           onCopyVisibleIssues={copyVisibleIssues}
           copyStatus={copyStatus}
         />
@@ -610,19 +980,21 @@ const DiffViewerPanel: React.FC<DiffViewerPanelProps> = ({
           <p className="text-xs text-slate-500">{data.excluded_files.length} file(s) excluded from review.</p>
         )}
         <div className="space-y-3">
-          {files.map((file) => (
-            <FileBlock
-              key={fileNavId(file)}
-              reviewId={reviewId}
-              file={file}
-              expanded={!!expandedFiles[file.file_path]}
-              onToggle={() => toggleFile(file.file_path)}
-              filters={filters}
-              baselineMs={baselineMsRef.current}
-              commentRenderTimes={commentRenderTimes}
-              onCommentRendered={recordCommentRendered}
-            />
-          ))}
+          <HiddenCommentsContext.Provider value={hiddenCommentsValue}>
+            {files.map((file) => (
+              <FileBlock
+                key={fileNavId(file)}
+                reviewId={reviewId}
+                file={file}
+                expanded={!!expandedFiles[file.file_path]}
+                onToggle={() => toggleFile(file.file_path)}
+                filters={filters}
+                baselineMs={baselineMsRef.current}
+                commentRenderTimes={commentRenderTimes}
+                onCommentRendered={recordCommentRendered}
+              />
+            ))}
+          </HiddenCommentsContext.Provider>
         </div>
       </div>
       <CommentNav comments={navComments} active onNavigate={jumpToComment} />

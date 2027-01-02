@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { appSumoTierLabel, isAppSumoPlanCode, useAppSumoOrgLicenseQuery } from '../../api/appsumo';
+import { isAppSumoPlanCode, useAppSumoOrgLicenseQuery } from '../../api/appsumo';
 import { Link, useNavigate } from 'react-router-dom';
 import classNames from 'classnames';
 import { Button, Icons } from '../UIPrimitives';
@@ -9,6 +9,7 @@ import { useSystemInfo } from '../../hooks/useSystemInfo';
 import { useOrgContext } from '../../hooks/useOrgContext';
 import { isCloudMode } from '../../utils/deploymentMode';
 import {
+    getPlanLabel,
     useBillingStatusQuery,
     useQuotaStatusQuery,
     useBillingUpgradeStatusQuery,
@@ -32,6 +33,9 @@ type NavbarBillingStatusResponse = {
         current_plan_code: string;
         billing_period_end?: string;
         loc_used_month: number;
+        tool_credits_used_month?: number;
+        tool_credits_limit_month?: number;
+        trial_readonly?: boolean;
         trial_active?: boolean;
         trial_ends_at?: string | null;
         trial_can_cancel?: boolean;
@@ -45,6 +49,7 @@ type NavbarBillingStatusResponse = {
     available_plans: Array<{
         plan_code: string;
         monthly_loc_limit: number;
+        monthly_tool_credits_limit?: number;
         trial_days?: number;
     }>;
 };
@@ -54,6 +59,7 @@ type NavbarQuotaStatusResponse = {
     envelope?: {
         usage_pct?: number;
         blocked?: boolean;
+        trial_readonly?: boolean;
         loc_used_month?: number;
         loc_limit_month?: number;
         billing_period_end?: string;
@@ -83,19 +89,6 @@ type NavbarUsageMembersResponse = {
         total_billable_loc?: number;
         usage_share_percent?: number;
     }>;
-};
-
-const planLabel = (planCode: string): string => {
-    const normalized = String(planCode || '').trim().toLowerCase();
-    if (normalized === 'free_30k' || normalized === 'free') return 'Free 30k';
-    if (normalized === 'team_32usd' || normalized === 'team') return 'Team 100k';
-    if (normalized === 'loc_200k') return 'Team 200k';
-    if (normalized === 'loc_400k') return 'Team 400k';
-    if (normalized === 'loc_800k') return 'Team 800k';
-    if (normalized === 'loc_1600k') return 'Team 1.6M';
-    if (normalized === 'loc_3200k') return 'Team 3.2M';
-    if (isAppSumoPlanCode(normalized)) return appSumoTierLabel(normalized);
-    return planCode || 'Plan';
 };
 
 const normalizePlanCode = (planCode?: string | null): string => {
@@ -154,8 +147,11 @@ type BillingChipState = {
     usagePct: number;
     customerState: string;
     blocked: boolean;
+    trialReadonly: boolean;
     locUsed: number;
     locLimit: number;
+    toolCreditsUsed: number;
+    toolCreditsLimit: number;
     resetAt: string;
     myUsageLoc: number;
     myOperationCount: number;
@@ -220,8 +216,11 @@ const BillingChip: React.FC = () => {
                 usagePct,
                 customerState: 'none',
                 blocked: Boolean(quota.envelope.blocked),
+                trialReadonly: Boolean(quota.envelope.trial_readonly),
                 locUsed,
                 locLimit,
+                toolCreditsUsed: 0,
+                toolCreditsLimit: 0,
                 resetAt: quota.envelope.billing_period_end ?? quota.envelope.reset_at ?? '',
                 myUsageLoc: Number(myUsage?.member?.total_billable_loc || 0),
                 myOperationCount: Number(myUsage?.member?.operation_count || 0),
@@ -246,6 +245,8 @@ const BillingChip: React.FC = () => {
         const plan = availablePlans.find((item) => item.plan_code === planCode);
         const locUsed = Number(billing.billing.loc_used_month || quota?.envelope?.loc_used_month || 0);
         const locLimit = Number(plan?.monthly_loc_limit || quota?.envelope?.loc_limit_month || 0);
+        const toolCreditsUsed = Number(billing.billing.tool_credits_used_month ?? 0);
+        const toolCreditsLimit = Number(billing.billing.tool_credits_limit_month ?? plan?.monthly_tool_credits_limit ?? 0);
 
         const fallbackPct = plan && plan.monthly_loc_limit > 0
             ? Math.min(100, Math.round((locUsed * 100) / Number(plan.monthly_loc_limit || 1)))
@@ -275,8 +276,11 @@ const BillingChip: React.FC = () => {
             usagePct: Math.max(0, Math.round(quota?.envelope?.usage_pct ?? fallbackPct)),
             customerState: String(upgrade?.request?.customer_state || 'none').trim().toLowerCase(),
             blocked: Boolean(quota?.envelope?.blocked),
+            trialReadonly: Boolean(quota?.envelope?.trial_readonly || billing.billing.trial_readonly),
             locUsed,
             locLimit,
+            toolCreditsUsed,
+            toolCreditsLimit,
             resetAt: String(billing.billing.billing_period_end || '').trim(),
             myUsageLoc: Number(myUsage?.member?.total_billable_loc || 0),
             myOperationCount: Number(myUsage?.member?.operation_count || 0),
@@ -325,26 +329,30 @@ const BillingChip: React.FC = () => {
     // nudge the first time they cross into warning/exhausted/blocked territory.
     useEffect(() => {
         if (!chip) return;
-        const level: 'blocked' | 'exhausted' | 'warning' | null = chip.blocked
-            ? 'blocked'
-            : chip.usagePct >= 100
-                ? 'exhausted'
-                : chip.usagePct >= 90
-                    ? 'warning'
-                    : null;
+        const level: 'trial-readonly' | 'blocked' | 'exhausted' | 'warning' | null = chip.trialReadonly
+            ? 'trial-readonly'
+            : chip.blocked
+                ? 'blocked'
+                : chip.usagePct >= 100
+                    ? 'exhausted'
+                    : chip.usagePct >= 90
+                        ? 'warning'
+                        : null;
 
-        (['blocked', 'exhausted', 'warning'] as const).forEach((l) => {
+        (['trial-readonly', 'blocked', 'exhausted', 'warning'] as const).forEach((l) => {
             if (l !== level) dispatch(dismissNotification(`quota-${l}`));
         });
         if (!level) return;
 
         const locLimitText = chip.locLimit > 0 ? chip.locLimit.toLocaleString() : 'N/A';
-        const messages: Record<'blocked' | 'exhausted' | 'warning', string> = {
+        const messages: Record<'trial-readonly' | 'blocked' | 'exhausted' | 'warning', string> = {
+            'trial-readonly': 'This organization is in trial read-only mode. Upgrade from Subscription Management to continue triggering reviews.',
             blocked: `Monthly LOC quota exceeded (${chip.locUsed.toLocaleString()} / ${locLimitText} LOC). Reviews are blocked until quota resets or you upgrade.`,
             exhausted: `You've used all ${locLimitText} LOC this month. Upgrade to continue reviewing without interruption.`,
             warning: `You've used ${chip.locUsed.toLocaleString()} of ${locLimitText} LOC (${chip.usagePct}%) this month.`,
         };
-        const titles: Record<'blocked' | 'exhausted' | 'warning', string> = {
+        const titles: Record<'trial-readonly' | 'blocked' | 'exhausted' | 'warning', string> = {
+            'trial-readonly': 'Trial Read-Only Active',
             blocked: 'Quota Exceeded',
             exhausted: 'Monthly Limit Reached',
             warning: 'LOC Usage Nearing Limit',
@@ -419,7 +427,7 @@ const BillingChip: React.FC = () => {
                 onFocus={openPopup}
                 onBlur={closePopupSoon}
             >
-                {loading ? 'Billing...' : chip ? (chip.trialActive ? `Trial ${chip.trialDaysLeft ?? '?'}d left` : `${planLabel(chip.planCode)} ${chip.usagePct}%${appSumoAllowanceUsedUp ? ' · own AI key' : ''}`) : 'Billing'}
+                {loading ? 'Billing...' : chip ? (chip.trialActive ? `Trial ${chip.trialDaysLeft ?? '?'}d left` : `${getPlanLabel(chip.planCode, { compact: true })} ${chip.usagePct}%${appSumoAllowanceUsedUp ? ' · own AI key' : ''}`) : 'Billing'}
             </button>
             {chip && isOpen && (
                 <div className="pointer-events-auto absolute left-1/2 top-full z-[110] mt-1 w-80 -translate-x-1/2 rounded-lg border border-slate-600 bg-slate-900/95 p-3 opacity-100 transition-all duration-150">
@@ -445,11 +453,15 @@ const BillingChip: React.FC = () => {
                         </div>
                     )}
                     {/* LOC Warning / Blocked Banner */}
-                    {chip.blocked && (
+                    {(chip.trialReadonly || chip.blocked) && (
                         <div className="mt-2 rounded bg-red-950/60 border border-red-500/60 p-2 text-[11px]">
-                            <p className="text-red-200 font-semibold">⛔ Monthly LOC Quota Exceeded</p>
+                            <p className="text-red-200 font-semibold">
+                                {chip.trialReadonly ? '⛔ Trial Read-Only Active' : '⛔ Monthly LOC Quota Exceeded'}
+                            </p>
                             <p className="text-red-300/90 mt-0.5">
-                                You've used {chip.locUsed.toLocaleString()} of {chip.locLimit > 0 ? chip.locLimit.toLocaleString() : 'N/A'} LOC. Reviews are blocked until quota resets.
+                                {chip.trialReadonly
+                                    ? 'This organization is in trial read-only mode. Upgrade from Subscription Management to continue triggering reviews.'
+                                    : `You've used ${chip.locUsed.toLocaleString()} of ${chip.locLimit > 0 ? chip.locLimit.toLocaleString() : 'N/A'} LOC. Reviews are blocked until quota resets.`}
                             </p>
                             <div className="mt-2 flex items-center gap-2">
                                 {isCloudMode() && (
@@ -528,7 +540,7 @@ const BillingChip: React.FC = () => {
                     <div className="mt-2 grid grid-cols-2 gap-2 text-[11px]">
                         <div className="rounded bg-slate-800/70 border border-slate-700 p-2">
                             <p className="text-slate-400">Plan</p>
-                            <p className="text-slate-100 font-medium">{planLabel(chip.planCode)}</p>
+                            <p className="text-slate-100 font-medium">{getPlanLabel(chip.planCode)}</p>
                         </div>
                         <div className="rounded bg-slate-800/70 border border-slate-700 p-2">
                             <p className="text-slate-400">Org Usage</p>
@@ -549,6 +561,14 @@ const BillingChip: React.FC = () => {
                                 </>
                             )}
                         </div>
+                        {cloudMode && !chip.isFreePlan && chip.toolCreditsLimit > 0 && (
+                            <div className="col-span-2 rounded bg-slate-800/70 border border-slate-700 p-2 flex items-center justify-between gap-2">
+                                <p className="text-slate-400">SAST Tools Credits</p>
+                                <p className="text-slate-100 font-medium tabular-nums">
+                                    {chip.toolCreditsUsed.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} / {chip.toolCreditsLimit.toLocaleString()} credits
+                                </p>
+                            </div>
+                        )}
                     </div>
                     {appSumoAllowanceKnown && (
                         <div className={classNames(
@@ -684,12 +704,14 @@ export const Navbar: React.FC<NavbarProps> = ({ title, activePage = 'dashboard',
     // Conditionally include test middleware link based on dev mode
     const navLinks = isDevMode ? [...filteredBaseLinks, testNavLink] : filteredBaseLinks;
 
+    const isPaidPlan = Boolean(currentOrg?.plan_type && currentOrg.plan_type !== 'free' && currentOrg.plan_type !== 'free_30k');
     const megaMenuContext: MegaMenuContext = {
         isSuperAdmin,
         hasOrg: Boolean(currentOrg),
         orgRole: currentOrg?.role,
         isDevMode,
         hasGitHubApp,
+        isPaidPlan,
     };
 
     const filteredMegaMenuSections = buildMegaMenuSections()

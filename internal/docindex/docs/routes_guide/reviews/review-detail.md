@@ -31,6 +31,12 @@ Any authenticated org member; the review must belong to their org
 - View the commits included in this review (up to a preview limit, expandable),
   each with a one-line commit message underneath (truncated with a hover
   tooltip for the full text when available).
+- Expand the **Tools** readout on the right side of the header bar (`15 Tools · N findings`)
+  to inspect the active SAST configuration sources (**Org Settings**, **Repo UI**,
+  and/or **`.lrc/policy/sast.toml`**, noting which changed most recently on conflicts)
+  plus the tools breakdown grouped by status (**Failed**, **In Progress**, **With Findings**,
+  and **Clean**) with each tool's credit cost and finding count (paginated at 15 tools per page
+  when more than 15 run).
 - Navigate back to the reviews list.
 - The info bar shows a live-ticking **Elapsed** stat next to Last activity
   while a review is running, and the **Events** tab label carries a live
@@ -41,9 +47,19 @@ Any authenticated org member; the review must belong to their org
   tabs (shown until you enable notifications or close it; it never
   auto-dismisses) — see [Settings → Notifications](../settings/notifications.md).
 - Switch between the Findings/Accounting/Events/Auto Approve tabs — the
-  current tab is kept in the URL (`?tab=...`), so reloading the page or
+  page opens directly on **Findings** (even while `in_progress` or `failed`),
+  and the current tab is kept in the URL (`?tab=...`), so reloading the page or
   sharing the link lands back on the same tab, and the browser Back/Forward
   buttons step through tab switches.
+- Collapse or expand the summary panel (`Slides` / `Text` / `Quiz`) using the
+  **Hide Summary** / **Show Summary** button.
+- Filter findings in **Issue Filters** by severity, confidence, type,
+  classification, source (`AI Review` / `SAST Tools`), and — when withheld
+  comments exist on the review — **Comment Status** (**Posted to PR** /
+  **Withheld**). Use **Reset Filters** to restore all filters and comment
+  status chips, and **Copy Visible Issues** (shows **No Visible Issues** if
+  none remain) to copy unhidden visible findings; hiding individual comment
+  cards excludes them from all counts and from copying.
 - While a review is still running, the Findings tab's "Review in progress"
   banner shows a time-to-first-comment readout — "Elapsed Xs • waiting for
   first result" before anything has streamed in, then "First result in Xs •
@@ -122,7 +138,7 @@ The **Share** button in the page header opens a dialog with two choices under
 Public links:
 
 - Any org member can create one. It never expires unless you choose an expiry
-  (1, 7, 30 or 90 days) or the organization has a default.
+  (`1d`, `7d`, `30d`, `90d`, or `Never`) or the organization has a default.
 - Active links are listed with their URL (**Copy link**, open), creator, expiry
   and view count. Members can **Revoke** their own links; owners can revoke any.
 - Choosing "Sign-in required" does not revoke public links; the dialog says how

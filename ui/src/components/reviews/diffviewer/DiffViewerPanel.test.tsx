@@ -313,3 +313,144 @@ describe('DiffViewerPanel - failed review notice', () => {
     expect(onViewFailureDetail).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('DiffViewerPanel - delivery toggles, SAST batch toggle, and diff visibility', () => {
+  beforeEach(() => {
+    mockGetDiffReview.mockReset();
+    mockGetReviewEvents.mockReset();
+    mockGetReviewEvents.mockResolvedValue({ events: [] });
+  });
+
+  const sampleReview: DiffReviewStatusResponse = {
+    status: 'completed',
+    review_id: '20756',
+    files: [
+      {
+        file_path: 'src/auth.py',
+        hunks: [],
+        comments: [
+          { line: 1, content: 'AI posted issue', severity: 'warning', source: 'ai', delivery_status: 'posted' },
+          { line: 2, content: 'Bandit withheld issue', severity: 'critical', tool_name: 'bandit', tool_category: 'Security Scanning', source: 'tool', delivery_status: 'withheld' },
+          { line: 3, content: 'Eslint withheld issue', severity: 'warning', tool_name: 'eslint', tool_category: 'Code Quality', source: 'tool', delivery_status: 'withheld' },
+        ],
+      },
+    ],
+  };
+
+  it('allows deselecting both Posted and Withheld while keeping diff files and Reset Filters visible', async () => {
+    mockGetDiffReview.mockResolvedValue(sampleReview);
+    renderPanel(20756);
+
+    expect(await screen.findByText('3 issues visible')).toBeInTheDocument();
+    expect(screen.getAllByText('src/auth.py').length).toBeGreaterThan(0);
+
+    // Deselect Posted -> only Withheld (2 issues)
+    act(() => {
+      screen.getByRole('button', { name: /Posted/i }).click();
+    });
+    expect(await screen.findByText('2 issues visible')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Reset Filters/i })).toBeInTheDocument();
+
+    // Deselect Withheld -> both deselected (0 issues), diff file still visible!
+    act(() => {
+      screen.getByRole('button', { name: /Withheld/i }).click();
+    });
+    expect(await screen.findByText('0 issues visible')).toBeInTheDocument();
+    expect(screen.getAllByText('src/auth.py').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: /Reset Filters/i })).toBeInTheDocument();
+
+    // Reset Filters restores all 3 issues
+    act(() => {
+      screen.getByRole('button', { name: /Reset Filters/i }).click();
+    });
+    expect(await screen.findByText('3 issues visible')).toBeInTheDocument();
+  });
+
+  it('disables all SAST tools together when clicking SAST Tools', async () => {
+    mockGetDiffReview.mockResolvedValue(sampleReview);
+    renderPanel(20756);
+
+    expect(await screen.findByText('3 issues visible')).toBeInTheDocument();
+    act(() => {
+      screen.getByRole('button', { name: /SAST Tools/i }).click();
+    });
+
+    expect(await screen.findByText('1 of 3 visible')).toBeInTheDocument();
+  });
+
+  it('preserves active ?hide= filters when clicking Next in CommentNav', async () => {
+    mockGetDiffReview.mockResolvedValue(sampleReview);
+    renderPanel(20756);
+
+    expect(await screen.findByText('3 issues visible')).toBeInTheDocument();
+
+    // Disable Critical -> 2 of 3 visible; Withheld count updates from 2 to 1
+    act(() => {
+      screen.getByRole('button', { name: /Critical/i }).click();
+    });
+    expect(await screen.findByText('2 of 3 visible')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Withheld/i })).toHaveTextContent('1');
+
+    // Click Next in CommentNav -> filter must stay 2 of 3 visible (not reset to 3)
+    act(() => {
+      screen.getByTitle(/Next comment/i).click();
+    });
+    expect(await screen.findByText('2 of 3 visible')).toBeInTheDocument();
+  });
+
+  it('excludes hidden comments from Copy Visible Issues', async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    mockGetDiffReview.mockResolvedValue({
+      ...sampleReview,
+      files: [
+        {
+          ...sampleReview.files![0],
+          hunks: [
+            {
+              old_start_line: 1,
+              old_line_count: 1,
+              new_start_line: 1,
+              new_line_count: 3,
+              content: '+x = 1\n+y = 2\n+z = 3',
+            },
+          ],
+        },
+      ],
+    });
+    renderPanel(20756);
+
+    expect(await screen.findByText('AI posted issue')).toBeInTheDocument();
+
+    // Hide the first comment ("AI posted issue") -> filter & comment counts drop from 3 to 2
+    const hideButtons = screen.getAllByTitle('Hide this comment');
+    act(() => {
+      hideButtons[0].click();
+    });
+    expect(await screen.findByText('Comment hidden')).toBeInTheDocument();
+    expect(screen.getByText('2 issues visible')).toBeInTheDocument();
+
+    // Copy Visible Issues must exclude the hidden comment
+    act(() => {
+      screen.getByTitle('Copy all visible issues to clipboard').click();
+    });
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copied = writeText.mock.calls[0][0] as string;
+    expect(copied).not.toContain('AI posted issue');
+    expect(copied).toContain('Bandit withheld issue');
+    expect(copied).toContain('Eslint withheld issue');
+
+    // Hide remaining 2 comments -> 0 issues visible, Copy shows "No Visible Issues"
+    screen.getAllByTitle('Hide this comment').forEach((btn) => {
+      act(() => {
+        btn.click();
+      });
+    });
+    expect(await screen.findByText('0 issues visible')).toBeInTheDocument();
+    act(() => {
+      screen.getByTitle('Copy all visible issues to clipboard').click();
+    });
+    expect(await screen.findByRole('button', { name: /No Visible Issues/i })).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledTimes(1);
+  });
+});

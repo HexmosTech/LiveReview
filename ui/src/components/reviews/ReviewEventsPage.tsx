@@ -46,8 +46,33 @@ export default function ReviewEventsPage({
   const [events, setEvents] = useState<ReviewEvent[]>(initialEvents);
   // displayCount tracks original historical count from meta.count (restored from compaction marker)
   const [displayCount, setDisplayCount] = useState<number>(initialEventCount ?? initialEvents.length);
-  const [isPolling, setIsPolling] = useState(true); // Default to ON
   const [lastEventCount, setLastEventCount] = useState(initialEvents.length);
+
+  // Sync events when ReviewDetail loads or updates initialEvents asynchronously after mount.
+  useEffect(() => {
+    if (initialEvents.length === 0) return;
+    setEvents((prev) => (initialEvents.length > prev.length ? initialEvents : prev));
+    setLastEventCount((prev) => (initialEvents.length > prev ? initialEvents.length : prev));
+    setDisplayCount((prev) => {
+      const nextCount = initialEventCount ?? initialEvents.length;
+      return nextCount > prev ? nextCount : prev;
+    });
+  }, [initialEvents, initialEventCount]);
+
+  const isTerminalStatus = reviewStatus === 'completed' || reviewStatus === 'failed';
+  const [isPolling, setIsPolling] = useState(!isTerminalStatus);
+  const isTerminalRef = useRef(isTerminalStatus);
+  isTerminalRef.current = isTerminalStatus;
+
+  useEffect(() => {
+    if (isTerminalStatus) {
+      setIsPolling(false);
+      if (pollingTimeoutRef.current) {
+        clearTimeout(pollingTimeoutRef.current);
+        pollingTimeoutRef.current = null;
+      }
+    }
+  }, [isTerminalStatus]);
   // "Tail Log" (ported UX from git-lrc's local review UI Toolbar.js): when on,
   // the raw log view becomes a fixed-height scrollable pane that auto-scrolls
   // to the bottom on every new event; when off, it reads like a normal page.
@@ -112,7 +137,7 @@ export default function ReviewEventsPage({
 
   // Polling mechanism with smooth updates
   const pollForUpdates = async () => {
-    if (!isPolling) {
+    if (!isPolling || isTerminalRef.current) {
       console.log(`[ReviewEventsPage] Polling stopped`);
       return;
     }
@@ -198,7 +223,7 @@ export default function ReviewEventsPage({
     }
 
     // Schedule next poll
-    if (isPolling) {
+    if (isPolling && !isTerminalRef.current) {
       console.log(`[ReviewEventsPage] Scheduling next poll in ${pollingInterval}ms`);
       pollingTimeoutRef.current = setTimeout(pollForUpdates, pollingInterval);
     } else {
@@ -209,7 +234,7 @@ export default function ReviewEventsPage({
   useEffect(() => {
     console.log(`[ReviewEventsPage] Polling effect triggered. isPolling: ${isPolling}, reviewId: ${reviewId}`);
     
-    if (isPolling) {
+    if (isPolling && !isTerminalRef.current) {
       console.log(`[ReviewEventsPage] Starting polling with ${pollingInterval}ms interval`);
       pollForUpdates();
     }

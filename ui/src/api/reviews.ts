@@ -1,4 +1,5 @@
 import apiClient from './apiClient';
+import { formatDistanceToNow } from 'date-fns';
 import {
   Review,
   ReviewsListResponse,
@@ -177,15 +178,36 @@ export const getDiffReview = async (reviewId: number): Promise<DiffReviewStatusR
   }
 };
 
+export interface PostRemainingCommentsResponse {
+  status: 'queued' | 'nothing_withheld';
+  review_id: number;
+  review_url: string;
+  withheld_count: number;
+  total_comments: number;
+  already_posted_count: number;
+}
+
+export const postRemainingReviewComments = async (
+  reviewId: number
+): Promise<PostRemainingCommentsResponse> => {
+  return await apiClient.post<PostRemainingCommentsResponse>(
+    `/api/v1/reviews/${reviewId}/comments/post-remaining`,
+    {}
+  );
+};
+
 /**
  * Get the blast-radius report for a review (uploaded by git-lrc or computed by
  * the server-side job), or a "skipped" notice. A 404 means "nothing to show".
  * @param reviewId The ID of the review
  * @returns Promise with the blast radius report
  */
-export const getBlastRadiusReport = async (reviewId: number): Promise<BlastRadiusReport | BlastRadiusSkipped> => {
+export const getBlastRadiusReport = async (
+  reviewId: number,
+  signal?: AbortSignal,
+): Promise<BlastRadiusReport | BlastRadiusSkipped> => {
   try {
-    return await apiClient.get<BlastRadiusReport | BlastRadiusSkipped>(`/api/v1/diff-review/${reviewId}/artifacts/blast-radius`);
+    return await apiClient.get<BlastRadiusReport | BlastRadiusSkipped>(`/api/v1/diff-review/${reviewId}/artifacts/blast-radius`, { signal });
   } catch (error) {
     console.error('Error fetching blast radius report:', error);
     throw error;
@@ -215,28 +237,11 @@ export const getReviewCommits = async (reviewId: number): Promise<ReviewCommitsR
  * Format relative time from timestamp
  */
 export function formatRelativeTime(timestamp: string): string {
-  const now = new Date();
-  const time = new Date(timestamp);
-  const diffMs = now.getTime() - time.getTime();
-  
-  if (diffMs < 0) return 'In the future'; // Handle edge case
-  
-  const diffSeconds = Math.floor(diffMs / 1000);
-  const diffMinutes = Math.floor(diffSeconds / 60);
-  const diffHours = Math.floor(diffMinutes / 60);
-  const diffDays = Math.floor(diffHours / 24);
-  const diffWeeks = Math.floor(diffDays / 7);
-  const diffMonths = Math.floor(diffDays / 30);
-  const diffYears = Math.floor(diffDays / 365);
-
-  if (diffSeconds < 30) return 'Just now';
-  if (diffSeconds < 60) return `${diffSeconds}s ago`;
-  if (diffMinutes < 60) return `${diffMinutes}m ago`;
-  if (diffHours < 24) return `${diffHours}h ago`;
-  if (diffDays < 7) return `${diffDays}d ago`;
-  if (diffWeeks < 4) return `${diffWeeks}w ago`;
-  if (diffMonths < 12) return `${diffMonths}mo ago`;
-  return `${diffYears}y ago`;
+  try {
+    return formatDistanceToNow(new Date(timestamp), { addSuffix: true });
+  } catch {
+    return timestamp;
+  }
 }
 
 /**

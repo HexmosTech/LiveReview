@@ -590,27 +590,22 @@ func (p *BitbucketProvider) PostComment(ctx context.Context, mrID string, commen
 	return p.postGeneralComment(ctx, workspace, repo, prNumber, comment)
 }
 
-// formatBitbucketComment formats a comment for Bitbucket, including severity and suggestions.
+// formatBitbucketComment formats a comment for Bitbucket, including severity, tool, SAST category, and suggestions.
 func formatBitbucketComment(comment *models.ReviewComment) string {
-	body := comment.Content
-	if comment.Severity != "" {
-		body = fmt.Sprintf("**Severity: %s**\n\n%s", comment.Severity, body)
-	}
-	if len(comment.Suggestions) > 0 {
-		body += "\n\n**Suggestions:**\n"
-		for i, s := range comment.Suggestions {
-			body += fmt.Sprintf("%d. %s\n", i+1, s)
-		}
-	}
-	return body
+	return providers.FormatCommentWithHeader(comment, comment.Content, comment.Suggestions, false)
 }
 
 func (p *BitbucketProvider) postGeneralComment(ctx context.Context, workspace, repo, prNumber string, comment *models.ReviewComment) error {
 	apiURL := fmt.Sprintf("https://api.bitbucket.org/2.0/repositories/%s/%s/pullrequests/%s/comments", workspace, repo, prNumber)
 
+	body := formatBitbucketComment(comment)
+	if comment.FilePath != "" && comment.Line > 0 {
+		body = fmt.Sprintf("**File: `%s` (line %d)**\n\n%s", comment.FilePath, comment.Line, body)
+	}
+
 	payload := map[string]interface{}{
 		"content": map[string]string{
-			"raw": formatBitbucketComment(comment),
+			"raw": body,
 		},
 	}
 

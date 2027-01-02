@@ -89,6 +89,9 @@ type DashboardData struct {
 	// IssueTreemap — precomputed category→subcategory→count tree for the treemap widget (see collectIssueTreemap).
 	IssueTreemap json.RawMessage `json:"issue_treemap,omitempty"`
 
+	// SastTools — precomputed SAST tool config and accumulated runs/findings/credits (see collectSastTools).
+	SastTools json.RawMessage `json:"sast_tools,omitempty"`
+
 	// Last updated timestamp
 	LastUpdated time.Time `json:"last_updated"`
 }
@@ -120,8 +123,8 @@ type SystemStatus struct {
 }
 
 const (
-	dashboardCacheTTL         = 5 * time.Minute
-	dashboardRefreshInterval  = 5 * time.Minute
+	dashboardCacheTTL         = 2 * time.Minute
+	dashboardRefreshInterval  = 2 * time.Minute
 	dashboardDBQueryTimeout   = 15 * time.Second
 	dashboardLockReleaseAfter = 2 * time.Second
 	dashboardTriggerStartup   = "startup"
@@ -191,6 +194,7 @@ type DashboardManager struct {
 
 	// cacheStore is the read/write layer for dashboard_cache; nil is treated as "no row yet"/"nothing to do".
 	cacheStore *dashboard.CacheStore
+	isCloud    bool
 
 	refreshInProgress atomic.Bool
 	refreshCycleID    uint64
@@ -206,6 +210,7 @@ func NewDashboardManager(db *sql.DB, lockStore dashboardLeaderLockStore, cacheSt
 		cache:      make(map[int64]DashboardData),
 		lockStore:  lockStore,
 		cacheStore: cacheStore,
+		isCloud:    getDeploymentConfig().IsCloud,
 		instance:   dashboardInstanceID(),
 		logLevel:   parseDashboardLogLevel(os.Getenv("DASHBOARD_LOG_LEVEL")),
 	}
@@ -406,6 +411,9 @@ func (dm *DashboardManager) updateDashboardData(ctx context.Context, trigger str
 		}
 		if err := dm.refreshAllIssueTreemap(ctx, orgIDs); err != nil {
 			dm.logErrorf("[dashboard_cache] issue_treemap refresh failed cycle=%d trigger=%s err=%v", cycleID, trigger, err)
+		}
+		if err := dm.refreshAllSastTools(ctx, orgIDs); err != nil {
+			dm.logErrorf("[dashboard_cache] sast_tools refresh failed cycle=%d trigger=%s err=%v", cycleID, trigger, err)
 		}
 	}
 
@@ -903,9 +911,9 @@ func (s *Server) GetDashboardData(c echo.Context) error {
 	// a disjoint json.RawMessage field and none reads another's output, so run them concurrently
 	// against their own local struct rather than paying four sequential DB round trips.
 	reqCtx := c.Request().Context()
-	var reviewLayersData, systemOverviewData, peopleData, issueTreemapData DashboardData
+	var reviewLayersData, systemOverviewData, peopleData, issueTreemapData, sastToolsData DashboardData
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(5)
 
 	go func() {
 		defer wg.Done()
@@ -931,12 +939,19 @@ func (s *Server) GetDashboardData(c echo.Context) error {
 			log.Printf("Error collecting issue_treemap for org %d: %v", orgID, err)
 		}
 	}()
+	go func() {
+		defer wg.Done()
+		if err := s.dashboardManager.collectSastTools(reqCtx, &sastToolsData, orgID); err != nil {
+			log.Printf("Error collecting sast_tools for org %d: %v", orgID, err)
+		}
+	}()
 	wg.Wait()
 
 	data.ReviewLayers = reviewLayersData.ReviewLayers
 	data.SystemOverview = systemOverviewData.SystemOverview
 	data.People = peopleData.People
 	data.IssueTreemap = issueTreemapData.IssueTreemap
+	data.SastTools = sastToolsData.SastTools
 
 	return c.JSON(http.StatusOK, data)
 }
@@ -994,6 +1009,13 @@ func (s *Server) RefreshDashboardData(c echo.Context) error {
 			log.Printf("Error refreshing issue_treemap for org %d: %v", orgID, err)
 		} else {
 			response["issue_treemap"] = issueTreemap
+		}
+
+		sastTools, err := s.dashboardManager.RefreshOrgSastTools(c.Request().Context(), orgID)
+		if err != nil {
+			log.Printf("Error refreshing sast_tools for org %d: %v", orgID, err)
+		} else {
+			response["sast_tools"] = sastTools
 		}
 	}
 

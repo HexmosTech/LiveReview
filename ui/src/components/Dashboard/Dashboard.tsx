@@ -30,6 +30,7 @@ type DashboardBillingStatusResponse = {
     billing: {
         current_plan_code: string;
         loc_used_month: number;
+        trial_readonly?: boolean;
         trial_active?: boolean;
         trial_ends_at?: string | null;
         trial_eligibility?: {
@@ -172,7 +173,7 @@ export const Dashboard: React.FC = () => {
             locLimit,
             usagePct: Math.max(0, Math.round(quota?.envelope?.usage_pct ?? fallbackPct)),
             blocked: Boolean(quota?.envelope?.blocked),
-            trialReadonly: Boolean(quota?.envelope?.trial_readonly),
+            trialReadonly: Boolean(quota?.envelope?.trial_readonly || billing.billing.trial_readonly),
             trialActive: Boolean(billing.billing.trial_active),
             trialEndsAt: String(billing.billing.trial_ends_at || '').trim(),
             trialEligibleForFirstPaidPurchase: Boolean(billing.billing.trial_eligibility?.eligible),
@@ -216,13 +217,17 @@ export const Dashboard: React.FC = () => {
         <div className="min-h-screen">
             <main className="container mx-auto px-4 py-8">
                 {/* LOC Quota Warning/Blocked Banners */}
-                {billingInsight && billingInsight.blocked && (
+                {billingInsight && (billingInsight.trialReadonly || billingInsight.blocked) && (
                     <Alert variant="error" className="mb-4">
                         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                             <div>
-                                <span className="font-semibold text-red-100">⛔ Monthly LOC Quota Exceeded</span>
+                                <span className="font-semibold text-red-100">
+                                    {billingInsight.trialReadonly ? '⛔ Trial Read-Only Active' : '⛔ Monthly LOC Quota Exceeded'}
+                                </span>
                                 <span className="text-sm text-red-200 ml-2">
-                                    ({billingInsight.locUsed.toLocaleString()} / {billingInsight.locLimit > 0 ? billingInsight.locLimit.toLocaleString() : 'N/A'} LOC). Reviews are blocked until quota resets or you upgrade.
+                                    {billingInsight.trialReadonly
+                                        ? 'This organization is in trial read-only mode. Upgrade from Subscription Management to continue triggering reviews.'
+                                        : `(${billingInsight.locUsed.toLocaleString()} / ${billingInsight.locLimit > 0 ? billingInsight.locLimit.toLocaleString() : 'N/A'} LOC). Reviews are blocked until quota resets or you upgrade.`}
                                 </span>
                             </div>
                             {isCloudMode() && (

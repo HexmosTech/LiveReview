@@ -9,6 +9,7 @@ export type MegaMenuContext = {
     isDevMode: boolean;
     // The org has a LiveReview GitHub App connection (Cloud "Continue with GitHub").
     hasGitHubApp?: boolean;
+    isPaidPlan?: boolean;
 };
 
 export type MegaMenuLinkNode = {
@@ -242,8 +243,10 @@ export const buildMegaMenuSections = (): MegaMenuSection[] => [
                 link('View Learnings', React.createElement(Icons.List), '/settings#learnings', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
                 link('Auto Approve Policies', React.createElement(Icons.Success), '/settings#auto-approve', (ctx) => ctx.isSuperAdmin || ctx.orgRole === 'owner'),
                 link('Security Standards (OWASP, PCI DSS, ...)', React.createElement(Icons.Success), '/settings#security-standards', (ctx) => ctx.isSuperAdmin || ctx.orgRole === 'owner'),
+                link('PR Comments', React.createElement(Icons.List), '/settings#pr-comments', (ctx) => ctx.isSuperAdmin || ctx.orgRole === 'owner'),
                 link('Review Performance', React.createElement(Icons.Clock), '/settings#review-performance', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),
                 link('Review Sharing Links', React.createElement(Icons.Share), '/settings#sharing', (ctx) => ctx.isSuperAdmin || ctx.orgRole === 'owner'),
+                link('SAST Tools', React.createElement(Icons.Tools), '/settings#sast-tools', (ctx) => isCloudMode() && Boolean(ctx.isPaidPlan) && (ctx.isSuperAdmin || ctx.orgRole === 'owner')),
             ], React.createElement(Icons.AI)),
             group('Manage API Access', [
                 link('Manage API Keys', React.createElement(Icons.Settings), '/settings#api-keys', (ctx) => ctx.isSuperAdmin || ctx.hasOrg),

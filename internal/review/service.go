@@ -14,6 +14,7 @@ import (
 	"github.com/livereview/internal/ai"
 	"github.com/livereview/internal/aidefault"
 	"github.com/livereview/internal/batch"
+	"github.com/livereview/internal/commentpolicy"
 	"github.com/livereview/internal/logging"
 	"github.com/livereview/internal/lrcconfig"
 	"github.com/livereview/internal/lrcfetch"
@@ -71,11 +72,26 @@ type ReviewRequest struct {
 	// Callers don't need to pre-trim this: prompts.BuildRepoRulesSection
 	// trims it (and omits the section entirely if it's blank).
 	RepoRules string
-
 	// Security carries the security standards enabled for this review's
 	// org/repo and a CWE->controls resolver (see internal/securitystandards).
 	// Nil means no standards checks.
 	Security *models.SecurityContext `json:"-"`
+
+	// DeferCompletionEvents skips emitting terminal completion events from ProcessReview when
+	// an outer orchestrator (ProcessManualReviewWithTools) awaits inline SAST tools first.
+	DeferCompletionEvents bool `json:"-"`
+
+	// DeferInlinePosting skips posting inline comments inside ProcessReview so the outer
+	// orchestrator can merge AI + SAST findings, apply the withholding policy once, save in
+	// priority order, and post up to cap in a single pass.
+	DeferInlinePosting bool `json:"-"`
+
+	// CommentPolicy controls PR inline comment withholding for this review.
+	// Nil disables withholding.
+	CommentPolicy *commentpolicy.Policy `json:"-"`
+
+	// LiveReviewBaseURL is the frontend base URL used to link withheld findings back to LiveReview.
+	LiveReviewBaseURL string `json:"-"`
 }
 
 type AIStageUsage struct {
@@ -204,9 +220,10 @@ func (s *Service) ProcessReview(ctx context.Context, request ReviewRequest) *Rev
 	reviewCtx, cancel := context.WithTimeout(ctx, s.config.ReviewTimeout)
 	defer cancel()
 
-	// Step 1: Create provider unless preloaded changes are supplied
+	// Step 1: Create provider if provider is configured and not CLI (or if preloaded changes are missing)
 	var provider providers.Provider
-	if request.PreloadedChanges == nil {
+	shouldCreateProvider := request.Provider.Type != "" && request.Provider.Type != "cli"
+	if shouldCreateProvider || request.PreloadedChanges == nil {
 		if s.logger != nil {
 			s.logger.LogSection("PROVIDER CREATION")
 			s.logger.Log("Creating %s provider...", request.Provider.Type)
@@ -217,7 +234,9 @@ func (s *Service) ProcessReview(ctx context.Context, request ReviewRequest) *Rev
 			if s.logger != nil {
 				s.logger.LogError("Provider creation failed", err)
 				s.logger.EmitStageError("Preparation", err)
-				s.logger.EmitReviewFailure(err)
+				if !request.DeferCompletionEvents {
+					s.logger.EmitReviewFailure(err)
+				}
 			}
 			result.Error = fmt.Errorf("failed to create provider: %w", err)
 			result.Duration = time.Since(start)
@@ -241,7 +260,9 @@ func (s *Service) ProcessReview(ctx context.Context, request ReviewRequest) *Rev
 		if s.logger != nil {
 			s.logger.LogError("AI provider creation failed", err)
 			s.logger.EmitStageError("Preparation", err)
-			s.logger.EmitReviewFailure(err)
+			if !request.DeferCompletionEvents {
+				s.logger.EmitReviewFailure(err)
+			}
 		}
 		result.Error = fmt.Errorf("failed to create AI provider: %w", err)
 		result.Duration = time.Since(start)
@@ -263,7 +284,9 @@ func (s *Service) ProcessReview(ctx context.Context, request ReviewRequest) *Rev
 		if s.logger != nil {
 			s.logger.LogError("Review workflow execution failed", err)
 			s.logger.EmitStageError("Analysis", err)
-			s.logger.EmitReviewFailure(err)
+			if !request.DeferCompletionEvents {
+				s.logger.EmitReviewFailure(err)
+			}
 		}
 		result.Error = err
 		result.Duration = time.Since(start)
@@ -317,6 +340,13 @@ func (s *Service) ProcessReview(ctx context.Context, request ReviewRequest) *Rev
 			s.logger.Log("Skipping external provider posting for CLI diffs")
 			s.logger.EmitStageCompleted("Artifact Generation", "Results stored for CLI diff review")
 		}
+	} else if request.DeferInlinePosting {
+		if s.logger != nil {
+			s.logger.LogSection("RESULTS POSTING")
+			s.logger.EmitStageStarted("Artifact Generation")
+			s.logger.Log("Deferring inline PR posting until AI and SAST comments are merged")
+			s.logger.EmitStageCompleted("Artifact Generation", "Waiting to merge AI and SAST results before posting")
+		}
 	} else {
 		if s.logger != nil {
 			s.logger.LogSection("RESULTS POSTING")
@@ -334,7 +364,7 @@ func (s *Service) ProcessReview(ctx context.Context, request ReviewRequest) *Rev
 		}
 		if provider == nil {
 			err := fmt.Errorf("provider is nil; cannot post results")
-			if s.logger != nil {
+			if s.logger != nil && !request.DeferCompletionEvents {
 				s.logger.EmitReviewFailure(err)
 			}
 			result.Error = err
@@ -344,7 +374,7 @@ func (s *Service) ProcessReview(ctx context.Context, request ReviewRequest) *Rev
 		// Five minutes leaves room for rate-limit waits (the review job itself has ten).
 		postCtx, postCancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer postCancel()
-		if perr := s.postReviewResults(postCtx, provider, postingID, reviewData.Result); perr != nil {
+		if perr := s.postReviewResults(postCtx, provider, postingID, reviewData.Result, request.CommentPolicy, request.ReviewID, request.LiveReviewBaseURL, request.DeferCompletionEvents); perr != nil {
 			// The review is done; only delivery to the PR fell short. Keep the findings (shown in LiveReview) instead
 			// of throwing the whole review away as failed: a failed first review is the worst first impression.
 			result.CommentsNotPosted = perr.Error()
@@ -398,7 +428,9 @@ func (s *Service) ProcessReview(ctx context.Context, request ReviewRequest) *Rev
 		s.logger.Log("  Comments posted: %d", result.CommentsCount)
 		s.logger.Log("  Summary: %s", result.Summary[:minInt(100, len(result.Summary))]+"...")
 		s.logger.EmitStageCompleted("Finalization", "Review process completed successfully")
-		s.logger.EmitReviewCompletion(result.CommentsCount, fmt.Sprintf("Review finalized successfully • Posted %d comments", result.CommentsCount))
+		if !request.DeferCompletionEvents {
+			s.logger.EmitReviewCompletion(result.CommentsCount, fmt.Sprintf("Review finalized successfully • Posted %d comments", result.CommentsCount))
+		}
 	}
 
 	log.Printf("[INFO] Review completed successfully for %s (ReviewID: %s) in %v",
@@ -432,8 +464,9 @@ func (s *Service) executeReviewWorkflow(
 	var mrDetails *providers.MergeRequestDetails
 	var changes []*models.CodeDiff
 
-	if request.PreloadedChanges != nil {
-		// CLI review path - use preloaded changes
+	isCLIReview := request.Provider.Type == "" || request.Provider.Type == "cli"
+	if request.PreloadedChanges != nil && isCLIReview {
+		// CLI / scheduled diff review path - no external PR/MR exists
 		if s.logger != nil {
 			s.logger.LogSection("MERGE REQUEST DETAILS")
 			s.logger.Log("Using preloaded CLI diff - skipping external MR fetch")
@@ -457,7 +490,8 @@ func (s *Service) executeReviewWorkflow(
 		if provider == nil {
 			return nil, fmt.Errorf("provider is required when preloaded changes are not supplied")
 		}
-		// Get MR details
+		// Always load MR/PR details (including when PreloadedChanges were prefetched for parallel SAST tools)
+		// so provider state (e.g. GitLab projectID) and canonical PR/MR IDs remain intact for Step 5 posting.
 		if s.logger != nil {
 			s.logger.LogSection("MERGE REQUEST DETAILS")
 			s.logger.Log("Fetching merge request details for URL: %s", request.URL)
@@ -480,64 +514,75 @@ func (s *Service) executeReviewWorkflow(
 		}
 		log.Printf("[DEBUG] Retrieved MR details successfully. ID: %s, Title: %s", mrDetails.ID, mrDetails.Title)
 
-		// Get MR changes
-		if s.logger != nil {
-			s.logger.LogSection("CODE CHANGES RETRIEVAL")
-			s.logger.Log("Fetching merge request changes for MR ID: %s", mrDetails.ID)
-		}
-		log.Printf("[DEBUG] Fetching merge request changes for MR ID: %s", mrDetails.ID)
-		prID := providers.ResolveMRID(mrDetails)
-		if s.logger != nil {
-			s.logger.Log("Using PR ID for changes API: %s", prID)
-		}
-		log.Printf("[DEBUG] Using PR ID for GetMergeRequestChanges: %s", prID)
-		changes, err = provider.GetMergeRequestChanges(ctx, prID)
-		if err != nil {
+		if request.PreloadedChanges != nil {
 			if s.logger != nil {
-				s.logger.LogError("Failed to get code changes", err)
-				s.logger.EmitStageError("Analysis", err)
+				s.logger.LogSection("CODE CHANGES RETRIEVAL")
+				s.logger.Log("Reusing %d preloaded code diffs from PR/MR prefetch", len(request.PreloadedChanges))
+				s.logger.Log("✓ Code changes ready")
 			}
-			return nil, fmt.Errorf("failed to get code changes: %w", err)
-		}
-		if s.logger != nil {
-			s.logger.Log("✓ Retrieved %d changed files", len(changes))
-			for i, change := range changes {
-				hunkCount := len(change.Hunks)
-				totalLines := 0
-				for _, hunk := range change.Hunks {
-					totalLines += len(strings.Split(hunk.Content, "\n"))
+			changes = request.PreloadedChanges
+		} else {
+			// Get MR changes
+			if s.logger != nil {
+				s.logger.LogSection("CODE CHANGES RETRIEVAL")
+				s.logger.Log("Fetching merge request changes for MR ID: %s", mrDetails.ID)
+			}
+			log.Printf("[DEBUG] Fetching merge request changes for MR ID: %s", mrDetails.ID)
+			prID := providers.ResolveMRID(mrDetails)
+			if s.logger != nil {
+				s.logger.Log("Using PR ID for changes API: %s", prID)
+			}
+			log.Printf("[DEBUG] Using PR ID for GetMergeRequestChanges: %s", prID)
+			changes, err = provider.GetMergeRequestChanges(ctx, prID)
+			if err != nil {
+				if s.logger != nil {
+					s.logger.LogError("Failed to get code changes", err)
+					s.logger.EmitStageError("Analysis", err)
 				}
-				s.logger.Log("  File %d: %s (%d hunks, ~%d lines)", i+1, change.FilePath, hunkCount, totalLines)
+				return nil, fmt.Errorf("failed to get code changes: %w", err)
 			}
-		}
-		log.Printf("[DEBUG] Retrieved %d changed files", len(changes))
-		if s.logger != nil {
-			s.logger.EmitStageCompleted("Analysis", fmt.Sprintf("Retrieved %d changed files from merge request", len(changes)))
+			if s.logger != nil {
+				s.logger.Log("✓ Retrieved %d changed files", len(changes))
+				for i, change := range changes {
+					hunkCount := len(change.Hunks)
+					totalLines := 0
+					for _, hunk := range change.Hunks {
+						totalLines += len(strings.Split(hunk.Content, "\n"))
+					}
+					s.logger.Log("  File %d: %s (%d hunks, ~%d lines)", i+1, change.FilePath, hunkCount, totalLines)
+				}
+			}
+			log.Printf("[DEBUG] Retrieved %d changed files", len(changes))
+			if s.logger != nil {
+				s.logger.EmitStageCompleted("Analysis", fmt.Sprintf("Retrieved %d changed files from merge request", len(changes)))
+			}
 		}
 
 		// Fetch .lrc/ rules from the target branch and inject into the AI prompt.
 		// Uses target branch (not source) so PR authors cannot inject arbitrary
 		// instructions via their feature branch.
-		if rcp, ok := provider.(lrcfetch.Provider); ok {
-			ref := mrDetails.TargetBranch
-			if ref == "" {
-				ref = mrDetails.SourceBranch
-			}
-			repoFullName := extractRepoFullName(mrDetails.RepositoryURL)
-			if repoFullName != "" && ref != "" {
-				lrcFiles, found, lrcErr := rcp.GetRepoConfigFiles(ctx, repoFullName, ref)
-				if lrcErr != nil {
-					log.Printf("[WARN] .lrc fetch failed for %s@%s: %v", mrDetails.RepositoryURL, ref, lrcErr)
-				} else if found {
-					bundle := lrcconfig.BundleFromFiles(lrcFiles)
-					patterns, _ := lrcconfig.LoadIgnorePatterns(bundle)
-					if len(patterns) > 0 {
-						changes, _ = lrcconfig.FilterCodeDiffs(changes, patterns)
-					}
-					rulesText, _, _ := lrcconfig.BuildRulesBundle(bundle)
-					ctx = prompts.WithRepoRules(ctx, rulesText)
-					if s.logger != nil {
-						s.logger.Log("✓ Loaded .lrc rules from %s@%s", repoFullName, ref)
+		if strings.TrimSpace(request.RepoRules) == "" {
+			if rcp, ok := provider.(lrcfetch.Provider); ok {
+				ref := mrDetails.TargetBranch
+				if ref == "" {
+					ref = mrDetails.SourceBranch
+				}
+				repoFullName := extractRepoFullName(mrDetails.RepositoryURL)
+				if repoFullName != "" && ref != "" {
+					lrcFiles, found, lrcErr := rcp.GetRepoConfigFiles(ctx, repoFullName, ref)
+					if lrcErr != nil {
+						log.Printf("[WARN] .lrc fetch failed for %s@%s: %v", mrDetails.RepositoryURL, ref, lrcErr)
+					} else if found {
+						bundle := lrcconfig.BundleFromFiles(lrcFiles)
+						patterns, _ := lrcconfig.LoadIgnorePatterns(bundle)
+						if len(patterns) > 0 {
+							changes, _ = lrcconfig.FilterCodeDiffs(changes, patterns)
+						}
+						rulesText, _, _ := lrcconfig.BuildRulesBundle(bundle)
+						ctx = prompts.WithRepoRules(ctx, rulesText)
+						if s.logger != nil {
+							s.logger.Log("✓ Loaded .lrc rules from %s@%s", repoFullName, ref)
+						}
 					}
 				}
 			}
@@ -781,6 +826,10 @@ func (s *Service) postReviewResults(
 	provider providers.Provider,
 	mrID string,
 	result *models.ReviewResult,
+	policy *commentpolicy.Policy,
+	reviewID string,
+	baseURL string,
+	deferSummary bool,
 ) *PostingError {
 
 	if s.logger != nil {
@@ -789,34 +838,60 @@ func (s *Service) postReviewResults(
 		s.logger.Log("  Individual comments: %d", len(result.Comments))
 	}
 
-	outcome := &PostingError{Total: len(result.Comments)}
-
-	// Post the summary as a general comment
-	if s.logger != nil {
-		s.logger.Log("Creating and posting summary comment...")
-	}
-	summaryComment := &models.ReviewComment{
-		FilePath: "",
-		Line:     0,
-		Content:  result.Summary,
-		Severity: "", // Summary doesn't need a severity header
-		Category: "summary",
-	}
-	summaryComment.Content = appendLearningAcknowledgment(summaryComment.Content)
-
-	if err := provider.PostComment(ctx, mrID, summaryComment); err != nil {
-		outcome.SummaryFailed = true
-		outcome.SummaryErr = fmt.Errorf("failed to post summary comment: %w", err)
-		if s.logger != nil {
-			s.logger.LogError("Failed to post summary comment", err)
+	toPost := result.Comments
+	var withheld []*models.ReviewComment
+	if policy != nil {
+		toPost, withheld = policy.Apply(result.Comments, "ai", 0)
+		if s.logger != nil && len(withheld) > 0 {
+			s.logger.Log("Withholding %d AI inline comment(s) from PR code lines (posting %d)", len(withheld), len(toPost))
 		}
-	} else if s.logger != nil {
-		s.logger.Log("✓ Summary comment posted successfully")
+	}
+
+	outcome := &PostingError{Total: len(toPost)}
+
+	// Post the summary as a general comment unless deferred until SAST tools finish.
+	if !deferSummary {
+		if s.logger != nil {
+			s.logger.Log("Creating and posting summary comment...")
+		}
+		summaryContent := result.Summary
+		if len(withheld) > 0 {
+			reviewLink := ""
+			if trimmedBase := strings.TrimRight(strings.TrimSpace(baseURL), "/"); trimmedBase != "" && strings.TrimSpace(reviewID) != "" {
+				reviewLink = fmt.Sprintf("%s/#/reviews/%s", trimmedBase, strings.TrimSpace(reviewID))
+			}
+			summaryContent += commentpolicy.FormatWithheldSummaryWithOptions(withheld, commentpolicy.SummaryOptions{
+				ReviewID:      reviewID,
+				ReviewURL:     reviewLink,
+				TotalFindings: len(result.Comments),
+				PostedInline:  len(toPost),
+				PostedAI:      len(toPost),
+				MaxRows:       commentpolicy.DefaultMaxSummaryRows,
+			})
+		}
+		summaryComment := &models.ReviewComment{
+			FilePath: "",
+			Line:     0,
+			Content:  summaryContent,
+			Severity: "", // Summary doesn't need a severity header
+			Category: "summary",
+		}
+		summaryComment.Content = appendLearningAcknowledgment(summaryComment.Content)
+
+		if err := provider.PostComment(ctx, mrID, summaryComment); err != nil {
+			outcome.SummaryFailed = true
+			outcome.SummaryErr = fmt.Errorf("failed to post summary comment: %w", err)
+			if s.logger != nil {
+				s.logger.LogError("Failed to post summary comment", err)
+			}
+		} else if s.logger != nil {
+			s.logger.Log("✓ Summary comment posted successfully")
+		}
 	}
 
 	// Post specific comments
-	if len(result.Comments) > 0 {
-		for _, comment := range result.Comments {
+	if len(toPost) > 0 {
+		for _, comment := range toPost {
 			comment.Content = appendLearningAcknowledgment(comment.Content)
 		}
 		if outcome.SummaryErr != nil && providers.IsStopPostingError(outcome.SummaryErr) {
@@ -824,22 +899,22 @@ func (s *Service) postReviewResults(
 			// sending them anyway only adds load to a limit the provider asked us to respect.
 			outcome.CommentsErr = outcome.SummaryErr
 			if s.logger != nil {
-				s.logger.Log("Skipping %d individual comments: %v", len(result.Comments), outcome.SummaryErr)
+				s.logger.Log("Skipping %d individual comments: %v", len(toPost), outcome.SummaryErr)
 			}
 		} else {
 			if s.logger != nil {
-				s.logger.Log("Posting %d individual comments...", len(result.Comments))
-				for i, comment := range result.Comments {
+				s.logger.Log("Posting %d individual comments...", len(toPost))
+				for i, comment := range toPost {
 					s.logger.Log("  Comment %d: %s:%d (%s) - %s",
 						i+1, comment.FilePath, comment.Line, comment.Severity,
 						comment.Content[:minInt(50, len(comment.Content))]+"...")
 				}
 			}
-			err := provider.PostComments(ctx, mrID, withStandardsFootnotes(result.Comments))
+			err := provider.PostComments(ctx, mrID, withStandardsFootnotes(toPost))
 			var partial *providers.CommentPostError
 			switch {
 			case err == nil:
-				outcome.Posted = len(result.Comments)
+				outcome.Posted = len(toPost)
 			case errors.As(err, &partial):
 				outcome.Posted = partial.Posted
 			default:
@@ -852,7 +927,7 @@ func (s *Service) postReviewResults(
 					s.logger.LogError("Failed to post some individual comments", err)
 				}
 			} else if s.logger != nil {
-				s.logger.Log("✓ All %d individual comments posted successfully", len(result.Comments))
+				s.logger.Log("✓ All %d individual comments posted successfully", len(toPost))
 			}
 		}
 	}
@@ -965,10 +1040,10 @@ func (s *Service) ProcessReviewAsync(ctx context.Context, request ReviewRequest,
 	}()
 }
 
-// extractRepoFullName parses "owner/repo" from a git host URL.
+// ExtractRepoFullName parses "owner/repo" from a git host URL.
 // Works for GitHub, GitLab, Bitbucket, and Gitea URL shapes.
 // Returns "" when the URL cannot be parsed.
-func extractRepoFullName(rawURL string) string {
+func ExtractRepoFullName(rawURL string) string {
 	if rawURL == "" {
 		return ""
 	}
@@ -986,6 +1061,10 @@ func extractRepoFullName(rawURL string) string {
 	return path
 }
 
+func extractRepoFullName(rawURL string) string {
+	return ExtractRepoFullName(rawURL)
+}
+
 // isPostingPermissionError reports whether the provider refused to accept comments because the token has no
 // permission on the repository (HTTP 403 Forbidden, or GitHub's "Resource not accessible by integration"). Other
 // failures (network, 5xx, bad request) still fail the review: they are worth retrying or fixing.
@@ -995,4 +1074,28 @@ func isPostingPermissionError(err error) bool {
 	}
 	// GitHub answers 403 for rate limits too; those only need a slower retry, not new permissions.
 	return providers.IsPermissionMessage(err.Error())
+}
+
+// FormatDiffs converts a slice of CodeDiff objects into a unified diff string.
+func FormatDiffs(diffs []*models.CodeDiff) string {
+	var b strings.Builder
+	for _, d := range diffs {
+		if d == nil {
+			continue
+		}
+		b.WriteString(fmt.Sprintf("diff --git a/%s b/%s\n", d.FilePath, d.FilePath))
+		if d.IsNew {
+			b.WriteString("new file mode 100644\n")
+		} else if d.IsDeleted {
+			b.WriteString("deleted file mode 100644\n")
+		}
+		for _, hunk := range d.Hunks {
+			b.WriteString(fmt.Sprintf("@@ -%d,%d +%d,%d @@\n", hunk.OldStartLine, hunk.OldLineCount, hunk.NewStartLine, hunk.NewLineCount))
+			b.WriteString(hunk.Content)
+			if !strings.HasSuffix(hunk.Content, "\n") {
+				b.WriteString("\n")
+			}
+		}
+	}
+	return b.String()
 }

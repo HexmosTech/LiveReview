@@ -11,8 +11,7 @@ it (they use [Settings → License](license.md) instead)
 
 ## Purpose
 
-The org's cloud billing home: which plan you're on, what you've used against
-quota (lines of code billed, etc.), and the billing period.
+The org's cloud billing home: which plan you're on (e.g., `Free (30k LOC)`, `Team (100k LOC)`, or AppSumo tiers), what you've used against quota (lines of code billed, monthly **SAST tools credits** on paid plans, and 7-day free trial status), and the billing period.
 
 > **Note on seats.** Per-seat licensing is deprecated — this page is not where
 > you make room for a new team member. Adding users is unlimited and happens

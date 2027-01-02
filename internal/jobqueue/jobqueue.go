@@ -30,6 +30,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -2441,6 +2442,37 @@ type JobQueue struct {
 	pool   *pgxpool.Pool
 	db     *sql.DB
 	config *QueueConfig
+
+	toolsRuntimeMu       sync.Mutex
+	toolInvokeOverride   toolInvokeFunc
+	toolClassifyOverride toolClassifyFunc
+}
+
+// buildRiverClientConfig builds the River client config with explicit JobTimeout
+// and RescueStuckJobsAfter pinned >= 2x ReviewJobTimeout.
+func buildRiverClientConfig(config *QueueConfig, workers *river.Workers, periodicJobs []*river.PeriodicJob) *river.Config {
+	return &river.Config{
+		Queues:                      config.RiverQueueConfig(),
+		Workers:                     workers,
+		JobTimeout:                  config.EffectiveRiverJobTimeout(),
+		RescueStuckJobsAfter:        config.EffectiveRescueStuckJobsAfter(),
+		CompletedJobRetentionPeriod: 30 * 24 * time.Hour,
+		CancelledJobRetentionPeriod: 7 * 24 * time.Hour,
+		DiscardedJobRetentionPeriod: 7 * 24 * time.Hour,
+		PeriodicJobs:                periodicJobs,
+	}
+}
+
+// ensureToolsRuntime returns the normalized inline SAST execution config.
+func (jq *JobQueue) ensureToolsRuntime() ToolsExecutionConfig {
+	return jq.config.EffectiveToolsExecution()
+}
+
+func (jq *JobQueue) reviewJobTimeout() time.Duration {
+	if jq == nil || jq.config == nil {
+		return DefaultReviewJobTimeout
+	}
+	return jq.config.EffectiveReviewJobTimeout()
 }
 
 func parseCronOrDefault(expr string) river.PeriodicSchedule {
@@ -2517,6 +2549,7 @@ func NewJobQueue(databaseURL string, db *sql.DB) (*JobQueue, error) {
 	river.AddWorker(workers, &NewRelicBackfillWorker{db: db})
 	river.AddWorker(workers, &DatadogSyncDispatchWorker{db: db})
 	river.AddWorker(workers, &DatadogBackfillWorker{db: db})
+	river.AddWorker(workers, &PostRemainingCommentsWorker{db: db})
 	ssoJWTSecret := os.Getenv("JWT_SECRET")
 	if ssoJWTSecret == "" {
 		log.Printf("WARNING: JWT_SECRET not set - SSO reconciliation sweep will be a no-op for every org")
@@ -2614,96 +2647,91 @@ func NewJobQueue(databaseURL string, db *sql.DB) (*JobQueue, error) {
 		))
 	}
 
-	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
-		Queues:                      config.RiverQueueConfig(),
-		Workers:                     workers,
-		CompletedJobRetentionPeriod: 30 * 24 * time.Hour,
-		CancelledJobRetentionPeriod: 7 * 24 * time.Hour,
-		DiscardedJobRetentionPeriod: 7 * 24 * time.Hour,
-		PeriodicJobs: append(periodicJobs,
-			river.NewPeriodicJob(
-				river.PeriodicInterval(coordinatorInterval),
-				func() (river.JobArgs, *river.InsertOpts) {
-					return ReconciliationSweepJobArgs{}, &river.InsertOpts{
-						Queue:       "repo_sync",
-						MaxAttempts: 3,
-						UniqueOpts: river.UniqueOpts{
-							ByPeriod: coordinatorInterval - time.Minute,
-						},
-					}
-				},
-				&river.PeriodicJobOpts{RunOnStart: false},
-			),
-			river.NewPeriodicJob(
-				river.PeriodicInterval(24*time.Hour),
-				func() (river.JobArgs, *river.InsertOpts) {
-					return RiskModelRefitJobArgs{}, &river.InsertOpts{Queue: "repo_sync", MaxAttempts: 3}
-				},
-				&river.PeriodicJobOpts{ID: "risk_model_refit", RunOnStart: false},
-			),
-			river.NewPeriodicJob(
-				river.PeriodicInterval(5*time.Minute),
-				func() (river.JobArgs, *river.InsertOpts) {
-					return SentrySyncDispatchJobArgs{}, &river.InsertOpts{
-						Queue:       "repo_sync",
-						MaxAttempts: 3,
-						UniqueOpts: river.UniqueOpts{
-							ByPeriod: 4 * time.Minute,
-						},
-					}
-				},
-				&river.PeriodicJobOpts{ID: "sentry_sync_dispatch", RunOnStart: false},
-			),
-			river.NewPeriodicJob(
-				river.PeriodicInterval(5*time.Minute),
-				func() (river.JobArgs, *river.InsertOpts) {
-					return NewRelicSyncDispatchJobArgs{}, &river.InsertOpts{
-						Queue:       "repo_sync",
-						MaxAttempts: 3,
-						UniqueOpts: river.UniqueOpts{
-							ByPeriod: 4 * time.Minute,
-						},
-					}
-				},
-				&river.PeriodicJobOpts{ID: "newrelic_sync_dispatch", RunOnStart: false},
-			),
-			river.NewPeriodicJob(
-				river.PeriodicInterval(5*time.Minute),
-				func() (river.JobArgs, *river.InsertOpts) {
-					return DatadogSyncDispatchJobArgs{}, &river.InsertOpts{
-						Queue:       "repo_sync",
-						MaxAttempts: 3,
-						UniqueOpts: river.UniqueOpts{
-							ByPeriod: 4 * time.Minute,
-						},
-					}
-				},
-				&river.PeriodicJobOpts{ID: "datadog_sync_dispatch", RunOnStart: false},
-			),
-			river.NewPeriodicJob(
-				river.PeriodicInterval(15*time.Minute),
-				func() (river.JobArgs, *river.InsertOpts) {
-					return SSOReconciliationJobArgs{}, &river.InsertOpts{Queue: "repo_sync", MaxAttempts: 3}
-				},
-				&river.PeriodicJobOpts{ID: "sso_reconciliation", RunOnStart: false},
-			),
-			river.NewPeriodicJob(
-				archivalSchedule,
-				func() (river.JobArgs, *river.InsertOpts) {
-					return PreloadedChangesArchivalSweepJobArgs{
-							RetentionDays: archivalRetentionDays,
-						}, &river.InsertOpts{
-							Queue:       "preloaded_changes_archival_sweep",
-							MaxAttempts: 3,
-						}
-				},
-				&river.PeriodicJobOpts{
-					ID:         "preloaded_changes_archival_sweep",
-					RunOnStart: false,
-				},
-			),
+	allPeriodicJobs := append(periodicJobs,
+		river.NewPeriodicJob(
+			river.PeriodicInterval(coordinatorInterval),
+			func() (river.JobArgs, *river.InsertOpts) {
+				return ReconciliationSweepJobArgs{}, &river.InsertOpts{
+					Queue:       "repo_sync",
+					MaxAttempts: 3,
+					UniqueOpts: river.UniqueOpts{
+						ByPeriod: coordinatorInterval - time.Minute,
+					},
+				}
+			},
+			&river.PeriodicJobOpts{RunOnStart: false},
 		),
-	})
+		river.NewPeriodicJob(
+			river.PeriodicInterval(24*time.Hour),
+			func() (river.JobArgs, *river.InsertOpts) {
+				return RiskModelRefitJobArgs{}, &river.InsertOpts{Queue: "repo_sync", MaxAttempts: 3}
+			},
+			&river.PeriodicJobOpts{ID: "risk_model_refit", RunOnStart: false},
+		),
+		river.NewPeriodicJob(
+			river.PeriodicInterval(5*time.Minute),
+			func() (river.JobArgs, *river.InsertOpts) {
+				return SentrySyncDispatchJobArgs{}, &river.InsertOpts{
+					Queue:       "repo_sync",
+					MaxAttempts: 3,
+					UniqueOpts: river.UniqueOpts{
+						ByPeriod: 4 * time.Minute,
+					},
+				}
+			},
+			&river.PeriodicJobOpts{ID: "sentry_sync_dispatch", RunOnStart: false},
+		),
+		river.NewPeriodicJob(
+			river.PeriodicInterval(5*time.Minute),
+			func() (river.JobArgs, *river.InsertOpts) {
+				return NewRelicSyncDispatchJobArgs{}, &river.InsertOpts{
+					Queue:       "repo_sync",
+					MaxAttempts: 3,
+					UniqueOpts: river.UniqueOpts{
+						ByPeriod: 4 * time.Minute,
+					},
+				}
+			},
+			&river.PeriodicJobOpts{ID: "newrelic_sync_dispatch", RunOnStart: false},
+		),
+		river.NewPeriodicJob(
+			river.PeriodicInterval(5*time.Minute),
+			func() (river.JobArgs, *river.InsertOpts) {
+				return DatadogSyncDispatchJobArgs{}, &river.InsertOpts{
+					Queue:       "repo_sync",
+					MaxAttempts: 3,
+					UniqueOpts: river.UniqueOpts{
+						ByPeriod: 4 * time.Minute,
+					},
+				}
+			},
+			&river.PeriodicJobOpts{ID: "datadog_sync_dispatch", RunOnStart: false},
+		),
+		river.NewPeriodicJob(
+			river.PeriodicInterval(15*time.Minute),
+			func() (river.JobArgs, *river.InsertOpts) {
+				return SSOReconciliationJobArgs{}, &river.InsertOpts{Queue: "repo_sync", MaxAttempts: 3}
+			},
+			&river.PeriodicJobOpts{ID: "sso_reconciliation", RunOnStart: false},
+		),
+		river.NewPeriodicJob(
+			archivalSchedule,
+			func() (river.JobArgs, *river.InsertOpts) {
+				return PreloadedChangesArchivalSweepJobArgs{
+						RetentionDays: archivalRetentionDays,
+					}, &river.InsertOpts{
+						Queue:       "preloaded_changes_archival_sweep",
+						MaxAttempts: 3,
+					}
+			},
+			&river.PeriodicJobOpts{
+				ID:         "preloaded_changes_archival_sweep",
+				RunOnStart: false,
+			},
+		),
+	)
+
+	client, err := river.NewClient(riverpgxv5.New(pool), buildRiverClientConfig(config, workers, allPeriodicJobs))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create River client: %w", err)
 	}

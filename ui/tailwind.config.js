@@ -26,6 +26,22 @@ module.exports = {
         cardGreen: '#16A34A',
         cardText: '#F3F4F6',
       },
+      keyframes: {
+        mcpLogoSlidePop: {
+          '0%': { opacity: '0', transform: 'translateX(-10px) scale(0.6)' },
+          '70%': { opacity: '1', transform: 'translateX(1.5px) scale(1.14)' },
+          '100%': { opacity: '1', transform: 'translateX(0) scale(1)' },
+        },
+        mcpLogoWave: {
+          '0%, 84%, 100%': { transform: 'translateY(0) scale(1)' },
+          '90%': { transform: 'translateY(-2.5px) scale(1.18)' },
+          '95%': { transform: 'translateY(0) scale(1)' },
+        },
+      },
+      animation: {
+        'mcp-logo':
+          'mcpLogoSlidePop 0.52s cubic-bezier(0.34, 1.56, 0.64, 1) both, mcpLogoWave 5.4s cubic-bezier(0.34, 1.56, 0.64, 1) infinite',
+      },
     },
   },
   variants: {
