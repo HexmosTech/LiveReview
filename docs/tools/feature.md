@@ -1,6 +1,6 @@
 # Features Implemented in This PR
 
-Plain-English walkthrough of every feature added or updated from SAST tools integration through Share Review Link improvements.
+Plain-English walkthrough of SAST tools integration, tool credits, PR comment withholding, and Review UI filtering implemented in this PR.
 
 
 
@@ -74,7 +74,7 @@ Plain-English walkthrough of every feature added or updated from SAST tools inte
 
 ## 5. Review Detail Page, Diff Viewer, and Comment Cards
 
-- **Header and analysis panels:** Reorganized Review Detail header with clearer Risk Assessment and Auto-Approve status, a **Share** button beside the status badge, an Accounting panel, and a **Tool Analysis** card with grouped sections, pagination, tool info/docs popovers, tool categories, and a fallback AI badge.
+- **Header and analysis panels:** Reorganized Review Detail header with clearer Risk Assessment and Auto-Approve status, an Accounting panel, and a **Tool Analysis** card with grouped sections, pagination, tool info/docs popovers, tool categories, and a fallback AI badge.
 - **Issue Filter Bar:**
   - Shows **Posted** and **Withheld** chips when withheld comments exist (with info tooltip and a direct link to **Settings → PR Comments**).
   - Supports Severity, Confidence, Type, Classification, and Source trees, plus **Reset Filters** (which resets both attribute filters and Posted/Withheld).
@@ -82,13 +82,4 @@ Plain-English walkthrough of every feature added or updated from SAST tools inte
   - **Copy Visible Issues** switches to **No Visible Issues** when nothing is visible.
 - **Comment cards:** Content-first layout so the comment text is easiest to read first, with compact metadata on one row below (including Tool and Tool Category in plain sans-serif text and a light yellow Info indicator). Hidden comments are excluded from comment counts, filter counts, and Copy Visible Issues.
 - **Summary & scroll:** Summary stays visible unless explicitly hidden. Blast report details and nested scrolling work smoothly inside the diff viewer.
-
----
-
-## 6. Share Review Dialog and Sharing Settings
-
-- **Stable modal:** Clicking **Share** opens a dialog anchored at a fixed position with a minimum height so nothing jumps vertically when switching between **Anyone with the link** and **Sign-in required**.
-- **Anyone with the link:** Keeps the amber public-access warning banner, shows all expiry choices in one keyboard-accessible segmented bar (`Org default (Never)` or `Org default (<N>d)` when set, plus `1d`, `7d`, `30d`, `90d`, and `Never`) with arrow-key navigation, and places a height-matched **Create & copy link** button right beside it. No fake/empty URL box is shown before a link is created. If public sharing is disabled for the org, the message links directly to **Settings → Sharing**.
-- **Sign-in required:** Displays the regular org review URL (in sans-serif text instead of monospace) with a **Copy link** button.
-- **Sharing settings (Settings → Sharing):** Top-right **Save** button tracks unsaved changes using the same pattern as **Settings → PR Comments**. Default link expiry remains empty (`never`) unless an owner sets a number of days.
 

@@ -16,6 +16,7 @@ import ProductionUrlWarning from '../../components/ProductionUrlWarning';
 import { ChatActionCard } from './ChatActionCard';
 import { ChatErrorBlockquote } from './ChatErrorHandling';
 import { isFreeAllowanceUsedError } from '../../utils/aiProviderErrors';
+import { loadSessionMcpKeys, MCPConnectCard, saveSessionMcpKey } from './MCPConnectCard';
 
 const GRANULARITY_OPTIONS: { value: Granularity; label: string }[] = [
   { value: 'day', label: 'Day' },
@@ -739,6 +740,7 @@ export const ChatConversation: React.FC<{ surface: ChatSurface }> = ({ surface }
   // flight.
   const isLoadingConversation = conversationId !== undefined && conversationDetail === undefined;
   const user = useAppSelector((state) => state.Auth.user);
+  const userId = user?.id ?? null;
   const organizations = useAppSelector((state) => state.Auth.organizations);
   const currentOrgId = useAppSelector((state) => state.Organizations.currentOrgId);
   const currentOrg = useAppSelector((state) => state.Organizations.currentOrg);
@@ -777,6 +779,23 @@ export const ChatConversation: React.FC<{ surface: ChatSurface }> = ({ surface }
   // stored surface, not from anything sent here.
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<'pdf' | 'html' | 'json' | null>(null);
+  const [sessionMcpKeys, setSessionMcpKeys] = useState<Record<string, string>>(() =>
+    loadSessionMcpKeys(userId),
+  );
+
+  useEffect(() => {
+    setSessionMcpKeys(loadSessionMcpKeys(userId));
+  }, [userId]);
+
+  const handleMcpKeyReady = useCallback(
+    (cacheKey: string, plainKey: string) => {
+      setSessionMcpKeys((prev) => {
+        const persisted = saveSessionMcpKey(userId, cacheKey, plainKey);
+        return { ...prev, ...persisted, [cacheKey]: plainKey };
+      });
+    },
+    [userId],
+  );
   const exportMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1229,8 +1248,20 @@ export const ChatConversation: React.FC<{ surface: ChatSurface }> = ({ surface }
               <p className="text-sm text-slate-500">Loading conversation…</p>
             </div>
           ) : messages.length === 0 ? (
-            <div className="flex-1 flex flex-col items-center justify-center text-center space-y-6 px-4">
+            <div className="flex-1 flex flex-col items-center justify-center text-center space-y-5 px-4">
               <p className="text-2xl font-semibold text-slate-200">Hello {userName}! How can I help you?</p>
+
+              <MCPConnectCard
+                variant="hero"
+                orgId={currentOrgId ?? null}
+                sessionKeys={sessionMcpKeys}
+                onKeyReady={handleMcpKeyReady}
+              />
+
+              <p className="text-xs text-slate-500">
+                Or ask Livi in this chat
+              </p>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl w-full">
                 <ExampleCard
                   text="How many reviews had critical or high blast radius issues this month? Show those repositories"
@@ -1586,7 +1617,15 @@ export const ChatConversation: React.FC<{ surface: ChatSurface }> = ({ surface }
       </div>
 
       <div className="flex-none pl-4 pr-6 pb-4">
-        <div className="max-w-4xl mx-auto">
+        <div className="max-w-4xl mx-auto space-y-2">
+          {messages.length > 0 && (
+            <MCPConnectCard
+              variant="compact"
+              orgId={currentOrgId ?? null}
+              sessionKeys={sessionMcpKeys}
+              onKeyReady={handleMcpKeyReady}
+            />
+          )}
           <div className="relative flex items-center">
             <input
               ref={inputRef}
